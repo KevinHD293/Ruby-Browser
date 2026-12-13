@@ -89,10 +89,17 @@ class YueSettingsActivity : Activity() {
     private var leftRailScroll: ScrollView? = null
     private var currentPage: Page = Page.ROOT
     private var launchedDirectlyToSubPage: Boolean = false
+    // Predictive back between a sub-page and the settings hub (Android 13+/14+)
+    private var settingsSwipe: YueMotion.PageSwipe? = null
+    private var backReg: YueBack.Registration? = null
+
+    private fun hasSubPageBack(): Boolean =
+        !isTwoPaneWide && currentPage != Page.ROOT && !launchedDirectlyToSubPage
     private val ecoSessionState = YueEcosystemPage.SessionState()
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onDestroy() {
+        backReg?.release()
         uiScope.cancel()
         super.onDestroy()
     }
@@ -157,9 +164,12 @@ class YueSettingsActivity : Activity() {
         }
     }
 
-    private fun navigateTo(page: Page) {
+    private fun navigateTo(page: Page, animate: Boolean = true) {
         currentPage = page
         renderCurrentPage(scrollToTop = true)
+        // Sub-pages glide in from the right, the hub comes back from the left
+        if (animate && ::scrollView.isInitialized) YueMotion.contentIn(scrollView, if (page == Page.ROOT) -1 else 1)
+        backReg?.refresh()
     }
 
     private fun rebuildShell(overrideUiMode: Int? = null) {
@@ -255,6 +265,20 @@ class YueSettingsActivity : Activity() {
         }
         setContentView(rootView)
         renderCurrentPage(scrollToTop = false)
+        settingsSwipe = YueMotion.PageSwipe(scrollView)
+        if (backReg == null) {
+            backReg = YueBack.register(this, object : YueBack.Handler {
+                override fun canHandle() = hasSubPageBack()
+                override fun onStart(fromLeftEdge: Boolean) { settingsSwipe?.start(fromLeftEdge) }
+                override fun onProgress(progress: Float) { settingsSwipe?.progress(progress) }
+                override fun onCancel() { settingsSwipe?.cancel() }
+                override fun onBack() {
+                    val sw = settingsSwipe
+                    if (sw != null) sw.commit { navigateTo(Page.ROOT, animate = false) } else navigateTo(Page.ROOT)
+                }
+            })
+        }
+        backReg?.refresh()
     }
 
     private fun renderCurrentPage(scrollToTop: Boolean) {

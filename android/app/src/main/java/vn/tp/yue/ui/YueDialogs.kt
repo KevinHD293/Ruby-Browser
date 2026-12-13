@@ -91,7 +91,7 @@ object YueDialogs {
     ): Dialog? {
         if (!canShow(ctx)) return null
         val pal = resolvePalette(ctx, palette)
-        val dialog = Dialog(ctx, android.R.style.Theme_Translucent_NoTitleBar)
+        val dialog = YueSheetDialog(ctx, bottomSheet = asBottomSheet)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setCancelable(cancelable)
         dialog.setCanceledOnTouchOutside(cancelable)
@@ -113,7 +113,7 @@ object YueDialogs {
         }
         val cardBg = YueTheme.settingsCard(pal)
         val cardRadiusPx = YueTheme.dpF(ctx, 24f)
-        val card = LinearLayout(ctx).apply {
+        val card = (if (asBottomSheet) YueSheetDialog.DragLinearLayout(ctx) else LinearLayout(ctx)).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
@@ -284,12 +284,12 @@ object YueDialogs {
             vn.tp.yue.core.WindowInsetsControllerCompat.applySystemInsets(outer, applyTop = false, applyBottom = true)
         }
         dialog.setContentView(outer)
+        dialog.attach(outer, card)
         dialog.window?.apply {
             decorView.setPadding(0, 0, 0, 0)
             decorView.setBackgroundColor(Color.TRANSPARENT)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.48f)
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setGravity(if (asBottomSheet) Gravity.BOTTOM else Gravity.CENTER)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             if (containsEditText(body)) {

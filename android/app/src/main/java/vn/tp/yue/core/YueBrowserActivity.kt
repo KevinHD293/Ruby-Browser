@@ -143,9 +143,18 @@ open class YueBrowserActivity : Activity() {
     protected lateinit var fullscreenVideoContainer: YueVideoGestureOverlay
     private lateinit var tabSwitcher: YueTabSwitcherView
     private lateinit var omniboxOverlay: YueOmniboxOverlay
+    // Predictive back (Android 13+/14+) and the finger-tracking page swipe it shares with edge gestures
+    private lateinit var pageSwipe: vn.tp.yue.ui.YueMotion.PageSwipe
+    private var backReg: vn.tp.yue.ui.YueBack.Registration? = null
+    private var backMode = 0 // 0 none, 1 page, 2 overlay
 
     protected var activeCustomView: View? = null
     protected var activeCustomCallback: WebChromeClient.CustomViewCallback? = null
+    // WebView drops the page to the top when a video goes fullscreen and never puts it back:
+    // remember where each page was (outside fullscreen) and scroll back after the video exits.
+    private val lastPageScroll = java.util.WeakHashMap<WebView, IntArray>()
+    private var fsRestoreWebView: java.lang.ref.WeakReference<WebView>? = null
+    private var fsRestoreScroll: IntArray? = null
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     private val httpAllowedHosts = mutableSetOf<String>()
     private val sslAllowedHosts = mutableSetOf<String>()
@@ -745,6 +754,94 @@ open class YueBrowserActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         setContentView(rootStack)
+        setupPredictiveBack()
+    }
+
+    /** Overlay currently on top that back would close (it also previews the back swipe). */
+    private fun backOverlayView(): View? = when {
+        omniboxOverlay.visibility == View.VISIBLE -> omniboxOverlay
+        tabSwitcher.visibility == View.VISIBLE -> tabSwitcher
+        else -> null
+    }
+
+    private fun isPageLevelBack(): Boolean {
+        if (backOverlayView() != null || activeCustomView != null) return false
+        if (findBar.visibility == View.VISIBLE || translateBar.visibility == View.VISIBLE) return false
+        val tab = tabManager.activeTab() ?: return false
+        return !tab.isNtp
+    }
+
+    private fun hasInAppBack(): Boolean {
+        if (!::tabManager.isInitialized || !::omniboxOverlay.isInitialized) return false
+        return backOverlayView() != null || activeCustomView != null ||
+            findBar.visibility == View.VISIBLE || translateBar.visibility == View.VISIBLE ||
+            tabManager.activeTab()?.isNtp == false
+    }
+
+    private fun setupPredictiveBack() {
+        pageSwipe = vn.tp.yue.ui.YueMotion.PageSwipe(swipeRefresh)
+        backReg?.release()
+        backReg = vn.tp.yue.ui.YueBack.register(this, object : vn.tp.yue.ui.YueBack.Handler {
+            override fun canHandle() = hasInAppBack()
+            override fun onStart(fromLeftEdge: Boolean) {
+                backMode = when {
+                    isPageLevelBack() -> { pageSwipe.start(fromLeftEdge); 1 }
+                    backOverlayView() != null -> 2
+                    else -> 0
+                }
+            }
+            override fun onProgress(progress: Float) {
+                when (backMode) {
+                    1 -> pageSwipe.progress(progress)
+                    2 -> backOverlayView()?.let { v ->
+                        val s = 1f - 0.06f * progress
+                        v.scaleX = s
+                        v.scaleY = s
+                        v.alpha = 1f - 0.25f * progress
+                    }
+                }
+            }
+            override fun onCancel() {
+                when (backMode) {
+                    1 -> pageSwipe.cancel()
+                    2 -> backOverlayView()?.animate()?.scaleX(1f)?.scaleY(1f)?.alpha(1f)
+                        ?.setDuration(220L)?.setInterpolator(vn.tp.yue.ui.YueMotion.STANDARD)?.start()
+                }
+                backMode = 0
+            }
+            override fun onBack() {
+                val page = backMode == 1 || (backMode == 0 && isPageLevelBack())
+                backMode = 0
+                if (page) pageSwipe.commit { performInAppBack() } else performInAppBack()
+            }
+        })
+        // Overlays, bars and navigation all change layout: re-check whether back stays in-app.
+        rootStack.viewTreeObserver.addOnGlobalLayoutListener { backReg?.refresh() }
+    }
+
+    /** What back does inside the browser; false = nothing left (leave the app). */
+    private fun performInAppBack(): Boolean {
+        when {
+            omniboxOverlay.visibility == View.VISIBLE -> omniboxOverlay.hide()
+            tabSwitcher.visibility == View.VISIBLE -> tabSwitcher.hide()
+            findBar.visibility == View.VISIBLE -> {
+                closeFindBar()
+            }
+            translateBar.visibility == View.VISIBLE -> closeTranslateBar(restore = false)
+            activeCustomView != null -> activeCustomCallback?.onCustomViewHidden()
+            else -> {
+                val tab = tabManager.activeTab()
+                if (tab != null && !tab.isNtp && tab.webView?.canGoBack() == true) {
+                    tab.webView?.goBack()
+                } else if (tab != null && !tab.isNtp) {
+                    navigateActiveTab("yue://newtab")
+                } else {
+                    return false
+                }
+            }
+        }
+        backReg?.refresh()
+        return true
     }
 
     private fun buildErrorOverlay(): FrameLayout {
@@ -985,7 +1082,10 @@ open class YueBrowserActivity : Activity() {
         tab.translateActive = true
         tab.translateShowOriginal = false
         tab.translateFailed = false
-        translateBar.visibility = View.VISIBLE
+        if (translateBar.visibility != View.VISIBLE) {
+            translateBar.visibility = View.VISIBLE
+            vn.tp.yue.ui.YueMotion.barIn(translateBar, fromTop = true)
+        }
         if (translateScriptJs.isNotEmpty()) {
             wv.evaluateJavascript(
                 "$translateScriptJs\nif(window.__yueTranslateApi){window.__yueTranslateApi.start(${org.json.JSONObject.quote(targetLang)},${org.json.JSONObject.quote(sourceLang)});}",
@@ -1216,6 +1316,7 @@ open class YueBrowserActivity : Activity() {
         }
         refreshUi()
         persistTabsAsync()
+        backReg?.refresh()
     }
 
     protected fun switchToTabIndex(index: Int) {
@@ -1227,6 +1328,7 @@ open class YueBrowserActivity : Activity() {
         }
         refreshUi()
         persistTabsAsync()
+        backReg?.refresh()
     }
 
     protected fun navigateActiveTab(url: String) {
@@ -1495,6 +1597,7 @@ open class YueBrowserActivity : Activity() {
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                backReg?.refresh()
                 if (tab.url != url) {
                     tab.url = url
                     onSpaUrlChanged(tab, url)
@@ -1780,6 +1883,7 @@ open class YueBrowserActivity : Activity() {
                 }
                 activeCustomView = view
                 activeCustomCallback = callback
+                rememberScrollForFullscreen()
                 fullscreenVideoContainer.removeAllViews()
                 fullscreenVideoContainer.addView(view, FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -1799,6 +1903,7 @@ open class YueBrowserActivity : Activity() {
                 mainColumn.visibility = View.VISIBLE
                 try { cb?.onCustomViewHidden() } catch (_: RuntimeException) {}
                 onFullscreenVideoChanged(false)
+                restoreScrollAfterFullscreen()
             }
 
             override fun onShowFileChooser(
@@ -2349,6 +2454,7 @@ open class YueBrowserActivity : Activity() {
                 onFindInPage = {
                     tab.findActive = true
                     findBar.visibility = View.VISIBLE
+                    vn.tp.yue.ui.YueMotion.barIn(findBar, fromTop = true)
                     findInput.requestFocus()
                 },
                 onShields = { onOpenShields() },
@@ -2759,27 +2865,17 @@ open class YueBrowserActivity : Activity() {
         }
     }
 
+    // Android 12 and older (13+ uses the predictive back callback from setupPredictiveBack)
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        when {
-            omniboxOverlay.visibility == View.VISIBLE -> omniboxOverlay.hide()
-            tabSwitcher.visibility == View.VISIBLE -> tabSwitcher.hide()
-            findBar.visibility == View.VISIBLE -> {
-                closeFindBar()
-            }
-            translateBar.visibility == View.VISIBLE -> closeTranslateBar(restore = false)
-            activeCustomView != null -> activeCustomCallback?.onCustomViewHidden()
-            else -> {
-                val tab = tabManager.activeTab()
-                if (tab != null && !tab.isNtp && tab.webView?.canGoBack() == true) {
-                    tab.webView?.goBack()
-                } else if (tab != null && !tab.isNtp) {
-                    navigateActiveTab("yue://newtab")
-                } else {
-                    @Suppress("DEPRECATION")
-                    super.onBackPressed()
-                }
-            }
+        if (isPageLevelBack()) {
+            pageSwipe.start(true)
+            pageSwipe.commit { performInAppBack() }
+            return
+        }
+        if (!performInAppBack()) {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
         }
     }
 
@@ -3045,6 +3141,7 @@ open class YueBrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        backReg?.release()
         MediaPlaybackService.commandListener = null
         try { unregisterReceiver(browserPipReceiver) } catch (_: RuntimeException) {}
         if (!isChangingConfigurations && (!isIncognito || MediaPlaybackService.localSessionActive)) {
@@ -3395,7 +3492,8 @@ open class YueBrowserActivity : Activity() {
 
     private fun attachWebViewScrollAndEdgeGestures(wv: WebView, tab: TabManager.BrowserTab) {
         val canHideBars = { findBar.visibility != View.VISIBLE && translateBar.visibility != View.VISIBLE }
-        wv.setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+        wv.setOnScrollChangeListener { _, scrollX, scrollY, _, oldScrollY ->
+            if (activeCustomView == null) lastPageScroll[wv] = intArrayOf(scrollX, scrollY)
             if (!autoHideToolbarCache || tab.isNtp || activeCustomView != null || tab.id != tabManager.activeTab()?.id) return@setOnScrollChangeListener
             val dy = scrollY - oldScrollY
             if (scrollY <= 8 || dy < -18) {
@@ -3407,6 +3505,9 @@ open class YueBrowserActivity : Activity() {
         var edgeStartX = 0f
         var edgeStartY = 0f
         var edgeActive = 0 // 0=none, 1=left(back), 2=right(fwd)
+        var edgeTracking = false // the page follows the finger (same motion as predictive back)
+        var edgeRawX = 0f
+        var edgeRawY = 0f
         var lastMoveY = 0f
         var accumScrollDy = 0f
         val edgeWidthPx = YueTheme.dpF(this, 26f)
@@ -3421,6 +3522,8 @@ open class YueBrowserActivity : Activity() {
                 MotionEvent.ACTION_DOWN -> {
                     edgeStartX = ev.x
                     edgeStartY = ev.y
+                    edgeRawX = ev.rawX
+                    edgeRawY = ev.rawY
                     lastMoveY = ev.y
                     accumScrollDy = 0f
                     edgeActive = if (edgeGesturesCache) {
@@ -3432,6 +3535,19 @@ open class YueBrowserActivity : Activity() {
                     } else 0
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (edgeGesturesCache && edgeActive != 0) {
+                        val dx = ev.rawX - edgeRawX
+                        val dy = ev.rawY - edgeRawY
+                        val wantsDir = if (edgeActive == 1) dx > 0f else dx < 0f
+                        val allowed = if (edgeActive == 1) wv.canGoBack() else wv.canGoForward()
+                        if (!edgeTracking && allowed && wantsDir && abs(dx) > edgeWidthPx * 0.5f && abs(dx) > abs(dy) * 2f) {
+                            edgeTracking = true
+                            pageSwipe.start(fromLeftEdge = edgeActive == 1)
+                        }
+                        if (edgeTracking) {
+                            pageSwipe.progress((abs(dx) / (view.width * 0.4f)).coerceIn(0f, 1f) * if (wantsDir) 1f else 0f)
+                        }
+                    }
                     if (autoHideToolbarCache && !tab.isNtp && activeCustomView == null && tab.id == tabManager.activeTab()?.id) {
                         val stepDy = lastMoveY - ev.y
                         lastMoveY = ev.y
@@ -3455,21 +3571,30 @@ open class YueBrowserActivity : Activity() {
                         return@setOnTouchListener true
                     }
                     if (edgeGesturesCache && edgeActive != 0) {
-                        val dx = ev.x - edgeStartX
-                        val dy = ev.y - edgeStartY
+                        val dx = ev.rawX - edgeRawX
+                        val dy = ev.rawY - edgeRawY
+                        var done = false
                         if (abs(dx) > triggerPx && abs(dx) > abs(dy) * 2.0f) {
                             if (edgeActive == 1 && dx > 0f && wv.canGoBack()) {
                                 view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                                wv.goBack()
+                                if (!edgeTracking) pageSwipe.start(fromLeftEdge = true)
+                                pageSwipe.commit { wv.goBack() }
+                                done = true
                             } else if (edgeActive == 2 && dx < 0f && wv.canGoForward()) {
                                 view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                                wv.goForward()
+                                if (!edgeTracking) pageSwipe.start(fromLeftEdge = false)
+                                pageSwipe.commit { wv.goForward() }
+                                done = true
                             }
                         }
+                        if (edgeTracking && !done) pageSwipe.cancel()
                     }
+                    edgeTracking = false
                     edgeActive = 0
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    if (edgeTracking) pageSwipe.cancel()
+                    edgeTracking = false
                     edgeActive = 0
                     accumScrollDy = 0f
                 }
@@ -3657,6 +3782,42 @@ open class YueBrowserActivity : Activity() {
             } else {
                 View.SYSTEM_UI_FLAG_VISIBLE
             }
+        }
+    }
+
+    private fun rememberScrollForFullscreen() {
+        val wv = tabManager.activeTab()?.webView
+        if (wv == null) {
+            fsRestoreWebView = null
+            fsRestoreScroll = null
+            return
+        }
+        // The page may already be at 0 by now; the last position seen outside fullscreen is the real one.
+        val seen = lastPageScroll[wv]
+        fsRestoreWebView = java.lang.ref.WeakReference(wv)
+        fsRestoreScroll = if (wv.scrollY > 0 || seen == null) intArrayOf(wv.scrollX, wv.scrollY) else seen
+    }
+
+    private fun restoreScrollAfterFullscreen() {
+        val wv = fsRestoreWebView?.get()
+        val target = fsRestoreScroll
+        fsRestoreWebView = null
+        fsRestoreScroll = null
+        if (wv == null || target == null || target[1] <= 0) return
+        val url = wv.url
+        // Blink settles the layout over a few frames after fullscreen ends: retry until it sticks,
+        // but stop as soon as the page navigates, re-enters fullscreen or the user scrolls elsewhere.
+        val delays = longArrayOf(0L, 120L, 300L, 600L)
+        var applied = false
+        for (d in delays) {
+            wv.postDelayed({
+                if (activeCustomView != null || wv.url != url || tabManager.activeTab()?.webView !== wv) return@postDelayed
+                val cur = wv.scrollY
+                if (applied && kotlin.math.abs(cur - target[1]) > 4 && cur != 0) return@postDelayed
+                if (kotlin.math.abs(cur - target[1]) > 4) wv.scrollTo(target[0], target[1])
+                lastPageScroll[wv] = target
+                applied = true
+            }, d)
         }
     }
 
