@@ -77,6 +77,32 @@ object YueUserscriptEngine {
 
     private val liveGmStores = ConcurrentHashMap<Long, ConcurrentHashMap<String, String>>()
     private val tabStatuses = ConcurrentHashMap<Int, ConcurrentHashMap<Long, ScriptRunStatus>>()
+
+    // Pages whose scripts asked for GM_audio: only these ever receive audio-route updates.
+    private val audioRouteSubscribers = ConcurrentHashMap<Int, java.lang.ref.WeakReference<WebView>>()
+    @Volatile private var audioRouteListening = false
+
+    private fun pushAudioRoute(wv: WebView, route: vn.tp.yue.media.YueAudioRoute.Route) {
+        val js = "if(window.__yueGmRuntime&&window.__yueGmRuntime.onAudioRoute)window.__yueGmRuntime.onAudioRoute(${route.toJson()});"
+        wv.post { wv.evaluateJavascript(js, null) }
+    }
+
+    private fun subscribeAudioRoute(ctx: Context, tabId: Int, wv: WebView) {
+        audioRouteSubscribers[tabId] = java.lang.ref.WeakReference(wv)
+        if (!audioRouteListening) {
+            audioRouteListening = true
+            vn.tp.yue.media.YueAudioRoute.start(ctx)
+            vn.tp.yue.media.YueAudioRoute.addListener { route ->
+                val it = audioRouteSubscribers.entries.iterator()
+                while (it.hasNext()) {
+                    val e = it.next()
+                    val view = e.value.get()
+                    if (view == null) it.remove() else pushAudioRoute(view, route)
+                }
+            }
+        }
+        pushAudioRoute(wv, vn.tp.yue.media.YueAudioRoute.current(ctx))
+    }
     private val tabMenuCommands = ConcurrentHashMap<Int, ConcurrentHashMap<String, RegisteredMenuCommand>>()
     private val webViewHandlers = ConcurrentHashMap<Int, Pair<Long, MutableList<ScriptHandler>>>()
     private val oversizedScriptIds = ConcurrentHashMap.newKeySet<Long>()
@@ -92,6 +118,7 @@ object YueUserscriptEngine {
     }
 
     fun clearTabTelemetry(tabId: Int) {
+        audioRouteSubscribers.remove(tabId)
         tabStatuses.remove(tabId)
         tabMenuCommands.remove(tabId)
         YueTtsController.stop(tabId)
@@ -440,6 +467,18 @@ object YueUserscriptEngine {
                 YueTtsController.stop(tab.id)
                 return true
             }
+            "US_AUDIO_ROUTE" -> {
+                // Replies reach the main frame; Yue EQ relays the route to its embedded frames.
+                if (!isMainFrame) return true
+                val routeWv = wv ?: return true
+                subscribeAudioRoute(ctx, tab.id, routeWv)
+                return true
+            }
+            "US_AUDIO_MARK_SPEAKER" -> {
+                if (!isMainFrame) return true
+                vn.tp.yue.media.YueAudioRoute.setCurrentIsSpeaker(ctx, obj.optBoolean("speaker", false))
+                return true
+            }
             "US_TTS_SESSION" -> {
                 val sessionWv = wv ?: return true
                 YueReadingSession.update(
@@ -534,7 +573,9 @@ object YueUserscriptEngine {
         "US_TTS_SESSION_END" to listOf("GM_tts", "GM.tts"),
         "US_TTS_INSTALL_VOICE" to listOf("GM_tts", "GM.tts"),
         "US_TTS_ENGINE_SETTINGS" to listOf("GM_tts", "GM.tts"),
-        "US_TTS_ENGINES" to listOf("GM_tts", "GM.tts")
+        "US_TTS_ENGINES" to listOf("GM_tts", "GM.tts"),
+        "US_AUDIO_ROUTE" to listOf("GM_audio", "GM.audio"),
+        "US_AUDIO_MARK_SPEAKER" to listOf("GM_audio", "GM.audio")
     )
 
     private fun sendDlDone(wv: WebView?, dlId: String, ok: Boolean, err: String) {
@@ -856,6 +897,7 @@ object YueUserscriptEngine {
               var GM_getResourceText = gm.getResourceText;
               var GM_getResourceURL = gm.getResourceURL;
               var GM_tts = gm.tts;
+              var GM_audio = gm.audio;
               $requiresCode
               ${script.code}
               gm.__status(true, '');
@@ -866,7 +908,7 @@ object YueUserscriptEngine {
             """.trimIndent()
         } else {
             """
-            (function(unsafeWindow, GM_info, GM, GM_addStyle, GM_addElement, GM_getValue, GM_setValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, GM_removeValueChangeListener, GM_openInTab, GM_xmlhttpRequest, GM_registerMenuCommand, GM_unregisterMenuCommand, GM_setClipboard, GM_download, GM_notification, GM_log, GM_getResourceText, GM_getResourceURL, GM_tts) {
+            (function(unsafeWindow, GM_info, GM, GM_addStyle, GM_addElement, GM_getValue, GM_setValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, GM_removeValueChangeListener, GM_openInTab, GM_xmlhttpRequest, GM_registerMenuCommand, GM_unregisterMenuCommand, GM_setClipboard, GM_download, GM_notification, GM_log, GM_getResourceText, GM_getResourceURL, GM_tts, GM_audio) {
               try {
                 $requiresCode
                 ${script.code}
@@ -875,7 +917,7 @@ object YueUserscriptEngine {
                 gm.__status(false, e && e.message ? e.message : String(e));
                 try { console.error('[Userscript] ' + $nameJson + ': ' + (e && e.message ? e.message : String(e))); } catch (_) {}
               }
-            })(window, gm.info, gm.GM, gm.addStyle, gm.addElement, gm.getValue, gm.setValue, gm.deleteValue, gm.listValues, gm.addValueChangeListener, gm.removeValueChangeListener, gm.openInTab, gm.xmlhttpRequest, gm.registerMenuCommand, gm.unregisterMenuCommand, gm.setClipboard, gm.download, gm.notification, gm.log, gm.getResourceText, gm.getResourceURL, gm.tts);
+            })(window, gm.info, gm.GM, gm.addStyle, gm.addElement, gm.getValue, gm.setValue, gm.deleteValue, gm.listValues, gm.addValueChangeListener, gm.removeValueChangeListener, gm.openInTab, gm.xmlhttpRequest, gm.registerMenuCommand, gm.unregisterMenuCommand, gm.setClipboard, gm.download, gm.notification, gm.log, gm.getResourceText, gm.getResourceURL, gm.tts, gm.audio);
             """.trimIndent()
         }
 
@@ -977,6 +1019,8 @@ object YueUserscriptEngine {
           var __ttsVoiceMap = Object.create(null);
           var __ttsControlMap = Object.create(null);
           var __ttsSessionSid = '';
+          var __audioRoute = null;
+          var __audioCbs = [];
           var __menuMap = Object.create(null);
           var __valListeners = Object.create(null);
           var __pendingNodes = [];
@@ -1423,6 +1467,21 @@ object YueUserscriptEngine {
               }
             };
 
+            // GM_audio: where page audio is playing (speaker / Bluetooth / headphones / DAC) and the
+            // media volume. onRouteChange(cb) is called now (once known) and on every change.
+            var audioApi = {
+              getRoute: function() { return __audioRoute; },
+              onRouteChange: function(cb) {
+                if (typeof cb !== 'function') return;
+                __audioCbs[__audioCbs.length] = cb;
+                if (__audioRoute) { try { cb(__audioRoute); } catch (_) {} }
+                post({ type: 'US_AUDIO_ROUTE', sid: sid });
+              },
+              markSpeaker: function(isSpeaker) {
+                post({ type: 'US_AUDIO_MARK_SPEAKER', sid: sid, speaker: !!isSpeaker });
+              }
+            };
+
             var gm4 = {
               info: infoObj,
               getValue: function(k, d) { return Promise.resolve(getVal(k, d)); },
@@ -1443,7 +1502,8 @@ object YueUserscriptEngine {
               getResourceUrl: function(n) { return Promise.resolve(getResUrl(n)); },
               registerMenuCommand: function(c, fn) { return Promise.resolve(regMenu(c, fn)); },
               unregisterMenuCommand: function(id) { unregMenu(id); return Promise.resolve(); },
-              tts: ttsApi
+              tts: ttsApi,
+              audio: audioApi
             };
             return {
               info: infoObj,
@@ -1467,6 +1527,7 @@ object YueUserscriptEngine {
               getResourceText: getResText,
               getResourceURL: getResUrl,
               tts: ttsApi,
+              audio: audioApi,
               __status: function(ok, err) {
                 post({ type: 'US_STATUS', sid: sid, name: String(scriptName), ok: !!ok, err: String(err || ''), url: String(location.href || '') });
               }
@@ -1519,6 +1580,11 @@ object YueUserscriptEngine {
               delete __dlMap[dlId];
               if (ok && typeof opts.onload === 'function') { try { opts.onload({ ok: true }); } catch (_) {} }
               else if (!ok && typeof opts.onerror === 'function') { try { opts.onerror({ error: err || 'Download failed' }); } catch (_) {} }
+            },
+            onAudioRoute: function(r) {
+              if (!r || typeof r !== 'object') return;
+              __audioRoute = r;
+              for (var i = 0; i < __audioCbs.length; i++) { try { __audioCbs[i](r); } catch (_) {} }
             },
             onTtsVoices: function(reqId, list) {
               var cb = __ttsVoiceMap[reqId];
