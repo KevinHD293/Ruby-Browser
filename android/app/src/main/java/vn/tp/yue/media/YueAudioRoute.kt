@@ -119,7 +119,8 @@ object YueAudioRoute {
     private fun compute(): Route {
         val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             ?: return Route(KIND_SPEAKER, "", "", true, false, 1f)
-        val device = activeOutput(am)
+        val routedType = routedOutputType(am)
+        val device = activeOutput(am, routedType)
         val name = device?.productName?.toString().orEmpty().trim()
         val key = when {
             device == null -> ""
@@ -129,7 +130,9 @@ object YueAudioRoute {
         }
         val marked = key.isNotEmpty() && app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getStringSet(KEY_SPEAKER_DEVICES, emptySet()).orEmpty().contains(key)
-        var kind = classify(device)
+        // The routed type wins: AudioDeviceInfo lookups can miss (Bluetooth addresses are masked on
+        // newer Android), but the type Android routes media to is always right.
+        var kind = classify(routedType ?: device?.type)
         if (kind == KIND_BT_HEADPHONES && marked) kind = KIND_BT_SPEAKER
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val vol = (am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max).coerceIn(0f, 1f)
@@ -143,20 +146,22 @@ object YueAudioRoute {
         )
     }
 
-    private fun activeOutput(am: AudioManager): AudioDeviceInfo? {
-        if (Build.VERSION.SDK_INT >= 33) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-            runCatching { am.getAudioDevicesForAttributes(attrs).firstOrNull() }.getOrNull()?.let { info ->
-                // Map the routing descriptor back to a full AudioDeviceInfo (it has the product name).
-                return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
-                    it.type == info.type && (info.address.isEmpty() || it.address == info.address)
-                }
-            }
-        }
+    /** Type of the device Android routes media to (API 33+), or null when unknown. */
+    private fun routedOutputType(am: AudioManager): Int? {
+        if (Build.VERSION.SDK_INT < 33) return null
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        return runCatching { am.getAudioDevicesForAttributes(attrs).firstOrNull()?.type }.getOrNull()
+    }
+
+    private fun activeOutput(am: AudioManager, routedType: Int?): AudioDeviceInfo? {
         val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        if (routedType != null) {
+            // Same type as the routed device (product name and a stable key come from here).
+            outs.firstOrNull { it.type == routedType }?.let { return it }
+        }
         val priority = listOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 26 /* BLE_HEADSET */, 27 /* BLE_SPEAKER */,
             AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
@@ -167,7 +172,7 @@ object YueAudioRoute {
         return outs.firstOrNull()
     }
 
-    private fun classify(d: AudioDeviceInfo?): String = when (d?.type) {
+    private fun classify(type: Int?): String = when (type) {
         null, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, 24 /* BUILTIN_SPEAKER_SAFE */ -> KIND_SPEAKER
         27 /* BLE_SPEAKER */ -> KIND_BT_SPEAKER
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, 26 /* BLE_HEADSET */,
