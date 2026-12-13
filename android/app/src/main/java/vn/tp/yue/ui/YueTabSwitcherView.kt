@@ -58,7 +58,11 @@ class YueTabSwitcherView(
         addView(bottomDockHost)
     }
 
+    private var hiding = false
+
     fun show(newPalette: YueTheme.Palette, tabs: List<TabManager.BrowserTab>, activeIndex: Int) {
+        val wasVisible = visibility == View.VISIBLE && !hiding
+        hiding = false
         swipeClosing = false
         palette = newPalette
         currentTabs = tabs
@@ -84,9 +88,25 @@ class YueTabSwitcherView(
         renderHeader(tabs.size)
         renderTabsByMode()
         renderBottomDock()
+        // Zooms out of the page into the tab overview (only when it was not already open)
+        if (!wasVisible) YueMotion.overlayIn(this, fromScale = 1.06f)
     }
 
     fun hide() {
+        if (visibility != View.VISIBLE) {
+            finishHide()
+            return
+        }
+        if (hiding) return
+        hiding = true
+        // …and zooms back into the chosen page
+        YueMotion.overlayOut(this, toScale = 1.06f) {
+            if (hiding) finishHide()
+        }
+    }
+
+    private fun finishHide() {
+        hiding = false
         swipeClosing = false
         contentHost.removeAllViews()
         currentTabs = emptyList()

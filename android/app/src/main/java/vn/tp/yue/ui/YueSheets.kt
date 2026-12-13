@@ -89,7 +89,7 @@ object YueSheets {
 
     private fun createBottomDialog(act: Activity, palette: YueTheme.Palette, content: View): Dialog? {
         if (act.isFinishing || act.isDestroyed) return null
-        val dialog = Dialog(act, android.R.style.Theme_Translucent_NoTitleBar)
+        val dialog = YueSheetDialog(act, bottomSheet = true)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dialog.setCancelable(true)
         dialog.setCanceledOnTouchOutside(true)
@@ -104,7 +104,7 @@ object YueSheets {
         }
         val cardBg = YueTheme.settingsCard(palette)
         val wrapRadiusPx = YueTheme.dpF(act, 24f)
-        val wrap = LinearLayout(act).apply {
+        val wrap = YueSheetDialog.DragLinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
@@ -158,12 +158,13 @@ object YueSheets {
         outer.addView(wrap)
         WindowInsetsControllerCompat.applySystemInsets(outer, applyTop = false, applyBottom = true)
         dialog.setContentView(outer)
+        dialog.attach(outer, wrap, scrollWrap)
         dialog.window?.apply {
             decorView.setPadding(0, 0, 0, 0)
             decorView.setBackgroundColor(Color.TRANSPARENT)
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setDimAmount(0.48f)
+            // Dim is drawn by YueSheetDialog in step with the panel (no window dim)
+            clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)

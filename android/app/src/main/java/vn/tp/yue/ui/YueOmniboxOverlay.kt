@@ -213,7 +213,10 @@ class YueOmniboxOverlay(
         if (isHttp) {
             currentHostTv.text = initialUrl
         }
+        val wasVisible = visibility == View.VISIBLE && !hiding
+        hiding = false
         visibility = View.VISIBLE
+        if (!wasVisible) YueMotion.overlayIn(this, fromScale = 1f, fromDy = -YueTheme.dpF(context, 16f))
         val display = if (initialUrl.startsWith("yue://")) "" else initialUrl
         inputEt.setText(display)
         inputEt.selectAll()
@@ -222,11 +225,23 @@ class YueOmniboxOverlay(
         imm?.showSoftInput(inputEt, InputMethodManager.SHOW_IMPLICIT)
     }
 
+    private var hiding = false
+
     fun hide() {
         suggestJob?.cancel()
-        visibility = View.GONE
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.hideSoftInputFromWindow(inputEt.windowToken, 0)
+        if (visibility == View.VISIBLE && !hiding) {
+            hiding = true
+            YueMotion.overlayOut(this, toScale = 1f, toDy = -YueTheme.dpF(context, 10f)) {
+                if (hiding) {
+                    hiding = false
+                    visibility = View.GONE
+                }
+            }
+        } else if (!hiding) {
+            visibility = View.GONE
+        }
         callbacks.onDismiss()
     }
 
