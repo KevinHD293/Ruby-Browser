@@ -139,6 +139,33 @@ python3 -B scripts/verify_yue_apk.py
 
 ---
 
+## Nhật ký thay đổi — `v1.0.7`
+
+Giọng đọc Microsoft miễn phí cho Yue Voice, Yue EQ hiểu thiết bị âm thanh đang dùng, và hiệu ứng chuyển động mượt trên toàn ứng dụng.
+
+- **Yue Voice 1.4.0 — Giọng Microsoft Edge miễn phí, không cần key:**
+  - Bộ đọc Edge chạy ngay trong Yue (lõi Rust), hơn 300 giọng Neural: Hoài My, Nam Minh, Xiaoxiao, Jenny…
+  - Chế độ **Tự động** chọn giọng theo ngôn ngữ của từng đoạn (Việt, Trung, Anh, Nhật, Hàn).
+  - Tìm giọng, lọc theo ngôn ngữ, giọng yêu thích và nghe thử ngay trong cài đặt.
+  - **Tô sáng từng từ** đúng lúc giọng đọc phát âm.
+  - Đoạn kế tiếp được chuẩn bị sẵn trong lúc đang đọc nên chuyển đoạn liền mạch; tạm dừng rồi đọc tiếp không phải tải lại.
+  - Khi mạng lỗi, Yue Voice dừng lại và hiện nút **Thử lại** hoặc **Đọc bằng giọng máy**; có thể bật tự đọc tạm bằng giọng máy.
+  - Bỏ giọng Azure (không còn phải nhập key); key Azure cũ đã lưu được xóa.
+  - Lưu ý: đây là dịch vụ trực tuyến không chính thức của Microsoft, giọng tiếng Việt đôi lúc chậm hoặc lỗi.
+- **Yue EQ 1.2.1 — Hiểu thiết bị âm thanh đang dùng:**
+  - Tự nhận loa ngoài, loa Bluetooth, tai nghe Bluetooth, tai nghe dây, DAC USB, HDMI và ô tô; tai nghe, DAC và ô tô giữ âm thanh nguyên bản, chỉ loa ngoài mới được tinh chỉnh. Có thể đánh dấu một thiết bị Bluetooth là loa.
+  - **Âm lượng thông minh** theo chuẩn LUFS, bù trầm bổng khi nghe nhỏ.
+  - Preset **Tự động** chọn kiểu nhạc, video hoặc giọng nói theo trang.
+  - Bộ giới hạn true-peak, tăng độ lớn (+2,5 đến +10 dB) và 14 kiểu âm thanh vòm 3D kèm 7 kiểu phòng vang.
+- **Chuyển động mượt trên toàn ứng dụng:**
+  - **Vuốt lùi xem trước** (Android 13 trở lên): trang trượt theo ngón tay, kể cả trong các trang cài đặt.
+  - Bảng và hộp thoại mở, đóng có hiệu ứng, kéo xuống để đóng; danh sách tab, thanh địa chỉ, thanh tìm kiếm và dịch trang đều có chuyển động.
+- **Sửa lỗi:**
+  - Thoát video toàn màn hình bị nhảy lên đầu trang (cả tab thường và tab ẩn danh).
+  - Yue EQ có lúc không nhận ra tai nghe Bluetooth và coi là loa ngoài.
+
+---
+
 ## Nhật ký thay đổi — `v1.0.6`
 
 Hoàn thiện khung tiện ích mở rộng, ra mắt 2 tiện ích chính chủ của Yue, sắp xếp lại toàn bộ cài đặt và đưa Yue lên đảo động trên thanh trạng thái.
