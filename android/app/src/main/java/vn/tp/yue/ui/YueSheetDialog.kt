@@ -162,7 +162,7 @@ class YueSheetDialog(context: Context, private val bottomSheet: Boolean) :
         }
     }
 
-    // ── drag to dismiss (bottom sheets) ──────────────────────────────────────
+    // --- drag to dismiss (bottom sheets) ---
 
     /**
      * Card layout for bottom sheets: steals a downward drag from its children (buttons, grids,

@@ -5,13 +5,13 @@ Yue Voice đọc to truyện chữ và bài báo trên mọi trang web. Bạn c�
 ## Hai loại giọng đọc
 
 - Giọng của máy: dùng bộ đọc có sẵn trên điện thoại (Google, Samsung, Honor…). Miễn phí, không cần mạng sau khi tải giọng tiếng Việt. Nút "Đổi bộ đọc" mở thẳng phần cài đặt giọng nói của Android.
-- Giọng Microsoft Hoài My (nữ) và Nam Minh (nam): giọng Neural tự nhiên hơn, cần key Azure Speech của riêng bạn. Gói F0 miễn phí cho 500.000 ký tự mỗi tháng. Phần cài đặt có hướng dẫn 4 bước lấy key và nút kiểm tra key.
-- Nếu giọng Microsoft bị lỗi (hết hạn mức, sai key, mất mạng), Yue Voice tự chuyển sang giọng của máy để không bị ngắt giữa chừng.
+- Giọng Microsoft Edge (mặc định): hơn 300 giọng Neural của Microsoft, gồm Hoài My, Nam Minh, Xiaoxiao, Jenny… Miễn phí, không cần key, nhưng cần mạng. Chế độ "Tự động" chọn giọng theo ngôn ngữ của từng đoạn. Có tìm giọng, lọc theo ngôn ngữ, giọng yêu thích và nghe thử.
+- Giọng Microsoft là dịch vụ trực tuyến không chính thức, có lúc chậm hoặc lỗi (giọng tiếng Việt hay lỗi hơn). Khi lỗi, Yue Voice dừng lại và hiện nút "Thử lại" hoặc "Đọc bằng giọng máy". Bạn có thể bật "Lỗi mạng thì đọc tạm bằng giọng máy" để tự chuyển.
 
 ## Khi đọc
 
 - Tự nhận phần nội dung chính của trang, bỏ qua menu, quảng cáo và chú thích.
-- Tô sáng đoạn đang đọc và tự cuộn theo.
+- Tô sáng đoạn đang đọc và tự cuộn theo. Với giọng Microsoft, tô sáng từng từ theo đúng lúc giọng đọc phát âm.
 - Đọc hết chương thì tự mở chương tiếp theo và đọc tiếp.
 - Hẹn giờ tắt sau 15, 30, 45, 60 hoặc 90 phút.
 - Chỉnh tốc độ và cao độ giọng đọc, nghe thử ngay trong cài đặt.
@@ -25,4 +25,4 @@ Yue Voice đọc to truyện chữ và bài báo trên mọi trang web. Bạn c�
 ## Quyền riêng tư
 
 - Giọng của máy xử lý hoàn toàn trên điện thoại.
-- Với giọng Microsoft, chỉ đoạn văn đang đọc được gửi tới máy chủ Azure Speech bằng key của bạn. Key chỉ lưu trong trình duyệt.
+- Với giọng Microsoft, chỉ đoạn văn đang đọc (và đoạn kế tiếp, để đọc liền mạch) được gửi tới máy chủ giọng đọc của Microsoft. Yue không lưu lại nội dung và không ghi nội dung vào nhật ký.

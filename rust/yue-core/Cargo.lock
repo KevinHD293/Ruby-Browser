@@ -559,6 +559,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "nanomp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fa2238e662d3d3c1a71168b3278f23422cf9bf76f6943ee6b1c2581d74eb5c"
+
+[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1270,13 +1276,17 @@ dependencies = [
  "aes",
  "arc-swap",
  "cbc",
+ "getrandom",
  "jni",
  "libc",
+ "nanomp3-core",
  "once_cell",
  "psl",
  "regex",
+ "ring",
  "rqrr",
  "rustls",
+ "serde_json",
  "socket2",
  "url",
  "webpki-roots",

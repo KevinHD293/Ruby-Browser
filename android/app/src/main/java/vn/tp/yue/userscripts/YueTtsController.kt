@@ -225,6 +225,7 @@ object YueTtsController {
     }
 
     fun stop(tabId: Int = -1) {
+        YueEdgeTts.stop(tabId)
         mainHandler.post {
             if (tabId > 0 && activeTabId != tabId) return@post
             pending = null
@@ -275,6 +276,7 @@ object YueTtsController {
                 }
                 info.put("activeLabel", label)
                 info.put("engines", engines)
+                info.put("edge", YueEdgeTts.isAvailable())
                 val qId = JSONObject.quote(reqId)
                 wv.post {
                     wv.evaluateJavascript(
@@ -330,6 +332,16 @@ object YueTtsController {
         if (lang.isBlank()) return Locale("vi", "VN")
         val parts = lang.replace('_', '-').split('-')
         return if (parts.size >= 2) Locale(parts[0], parts[1]) else Locale(parts[0])
+    }
+
+    /** Audio focus for Yue Edge TTS playback (shared with the device engine). */
+    fun acquireFocus(ctx: Context) {
+        if (audioManager == null) audioManager = ctx.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        requestAudioFocus()
+    }
+
+    fun releaseFocusIfIdle() {
+        if (!YueEdgeTts.isSpeaking() && runCatching { tts?.isSpeaking }.getOrNull() != true) abandonAudioFocus()
     }
 
     private fun requestAudioFocus() {

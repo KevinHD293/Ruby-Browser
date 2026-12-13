@@ -1,5 +1,6 @@
 pub mod adblock_engine;
 pub mod dns_vpn;
+pub mod edge_tts;
 pub mod hls;
 pub mod media_sniffer;
 pub mod qr_scanner;
@@ -511,4 +512,104 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeUserscriptMatch
     }))
     .unwrap_or(false);
     if ok { 1 } else { 0 }
+}
+
+// ── Yue Edge TTS ─────────────────────────────────────────────────────────────
+
+struct JniEdgeSink<'e, 'a> {
+    env: &'e mut JNIEnv<'a>,
+    cb: &'e JObject<'a>,
+}
+
+impl edge_tts::Sink for JniEdgeSink<'_, '_> {
+    fn pcm(&mut self, samples: &[i16], sample_rate: u32) -> bool {
+        let env = &mut *self.env;
+        let Ok(arr) = env.new_short_array(samples.len() as i32) else { return false };
+        if env.set_short_array_region(&arr, 0, samples).is_err() {
+            let _ = env.delete_local_ref(arr);
+            return false;
+        }
+        let keep = env
+            .call_method(self.cb, "onPcm", "([SI)Z", &[JValue::Object(&arr), JValue::Int(sample_rate as i32)])
+            .and_then(|v| v.z())
+            .unwrap_or(false);
+        let _ = env.delete_local_ref(arr);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+            return false;
+        }
+        keep
+    }
+
+    fn word(&mut self, offset_samples: u64, duration_samples: u64, text: &str) {
+        let env = &mut *self.env;
+        let Ok(s) = env.new_string(text) else { return };
+        let _ = env.call_method(
+            self.cb,
+            "onWord",
+            "(JJLjava/lang/String;)V",
+            &[JValue::Long(offset_samples as i64), JValue::Long(duration_samples as i64), JValue::Object(&s)],
+        );
+        let _ = env.delete_local_ref(s);
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+}
+
+/// Blocks the calling thread while speaking. Returns "OK" or "ERR\t<code>\t<detail>".
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeEdgeSynthesize<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    task_id: jlong,
+    text: JString<'a>,
+    voice: JString<'a>,
+    rate: JString<'a>,
+    pitch: JString<'a>,
+    max_attempts: jint,
+    callback: JObject<'a>,
+) -> JString<'a> {
+    let text = read_jstring(&mut env, text);
+    let voice = read_jstring(&mut env, voice);
+    let rate = read_jstring(&mut env, rate);
+    let pitch = read_jstring(&mut env, pitch);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let req = edge_tts::Request { text: &text, voice: &voice, rate: &rate, pitch: &pitch, max_attempts: max_attempts.max(1) as u32 };
+        let mut sink = JniEdgeSink { env: &mut env, cb: &callback };
+        match edge_tts::synthesize(task_id, &req, &mut sink) {
+            Ok(()) => "OK".to_string(),
+            Err(e) => format!("ERR\t{}\t{}", e.code(), e.detail().replace(['\t', '\n'], " ")),
+        }
+    }));
+    let out = result.unwrap_or_else(|_| "ERR\tinternal\tpanic".to_string());
+    to_jstring(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeEdgeCancel<'a>(
+    _env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    task_id: jlong,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| edge_tts::cancel(task_id)));
+}
+
+/// "url\nHeader: value\n..." for the voice list request.
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeEdgeVoicesRequest<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |_| {
+        let (url, headers) = edge_tts::voices_request();
+        let mut s = url;
+        for (k, v) in headers {
+            s.push('\n');
+            s.push_str(k);
+            s.push_str(": ");
+            s.push_str(&v);
+        }
+        s
+    })
 }

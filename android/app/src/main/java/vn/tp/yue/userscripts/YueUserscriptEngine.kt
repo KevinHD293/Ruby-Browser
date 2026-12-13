@@ -452,8 +452,30 @@ object YueUserscriptEngine {
                 val lang = obj.optString("lang", "vi-VN")
                 val voice = obj.optString("voice", "")
                 if (uid.isNotEmpty()) {
-                    YueTtsController.speak(ctx, tab.id, wv, text, rate, pitch, lang, voice, uid)
+                    if (obj.optString("engine", "") == "edge") {
+                        YueTtsController.stop(tab.id)
+                        YueEdgeTts.speak(ctx, tab.id, wv, text, voice, rate, pitch, uid)
+                    } else {
+                        YueEdgeTts.stop(tab.id)
+                        YueTtsController.speak(ctx, tab.id, wv, text, rate, pitch, lang, voice, uid)
+                    }
                 }
+                return true
+            }
+            "US_TTS_PREFETCH" -> {
+                if (obj.optString("engine", "") == "edge") {
+                    YueEdgeTts.prefetch(
+                        obj.optString("text", ""),
+                        obj.optString("voice", ""),
+                        obj.optDouble("rate", 1.0).toFloat(),
+                        obj.optDouble("pitch", 1.0).toFloat()
+                    )
+                }
+                return true
+            }
+            "US_TTS_EDGE_VOICES" -> {
+                val reqId = obj.optString("reqId", "")
+                if (reqId.isNotEmpty()) YueEdgeTts.fetchVoicesAsync(ctx, wv, reqId)
                 return true
             }
             "US_TTS_VOICES" -> {
@@ -568,6 +590,8 @@ object YueUserscriptEngine {
         "US_GM_XHR" to listOf("GM_xmlhttpRequest", "GM.xmlHttpRequest", "GM.xmlhttpRequest"),
         "US_TTS_SPEAK" to listOf("GM_tts", "GM.tts"),
         "US_TTS_VOICES" to listOf("GM_tts", "GM.tts"),
+        "US_TTS_PREFETCH" to listOf("GM_tts", "GM.tts"),
+        "US_TTS_EDGE_VOICES" to listOf("GM_tts", "GM.tts"),
         "US_TTS_STOP" to listOf("GM_tts", "GM.tts"),
         "US_TTS_SESSION" to listOf("GM_tts", "GM.tts"),
         "US_TTS_SESSION_END" to listOf("GM_tts", "GM.tts"),
@@ -1409,7 +1433,8 @@ object YueUserscriptEngine {
                   onStart: __own(o, 'onStart'),
                   onDone: __own(o, 'onDone'),
                   onError: __own(o, 'onError'),
-                  onMissingVoice: __own(o, 'onMissingVoice')
+                  onMissingVoice: __own(o, 'onMissingVoice'),
+                  onWord: __own(o, 'onWord')
                 };
                 post({
                   type: 'US_TTS_SPEAK',
@@ -1419,9 +1444,29 @@ object YueUserscriptEngine {
                   rate: Number(__own(o, 'rate') || 1.0),
                   pitch: Number(__own(o, 'pitch') || 1.0),
                   lang: String(__own(o, 'lang') || 'vi-VN'),
-                  voice: String(__own(o, 'voice') || '')
+                  voice: String(__own(o, 'voice') || ''),
+                  engine: String(__own(o, 'engine') || '')
                 });
                 return uid;
+              },
+              // Edge engine only: start synthesising a chunk ahead so it plays without a gap.
+              prefetch: function(text, opts) {
+                var o = opts || {};
+                post({
+                  type: 'US_TTS_PREFETCH',
+                  sid: sid,
+                  text: String(text || ''),
+                  rate: Number(__own(o, 'rate') || 1.0),
+                  pitch: Number(__own(o, 'pitch') || 1.0),
+                  voice: String(__own(o, 'voice') || ''),
+                  engine: String(__own(o, 'engine') || '')
+                });
+              },
+              // Microsoft Edge online voices: cb(list|null), list items {name, lang, gender, label}.
+              getEdgeVoices: function(cb) {
+                var rid = __rid('tev_' + sid + '_');
+                __ttsVoiceMap[rid] = cb;
+                post({ type: 'US_TTS_EDGE_VOICES', sid: sid, reqId: rid });
               },
               getVoices: function(cb) {
                 var rid = __rid('tv_' + sid + '_');
@@ -1607,6 +1652,8 @@ object YueUserscriptEngine {
               else if (state === 'done') {
                 delete __ttsMap[uid];
                 if (typeof opts.onDone === 'function') { try { opts.onDone(); } catch (_) {} }
+              } else if (state === 'word') {
+                if (typeof opts.onWord === 'function') { try { opts.onWord(err); } catch (_) {} }
               } else if (state === 'missing_voice') {
                 if (typeof opts.onMissingVoice === 'function') { try { opts.onMissingVoice(err); } catch (_) {} }
               } else if (state === 'error') {
