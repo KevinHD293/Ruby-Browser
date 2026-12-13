@@ -4,6 +4,13 @@ Yue EQ chỉnh âm thanh cho video và nhạc phát trên trang web, giúp loa n
 
 Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực tuyến ngay trên trình duyệt. Để thưởng thức âm thanh ở chất lượng cao nhất, bạn có thể dùng Nhạc Quán Neo – Tịch Phong Nhạc Quán, ứng dụng nghe nhạc chuyên dụng cùng thuộc hệ sinh thái Tịch Phong Thiên Sơn (夕风天山) với Yue Browser.
 
+## Tự nhận biết thiết bị phát
+
+- Yue Browser báo cho Yue EQ biết âm thanh đang phát ra loa điện thoại, loa Bluetooth, tai nghe hay DAC.
+- Tai nghe, DAC, âm thanh ô tô và HDMI được giữ âm thuần: preset loa ngoài, Psycho Bass, Âm vòm 3D và bù nghe nhỏ tạm nghỉ, tránh cảm giác chói, ù hay chóng mặt khi đeo tai nghe.
+- Âm lượng thông minh, Bù âm lượng và chống rè vẫn hoạt động trên mọi thiết bị.
+- Loa Bluetooth mà Android không nhận ra được có thể đánh dấu "Thiết bị Bluetooth này là loa", Yue sẽ nhớ cho lần sau.
+
 ## 5 preset cho loa ngoài
 
 - Trầm Lực: tăng mạnh tiếng trầm, hợp nhạc EDM, rap, phim hành động.
@@ -13,10 +20,11 @@ Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực t
 - Đàm Thoại: làm rõ giọng nói, hợp podcast, sách nói, tin tức.
 - Nguyên Âm: tắt chỉnh âm, giữ âm thanh gốc.
 - Tùy chỉnh: tự kéo 10 băng tần từ 31 Hz đến 16 kHz.
+- Tự động: chọn preset theo nội dung trang đang phát. Nhạc dùng Trầm Lực, video và phim dùng Hòa Tấu, podcast và tin tức dùng Đàm Thoại. Yue EQ nhận biết dựa trên trang web và tiêu đề video, không dùng AI, không gửi dữ liệu đi đâu.
 
 ## Âm thanh
 
-- Psycho Bass tạo thêm hài âm trầm để loa nhỏ nghe như có tiếng bass sâu hơn, có thanh chỉnh độ mạnh.
+- Psycho Bass tạo thêm hài âm trầm bậc 2–4 để loa nhỏ nghe như có tiếng bass sâu hơn, kể cả khi nhạc nhỏ, có thanh chỉnh độ mạnh.
 - Bộ giới hạn chống vỡ tiếng và tự hạ âm lượng đầu vào khi tăng băng tần, nên tăng trầm mạnh vẫn không bị rè.
 - Đồ thị đáp tuyến cho thấy ngay preset đang tăng hay giảm vùng tần số nào.
 
@@ -29,6 +37,8 @@ Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực t
 
 ## Âm lượng và chống rè
 
+- Âm lượng thông minh: đo độ to của từng video, bài nhạc theo chuẩn LUFS (ITU-R BS.1770) rồi đưa về cùng mức −14 LUFS, để YouTube, TikTok hay trang tin nghe đều tai. Khi chuyển sang video mới, mức cũ được giữ cho tới khi đo xong nên không bị hụt tiếng.
+- Bù khi nghe nhỏ (ISO 226): nghe ở âm lượng thấp tai sẽ hụt trầm và cao trước, Yue EQ bù lại theo âm lượng máy, chỉ trên loa.
 - Bù âm lượng +2,5, +4,5, +7 hoặc +10 dB cho video và bản thu nhỏ tiếng.
 - Chống rè đỉnh True Peak: giữ đỉnh dưới −0,8 dB, dò cả đỉnh nằm giữa các mẫu bằng cách lấy mẫu 4 lần, nên tăng bass, EQ hay âm lượng vẫn không bị vỡ tiếng.
 - Bảng chỉnh âm hiện trực tiếp mức đỉnh và mức đang giảm.
@@ -36,6 +46,7 @@ Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực t
 ## Cách dùng
 
 - Nút EQ nổi hiện ra khi trang có âm thanh. Chạm vào để mở bảng chỉnh âm.
+- Bảng chỉnh âm trượt lên và hiện dần, kéo xuống để đóng.
 - Có thể tắt EQ riêng cho từng trang web, hoặc bật tắt nhanh trong menu tiện ích.
 - Cài đặt được lưu và áp dụng cho mọi trang, kể cả trình phát nhúng trong trang.
 - Giao diện tự theo màu và chế độ sáng, tối của Yue Browser.

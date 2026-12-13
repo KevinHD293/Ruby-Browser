@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Yue EQ — Âm thanh loa ngoài Honor
 // @namespace    https://doccosau.github.io/Yue-Browser/
-// @version      1.1.1
-// @description  Chỉnh âm thanh cho video và nhạc trên mọi trang web. Gồm 5 preset 10 băng tần cho loa ngoài, Psycho Bass làm dày tiếng trầm, Âm vòm 3D với 14 kiểu không gian, Bù âm lượng và bộ chống rè đỉnh True Peak.
+// @version      1.2.0
+// @description  Chỉnh âm thanh cho video và nhạc trên mọi trang web. Gồm 5 preset 10 băng tần cho loa ngoài và chế độ Tự động theo nội dung, Psycho Bass làm dày tiếng trầm, Âm vòm 3D với 14 kiểu không gian, Âm lượng thông minh (LUFS), Bù âm lượng và bộ chống rè đỉnh True Peak. Tự nhận biết tai nghe, DAC để giữ âm thuần.
 // @author       Yue Browser Official Team
 // @icon         data:image/png;base64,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
 // @match        https://*/*
@@ -11,6 +11,7 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_audio
 // ==/UserScript==
 
 (function () {
@@ -44,6 +45,9 @@
   var PB_FILTER_Q = 0.707;
   // AppLocalCache: setting_psycho_bass_strength default 0.72, clamp 0.1..1.0; speaker Psycho Bass default ON
   var PB_DEFAULT_STRENGTH = 0.72;
+  // Worklet harmonic generator: pure 2nd–4th harmonics, so it needs more gain than the
+  // fallback curve to be heard (2nd harmonic ≈ −6 dB vs the bass at the default strength).
+  var PB_HARMONIC_GAIN = 3;
   // Android BassBoost (AOSP EffectBundle): level = 15 * strength / 1000 dB, centred at 90 Hz
   var BB_CENTRE_HZ = 90;
   var BB_Q = 0.8;
@@ -82,6 +86,23 @@
     }
   ];
   var CUSTOM_ID = 'custom';
+  // "Tự động": the preset follows what the page plays (music / video / speech).
+  var AUTO_ID = 'auto';
+  var SCENE_PRESET = { music: 'honor_shock_bass', video: 'honor_dynamic_bgm', speech: 'honor_audiobook' };
+  var SCENE_NAME = { music: 'Nhạc', video: 'Video', speech: 'Giọng nói' };
+
+  // Smart volume: every source is brought to the same programme loudness (BS.1770 / EBU R128
+  // gating), like Nhạc Quán's per-track LUFS. −14 LUFS is the level YouTube and Spotify use.
+  var LUFS_TARGET = -14;
+  var LUFS_MAX_BOOST_DB = 9;
+  var LUFS_MAX_CUT_DB = -12;
+
+  // Low-volume compensation (ISO 226 equal-loudness): at low media volume the ear loses bass
+  // first, then treble. Only on loudspeakers, never on headphones.
+  var ISO_LOW_HZ = 140;
+  var ISO_HIGH_HZ = 8000;
+  var ISO_MAX_LOW_DB = 7;
+  var ISO_MAX_HIGH_DB = 2.5;
 
   // AudioEffectManager.setLoudnessGain options (LoudnessEnhancer target gain, mB)
   var LOUDNESS_OPTIONS_MB = [250, 450, 700, 1000];
@@ -178,7 +199,7 @@
   function readSettingsFromStore() {
     var strength = parseFloat(initPref('psycho_bass_strength', String(PB_DEFAULT_STRENGTH)));
     var presetId = String(initPref('eq_preset', 'honor_shock_bass'));
-    if (presetId !== CUSTOM_ID && !findPreset(presetId)) presetId = 'honor_shock_bass';
+    if (presetId !== CUSTOM_ID && presetId !== AUTO_ID && !findPreset(presetId)) presetId = 'honor_shock_bass';
     var spatialId = String(initPref('spatial_preset', SPATIAL_DEFAULT_ID));
     var sp = findSpatial(spatialId);
     if (!sp) { spatialId = SPATIAL_DEFAULT_ID; sp = findSpatial(spatialId); }
@@ -198,7 +219,10 @@
       spatial: !!initPref('spatial_enabled', false),
       spatialPreset: spatialId,
       spatialWidth: clamp(isFinite(width) ? width : sp.virt, 0, 1000),
-      spatialReverb: findReverb(isFinite(reverb) ? reverb : sp.reverb).id
+      spatialReverb: findReverb(isFinite(reverb) ? reverb : sp.reverb).id,
+      routeAware: !!initPref('route_aware', true),
+      smartVolume: !!initPref('smart_volume', true),
+      lowVolumeComp: !!initPref('low_volume_comp', true)
     };
   }
 
@@ -231,16 +255,83 @@
   // Effective DSP parameters (same rules as AudioEffectManager + nq-engine)
   // ─────────────────────────────────────────────────────────────────────────
 
+  // Output route from Yue (GM_audio): { kind, name, loudspeaker, canMarkSpeaker, userMarkedSpeaker, volume }.
+  // null = unknown (other browsers, or not reported yet): treated as the phone speaker.
+  var audioRoute = null;
+  var autoScene = 'video';
+
+  // Same rule as Nhạc Quán: speaker tuning only on the phone speaker or a Bluetooth speaker;
+  // headphones, DACs, car and HDMI stay pure. Loudness boost, smart volume and the limiter stay.
+  function pureRoute() {
+    return settings.routeAware && !!audioRoute && audioRoute.loudspeaker === false;
+  }
+
+  function resolvedPresetId() {
+    return settings.preset === AUTO_ID ? SCENE_PRESET[autoScene] || SCENE_PRESET.video : settings.preset;
+  }
+
   function activeBands() {
-    if (settings.preset === CUSTOM_ID) return settings.customBands.slice();
-    var p = findPreset(settings.preset);
+    var id = resolvedPresetId();
+    if (id === CUSTOM_ID) return settings.customBands.slice();
+    var p = findPreset(id);
     return (p ? p.bands : PRESETS[0].bands).slice();
   }
 
   function activeBassBoostStrength() {
-    if (settings.preset === CUSTOM_ID) return 0;
-    var p = findPreset(settings.preset);
+    var id = resolvedPresetId();
+    if (id === CUSTOM_ID) return 0;
+    var p = findPreset(id);
     return p ? p.bassBoost : 0;
+  }
+
+  // ISO 226 compensation from the media volume (0..1). Android steps are roughly even in dB over
+  // a ~45 dB span, so (1 − v) · 45 is how far below the reference level the listener is.
+  function lowVolumeCompDb() {
+    if (!settings.lowVolumeComp || pureRoute() || !audioRoute || typeof audioRoute.volume !== 'number') return { low: 0, high: 0 };
+    var below = clamp(1 - audioRoute.volume, 0, 1) * 45;
+    if (below < 6) return { low: 0, high: 0 };
+    return {
+      low: Math.round(clamp((below - 6) * 0.22, 0, ISO_MAX_LOW_DB) * 10) / 10,
+      high: Math.round(clamp((below - 6) * 0.07, 0, ISO_MAX_HIGH_DB) * 10) / 10
+    };
+  }
+
+  // ── Auto scene: what kind of audio the page plays (site + title keywords, no AI) ──
+  var MUSIC_HOSTS = ['music.youtube.com', 'soundcloud.com', 'zingmp3.vn', 'nhaccuatui.com', 'open.spotify.com',
+    'deezer.com', 'tidal.com', 'bandcamp.com', 'music.apple.com', 'keeng.vn', 'nhac.vn', 'mixcloud.com',
+    'audiomack.com', 'music.amazon.com', 'jamendo.com', 'nhacquan.io.vn'];
+  var SPEECH_HOSTS = ['podcasts.apple.com', 'podcasts.google.com', 'voiz.vn', 'fonos.vn', 'audible.com', 'ted.com',
+    'vnexpress.net', 'tuoitre.vn', 'thanhnien.vn', 'dantri.com.vn', 'vietnamnet.vn', 'znews.vn', 'zingnews.vn',
+    'vov.vn', 'voh.com.vn', 'bbc.com', 'bbc.co.uk', 'cnn.com', 'sachnoiviet.net', 'archive.org'];
+  var MUSIC_WORDS = /(^|[^a-z0-9])(mv|m\/v|official (music )?video|official audio|lyrics?|lyric video|karaoke|remix|cover|ost|acoustic|live session|music|song|album|playlist|nhạc|bài hát|ca khúc|lời bài hát|beat|instrumental|lofi|lo-fi|vinahouse|nonstop)(?![a-z0-9])/i;
+  var SPEECH_WORDS = /(^|[^a-z0-9])(podcast|talk ?show|interview|phỏng vấn|tin tức|bản tin|thời sự|news|sách nói|audiobook|truyện audio|đọc truyện|review|hướng dẫn|tutorial|bài giảng|lecture|học|tâm sự|chia sẻ|radio)(?![a-z0-9])/i;
+
+  function hostIn(host, list) {
+    for (var i = 0; i < list.length; i++) {
+      if (host === list[i] || host.slice(-(list[i].length + 1)) === '.' + list[i]) return true;
+    }
+    return false;
+  }
+
+  function classifyScene() {
+    var host = topHost().toLowerCase();
+    var path = '';
+    var title = '';
+    try { path = location.pathname || ''; title = document.title || ''; } catch (_) {}
+    if (host === 'open.spotify.com' && /^\/(episode|show)\//.test(path)) return 'speech';
+    if (hostIn(host, MUSIC_HOSTS)) return 'music';
+    if (hostIn(host, SPEECH_HOSTS) || /podcast|radio/.test(host)) return 'speech';
+    if (SPEECH_WORDS.test(title)) return 'speech';
+    if (MUSIC_WORDS.test(title)) return 'music';
+    return 'video';
+  }
+
+  function refreshAutoScene() {
+    if (!IS_TOP) return;
+    var next = classifyScene();
+    if (next === autoScene) return;
+    autoScene = next;
+    if (settings.preset === AUTO_ID) onSettingsChanged();
   }
 
   // biquad.rs calculate_preamp_gain: -(max positive band gain), else 0
@@ -262,7 +353,7 @@
   // AudioEffectManager.applySpatialPreset: 3D replaces the software PEQ with the preset's
   // 5-band Equalizer curve + BassBoost, and adds Virtualizer + PresetReverb.
   function spatialActive() {
-    return settings.spatial && !!findSpatial(settings.spatialPreset);
+    return settings.spatial && !pureRoute() && !!findSpatial(settings.spatialPreset);
   }
 
   function activeSpatialEqDb() {
@@ -271,16 +362,23 @@
   }
 
   function effectivePeqBands() {
-    return spatialActive() ? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] : activeBands();
+    return spatialActive() || pureRoute() ? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] : activeBands();
   }
 
   function effectiveBassBoostStrength() {
+    if (pureRoute()) return 0;
     return spatialActive() ? findSpatial(settings.spatialPreset).bass : activeBassBoostStrength();
+  }
+
+  function psychoActive() {
+    return settings.psychoBass && !pureRoute();
   }
 
   function effectivePreampDb() {
     // biquad.rs calculate_preamp_gain on whichever EQ curve is active; BassBoost peaks go to the limiter.
-    return preampDb(spatialActive() ? activeSpatialEqDb() : activeBands());
+    var comp = lowVolumeCompDb();
+    var base = preampDb(spatialActive() ? activeSpatialEqDb() : effectivePeqBands());
+    return Math.min(base, -Math.max(comp.low, comp.high));
   }
 
   // RBJ peaking magnitude (identical to nq-engine compute_biquad_coeffs PK and Web Audio 'peaking')
@@ -309,6 +407,7 @@
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  // AudioWorklet processors: true-peak limiter and Psycho Bass harmonic generator.
   // True-peak limiter (AudioWorklet). Same law as nq-engine DynamicsChain::process_limiter_frame
   // (linked stereo, 0.5 ms attack, 80 ms release, −0.8 dB ceiling, input gain, hard clamp),
   // but the detector also checks 4× oversampled inter-sample peaks (BS.1770 true peak);
@@ -441,6 +540,151 @@
         }
       }
       registerProcessor('yue-true-peak-limiter', YueTruePeakLimiter);
+
+      // Psycho Bass harmonic generator (missing-fundamental virtual bass).
+      // Same band plan as nq-engine psycho_bass.rs (sub < 110 Hz, harmonics kept in 65-250 Hz),
+      // but the sub band is level-normalised and fed to Chebyshev polynomials, so the output holds
+      // only the 2nd-4th harmonics (no copy of the fundamental) at a fixed ratio to the bass level.
+      function biquad(type, f, q) {
+        var w = 2 * Math.PI * Math.min(f, sampleRate * 0.45) / sampleRate;
+        var c = Math.cos(w), a = Math.sin(w) / (2 * q), a0 = 1 + a;
+        var lp = type === 'lp';
+        var b0 = (lp ? (1 - c) : (1 + c)) / 2 / a0;
+        return { b0: b0, b1: (lp ? 2 : -2) * b0, b2: b0, a1: -2 * c / a0, a2: (1 - a) / a0, z1: [0, 0], z2: [0, 0] };
+      }
+      function run(s, ch, x) {
+        var y = s.b0 * x + s.z1[ch];
+        s.z1[ch] = s.b1 * x - s.a1 * y + s.z2[ch];
+        s.z2[ch] = s.b2 * x - s.a2 * y;
+        return y;
+      }
+      var W2 = 0.55, W3 = 0.3, W4 = 0.15;
+
+      class YuePsychoBass extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          // 4th-order Butterworth split at 110 Hz keeps upper-bass out of the generator
+          this.sub1 = biquad('lp', 110, 0.5412);
+          this.sub2 = biquad('lp', 110, 1.3066);
+          this.hpf = biquad('hp', 65, 0.707);
+          this.lpf = biquad('lp', 250, 0.707);
+          this.env = [0, 0];
+          this.envK = 1 - Math.exp(-2 * Math.PI * 12 / sampleRate);
+          this.enabled = true;
+          var self = this;
+          this.port.onmessage = function (e) {
+            if (e.data && typeof e.data.enabled === 'boolean') self.enabled = e.data.enabled;
+          };
+        }
+
+        process(inputs, outputs) {
+          var input = inputs[0];
+          var output = outputs[0];
+          var frames = output[0].length;
+          var chans = Math.min(2, output.length);
+          for (var ch = 0; ch < chans; ch++) {
+            var src = input.length ? input[Math.min(ch, input.length - 1)] : null;
+            var out = output[ch];
+            for (var n = 0; n < frames; n++) {
+              var x = src ? src[n] : 0;
+              var sub = run(this.sub2, ch, run(this.sub1, ch, x));
+              var e = this.env[ch] + this.envK * (sub * sub - this.env[ch]);
+              this.env[ch] = e;
+              var amp = Math.sqrt(2 * e);
+              var h = 0;
+              if (this.enabled && amp > 1e-7) {
+                var u = sub / amp;
+                if (u > 1) u = 1; else if (u < -1) u = -1;
+                var u2 = u * u;
+                h = amp * (W2 * (2 * u2 - 1) + W3 * (4 * u2 - 3) * u + W4 * (8 * u2 * u2 - 8 * u2 + 1));
+              }
+              out[n] = run(this.lpf, ch, run(this.hpf, ch, h));
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('yue-psycho-bass', YuePsychoBass);
+
+      // Programme loudness meter (ITU-R BS.1770-4): K-weighting (RLB high-pass + high shelf),
+      // 400 ms blocks every 100 ms, absolute gate −70 LUFS and relative gate −10 LU over the last
+      // 90 s of the current source. Measures the source before Yue EQ, so tuning never feeds back.
+      function kShelf() {
+        var f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+        var K = Math.tan(Math.PI * f0 / sampleRate);
+        var Vh = Math.pow(10, G / 20), Vb = Math.pow(Vh, 0.4996667741545416);
+        var a0 = 1 + K / Q + K * K;
+        return { b0: (Vh + Vb * K / Q + K * K) / a0, b1: 2 * (K * K - Vh) / a0, b2: (Vh - Vb * K / Q + K * K) / a0,
+          a1: 2 * (K * K - 1) / a0, a2: (1 - K / Q + K * K) / a0, z1: [0, 0], z2: [0, 0] };
+      }
+      function kHighpass() {
+        var f0 = 38.13547087602444, Q = 0.5003270373238773;
+        var K = Math.tan(Math.PI * f0 / sampleRate);
+        var a0 = 1 + K / Q + K * K;
+        return { b0: 1 / a0, b1: -2 / a0, b2: 1 / a0, a1: 2 * (K * K - 1) / a0, a2: (1 - K / Q + K * K) / a0, z1: [0, 0], z2: [0, 0] };
+      }
+
+      class YueLoudnessMeter extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.shelf = kShelf();
+          this.hp = kHighpass();
+          this.hop = Math.round(sampleRate * 0.1);
+          this.acc = 0;
+          this.n = 0;
+          this.hops = [];
+          this.blocks = [];
+          this.maxBlocks = 900;
+          this.sinceSend = 0;
+          var self = this;
+          this.port.onmessage = function (e) {
+            if (e.data && e.data.reset) { self.hops = []; self.blocks = []; self.acc = 0; self.n = 0; }
+          };
+        }
+
+        integrated() {
+          var b = this.blocks, sum = 0, cnt = 0, i;
+          for (i = 0; i < b.length; i++) if (b[i] > 1e-7) { sum += b[i]; cnt++; }
+          if (!cnt) return null;
+          var rel = (-0.691 + 10 * Math.log10(sum / cnt)) - 10;
+          var relE = Math.pow(10, (rel + 0.691) / 10);
+          sum = 0; cnt = 0;
+          for (i = 0; i < b.length; i++) if (b[i] > 1e-7 && b[i] >= relE) { sum += b[i]; cnt++; }
+          return cnt ? { lufs: -0.691 + 10 * Math.log10(sum / cnt), blocks: cnt } : null;
+        }
+
+        process(inputs) {
+          var input = inputs[0];
+          if (!input || !input.length) return true;
+          var frames = input[0].length;
+          var chans = Math.min(2, input.length);
+          for (var n = 0; n < frames; n++) {
+            var e = 0;
+            for (var ch = 0; ch < chans; ch++) {
+              var y = run(this.hp, ch, run(this.shelf, ch, input[ch][n]));
+              e += y * y;
+            }
+            if (chans === 1) e *= 2; // mono plays on both speakers
+            this.acc += e;
+            if (++this.n >= this.hop) {
+              this.hops.push(this.acc / this.n);
+              this.acc = 0; this.n = 0;
+              if (this.hops.length > 4) this.hops.shift();
+              if (this.hops.length === 4) {
+                this.blocks.push((this.hops[0] + this.hops[1] + this.hops[2] + this.hops[3]) / 4);
+                if (this.blocks.length > this.maxBlocks) this.blocks.shift();
+              }
+              if (++this.sinceSend >= 5) {
+                this.sinceSend = 0;
+                var r = this.integrated();
+                if (r) this.port.postMessage(r);
+              }
+            }
+          }
+          return true;
+        }
+      }
+      registerProcessor('yue-loudness-meter', YueLoudnessMeter);
     };
     return '(' + body.toString() + ')();';
   }
@@ -515,8 +759,11 @@
     }
 
     var input = ctx.createGain();
+    // Smart volume: brings every source to LUFS_TARGET (set from the loudness meter)
+    var norm = ctx.createGain();
     var preamp = ctx.createGain();
-    input.connect(preamp);
+    input.connect(norm);
+    norm.connect(preamp);
 
     var peq = [];
     var prev = preamp;
@@ -543,6 +790,19 @@
       prev = sf;
       speq.push(sf);
     }
+
+    // ISO 226 low-volume compensation (loudspeakers only)
+    var isoLow = ctx.createBiquadFilter();
+    isoLow.type = 'lowshelf';
+    isoLow.frequency.value = ISO_LOW_HZ;
+    isoLow.gain.value = 0;
+    var isoHigh = ctx.createBiquadFilter();
+    isoHigh.type = 'highshelf';
+    isoHigh.frequency.value = ISO_HIGH_HZ;
+    isoHigh.gain.value = 0;
+    prev.connect(isoLow);
+    isoLow.connect(isoHigh);
+    prev = isoHigh;
 
     var sum = ctx.createGain();
     prev.connect(sum); // dry path
@@ -639,7 +899,9 @@
     makeup.connect(ctx.destination);
 
     var eng = {
-      ctx: ctx, input: input, preamp: preamp, peq: peq, speq: speq, pbWet: pbWet, pbShaper: pbShaper,
+      ctx: ctx, input: input, norm: norm, normDb: 0, lufs: null, lufsBlocks: 0, lufsMeter: null, lufsResetAt: 0,
+      isoLow: isoLow, isoHigh: isoHigh, preamp: preamp, peq: peq, speq: speq, pbWet: pbWet, pbShaper: pbShaper,
+      pbSrc: prev, pbSub: pbSub, pbLpf: pbLpf, pb: null,
       bassBoost: bassBoost, width: width, merge: merge, dry: dry, convolver: convolver, wet: wet,
       reverbId: 0, reverbLinked: false, loudness: loudness,
       limiter: limiter, makeup: makeup, tp: null, tpState: 'loading', meter: null, curveStrength: -1
@@ -690,6 +952,27 @@
         try { eng.makeup.disconnect(); } catch (_) {}
         eng.tp = node;
         eng.tpState = 'worklet';
+        try {
+          var pb = new AudioWorkletNode(ctx, 'yue-psycho-bass', {
+            numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+            channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers'
+          });
+          eng.pbSrc.disconnect(eng.pbSub);
+          eng.pbLpf.disconnect();
+          eng.pbSrc.connect(pb);
+          pb.connect(eng.pbWet);
+          eng.pb = pb;
+        } catch (_) {}
+        try {
+          var meter = new AudioWorkletNode(ctx, 'yue-loudness-meter', {
+            numberOfInputs: 1, numberOfOutputs: 0,
+            channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers'
+          });
+          meter.port.onmessage = function (e) { onLoudness(eng, e.data); };
+          eng.input.connect(meter);
+          eng.lufsMeter = meter;
+          eng.lufsResetAt = ctx.currentTime;
+        } catch (_) {}
         applyEngine();
         updateMeterUi();
       }).catch(function () { attempt(i + 1); });
@@ -728,6 +1011,46 @@
     engine.dry.gain.setTargetAtTime(1 - rv.wet * 0.35, t, 0.05);
   }
 
+  // Gain toward LUFS_TARGET. Quick to settle on a new source (first ~8 s), then slow and steady
+  // so loud and quiet passages inside one video keep their dynamics.
+  function onLoudness(eng, m) {
+    if (!m || typeof m.lufs !== 'number' || !isFinite(m.lufs)) return;
+    eng.lufs = m.lufs;
+    eng.lufsBlocks = m.blocks | 0;
+    applySmartVolume(eng);
+    updateSmartUi();
+  }
+
+  function smartVolumeOn() {
+    return settings.smartVolume && !isBypassed();
+  }
+
+  function applySmartVolume(eng) {
+    if (!eng) return;
+    var t = eng.ctx.currentTime;
+    var want = 0;
+    if (smartVolumeOn()) {
+      // While a new source is still being measured, keep the last level (no dip between videos).
+      if (eng.lufs === null || eng.lufsBlocks < 20) return;
+      want = clamp(LUFS_TARGET - eng.lufs, LUFS_MAX_CUT_DB, LUFS_MAX_BOOST_DB);
+    }
+    want = Math.round(want * 10) / 10;
+    if (Math.abs(want - eng.normDb) < 0.2) return;
+    eng.normDb = want;
+    var tau = t - eng.lufsResetAt < 8 ? 0.6 : 2.5;
+    try { eng.norm.gain.setTargetAtTime(dbToLin(want), t, tau); } catch (_) { eng.norm.gain.value = dbToLin(want); }
+  }
+
+  // A new source starts (next video, next track): measure it from scratch.
+  function resetLoudness() {
+    if (!engine || !engine.lufsMeter) return;
+    engine.lufs = null;
+    engine.lufsBlocks = 0;
+    engine.lufsResetAt = engine.ctx.currentTime;
+    try { engine.lufsMeter.port.postMessage({ reset: true }); } catch (_) {}
+    updateSmartUi();
+  }
+
   function applyEngine() {
     if (!engine) return;
     var ctx = engine.ctx;
@@ -758,8 +1081,11 @@
       setP(engine.pbWet.gain, 0);
       setP(engine.bassBoost.gain, 0);
       setP(engine.width.gain, 0);
+      setP(engine.isoLow.gain, 0);
+      setP(engine.isoHigh.gain, 0);
       setReverb(0);
       setLimiter(false, 0);
+      applySmartVolume(engine);
       return;
     }
 
@@ -768,13 +1094,16 @@
     for (var j = 0; j < engine.peq.length; j++) setP(engine.peq[j].gain, bands[j]);
     var seq = activeSpatialEqDb();
     for (var m = 0; m < engine.speq.length; m++) setP(engine.speq[m].gain, seq[m]);
+    var comp = lowVolumeCompDb();
+    setP(engine.isoLow.gain, comp.low);
+    setP(engine.isoHigh.gain, comp.high);
 
-    if (settings.psychoBass) {
+    if (psychoActive()) {
       if (engine.curveStrength !== settings.psychoStrength) {
         engine.pbShaper.curve = buildPsychoCurve(settings.psychoStrength);
         engine.curveStrength = settings.psychoStrength;
       }
-      setP(engine.pbWet.gain, 0.45 * settings.psychoStrength);
+      setP(engine.pbWet.gain, 0.45 * settings.psychoStrength * (engine.pb ? PB_HARMONIC_GAIN : 1));
     } else {
       setP(engine.pbWet.gain, 0);
     }
@@ -786,6 +1115,7 @@
     setReverb(on3d ? settings.spatialReverb : 0);
 
     setLimiter(settings.limiter, settings.loudnessMb / 100);
+    applySmartVolume(engine);
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -855,6 +1185,7 @@
       return;
     }
     if (!engine) {
+      ensureRoute();
       engine = createEngine();
       if (!engine) return;
       applyEngine();
@@ -880,6 +1211,14 @@
     var t = e.target;
     if (t instanceof HTMLMediaElement) tryHook(t);
   }, true);
+
+  // New source in a hooked element (next video / track, also MSE players like YouTube)
+  ['emptied', 'loadstart'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+      var t = e.target;
+      if (t instanceof HTMLMediaElement && hooked.get(t)) resetLoudness();
+    }, true);
+  });
 
   function onUserGesture() {
     if (engine && engine.ctx.state !== 'running' && engine.ctx.state !== 'closed') {
@@ -923,6 +1262,11 @@
       spatialPreset: settings.spatialPreset,
       spatialWidth: settings.spatialWidth,
       spatialReverb: settings.spatialReverb,
+      routeAware: settings.routeAware,
+      smartVolume: settings.smartVolume,
+      lowVolumeComp: settings.lowVolumeComp,
+      route: audioRoute,
+      autoScene: autoScene,
       topHost: topHost()
     };
   }
@@ -940,7 +1284,7 @@
   function adoptRemoteSettings(s) {
     if (!s || typeof s !== 'object') return;
     if (typeof s.enabled === 'boolean') settings.enabled = s.enabled;
-    if (typeof s.preset === 'string' && (s.preset === CUSTOM_ID || findPreset(s.preset))) settings.preset = s.preset;
+    if (typeof s.preset === 'string' && (s.preset === CUSTOM_ID || s.preset === AUTO_ID || findPreset(s.preset))) settings.preset = s.preset;
     if (Array.isArray(s.customBands)) settings.customBands = parseBands(s.customBands);
     if (typeof s.psychoBass === 'boolean') settings.psychoBass = s.psychoBass;
     if (typeof s.psychoStrength === 'number' && isFinite(s.psychoStrength)) settings.psychoStrength = clamp(s.psychoStrength, 0.1, 1.0);
@@ -951,6 +1295,11 @@
     if (typeof s.spatialPreset === 'string' && findSpatial(s.spatialPreset)) settings.spatialPreset = s.spatialPreset;
     if (typeof s.spatialWidth === 'number' && isFinite(s.spatialWidth)) settings.spatialWidth = clamp(s.spatialWidth, 0, 1000);
     if (typeof s.spatialReverb === 'number') settings.spatialReverb = findReverb(s.spatialReverb).id;
+    if (typeof s.routeAware === 'boolean') settings.routeAware = s.routeAware;
+    if (typeof s.smartVolume === 'boolean') settings.smartVolume = s.smartVolume;
+    if (typeof s.lowVolumeComp === 'boolean') settings.lowVolumeComp = s.lowVolumeComp;
+    if (s.route === null || (s.route && typeof s.route === 'object')) audioRoute = s.route;
+    if (typeof s.autoScene === 'string' && SCENE_PRESET[s.autoScene]) autoScene = s.autoScene;
     if (typeof s.topHost === 'string' && s.topHost) remoteTopHost = s.topHost;
     applyEngine();
   }
@@ -972,6 +1321,7 @@
       adoptRemoteSettings(d.s);
       forwardToChildren(d);
     } else if (d.type === 'hello' && IS_TOP && e.source) {
+      ensureRoute();
       try { e.source.postMessage({ __yueEq: 1, type: 'settings', s: snapshot() }, '*'); } catch (_) {}
     } else if (d.type === 'status' && IS_TOP && e.source) {
       frameStatus.set(e.source, {
@@ -995,6 +1345,40 @@
       s += v.skipped;
     });
     return { hooked: h, skipped: s };
+  }
+
+  // ── Output route (top frame asks Yue; embedded frames get it with the settings) ──
+  var routeSubscribed = false;
+  function ensureRoute() {
+    if (!IS_TOP || routeSubscribed) return;
+    routeSubscribed = true;
+    var api = null;
+    try { api = typeof GM_audio !== 'undefined' ? GM_audio : (typeof GM !== 'undefined' && GM.audio) || null; } catch (_) {}
+    if (!api || typeof api.onRouteChange !== 'function') return;
+    api.onRouteChange(function (r) {
+      if (!r || typeof r !== 'object') return;
+      var before = JSON.stringify(audioRoute);
+      audioRoute = {
+        kind: String(r.kind || ''),
+        name: String(r.name || '').slice(0, 80),
+        loudspeaker: r.loudspeaker !== false,
+        canMarkSpeaker: !!r.canMarkSpeaker,
+        userMarkedSpeaker: !!r.userMarkedSpeaker,
+        volume: typeof r.volume === 'number' && isFinite(r.volume) ? clamp(r.volume, 0, 1) : null
+      };
+      if (JSON.stringify(audioRoute) === before) return;
+      applyEngine();
+      broadcastSettings();
+      if (ui.scrim) renderSheet();
+      updateFab();
+    });
+  }
+
+  function markCurrentAsSpeaker(v) {
+    try {
+      var api = typeof GM_audio !== 'undefined' ? GM_audio : null;
+      if (api && typeof api.markSpeaker === 'function') api.markSpeaker(v);
+    } catch (_) {}
   }
 
   function onSettingsChanged() {
@@ -1085,12 +1469,15 @@
     '.fab { position: fixed; right: 16px; bottom: 142px; z-index: 2147483640; width: 46px; height: 46px; border-radius: 16px; background: var(--y-surface); color: var(--y-accent); border: 0.8px solid var(--y-divider); box-shadow: 0 6px 18px rgba(0,0,0,0.18); display: none; align-items: center; justify-content: center; cursor: pointer; padding: 0; }',
     '.fab.is-off { color: var(--y-sub); }',
     // createBottomDialog
-    '.scrim { position: fixed; inset: 0; z-index: 2147483647; background: rgba(0,0,0,0.48); display: flex; align-items: flex-end; justify-content: center; padding: 0 10px 10px; animation: y-fade 0.18s ease-out; }',
-    '.sheet { width: 100%; max-width: 520px; max-height: 80vh; display: flex; flex-direction: column; background: var(--y-surface); border: 0.8px solid var(--y-sheet-border); border-radius: 24px; box-shadow: 0 10px 28px rgba(0,0,0,0.22); padding: 10px 0 12px; overflow: hidden; animation: y-rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }',
+    '.scrim { position: fixed; inset: 0; z-index: 2147483647; background: rgba(0,0,0,0.48); display: flex; align-items: flex-end; justify-content: center; padding: 0 10px 10px; animation: y-fade 0.3s cubic-bezier(0.05, 0.7, 0.1, 1); transition: background-color 0.22s cubic-bezier(0.3, 0, 0.8, 0.15); }',
+    '.scrim.is-closing { background: rgba(0,0,0,0); }',
+    '.sheet { width: 100%; max-width: 520px; max-height: 80vh; display: flex; flex-direction: column; background: var(--y-surface); border: 0.8px solid var(--y-sheet-border); border-radius: 24px; box-shadow: 0 10px 28px rgba(0,0,0,0.22); padding: 10px 0 12px; overflow: hidden; animation: y-rise 0.36s cubic-bezier(0.05, 0.7, 0.1, 1); transition: transform 0.22s cubic-bezier(0.3, 0, 0.8, 0.15), opacity 0.22s cubic-bezier(0.3, 0, 0.8, 0.15); touch-action: pan-y; }',
+    '.scrim.is-closing .sheet { transform: translateY(30%); opacity: 0; }',
+    '.sheet.is-dragging { transition: none; }',
     '.handle { width: 36px; height: 4px; border-radius: 3px; background: var(--y-divider); margin: 0 auto 10px; flex-shrink: 0; }',
     '.scroll { overflow-y: auto; padding: 0 16px 4px; overscroll-behavior: contain; }',
     '@keyframes y-fade { from { opacity: 0; } to { opacity: 1; } }',
-    '@keyframes y-rise { from { transform: translateY(24px); opacity: 0.6; } to { transform: none; opacity: 1; } }',
+    '@keyframes y-rise { from { transform: translateY(25%); opacity: 0; } 60% { opacity: 1; } to { transform: none; opacity: 1; } }',
     // Header (showExtensionCustomSettingsSheet)
     '.head { display: flex; align-items: center; gap: 10px; padding-bottom: 12px; }',
     '.head-ic { width: 36px; height: 36px; border-radius: 11px; background: var(--y-accent-soft); color: var(--y-accent); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }',
@@ -1136,6 +1523,11 @@
     '.btn { border: none; border-radius: 14px; padding: 9px 14px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; background: var(--y-surface); color: var(--y-text); }',
     '.btn:active { background-image: linear-gradient(var(--y-ripple), var(--y-ripple)); }',
     '.dim.is-bypassed, .dim2.is-off { opacity: 0.45; pointer-events: none; }',
+    '.dim2.is-rest { opacity: 0.5; }',
+    '.route { display: flex; align-items: center; gap: 10px; }',
+    '.route-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--y-accent); flex: 0 0 auto; }',
+    '.route-dot.is-pure { background: var(--y-sub); }',
+    '.route-tx { font-size: 13.5px; color: var(--y-text); font-weight: 500; }',
     // Choice chips (Yue pill buttons)
     '.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }',
     '.chip { border: none; border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; background: var(--y-surface); color: var(--y-text); }',
@@ -1171,7 +1563,7 @@
     return n;
   }
 
-  var ui = { host: null, root: null, fab: null, scrim: null, scroll: null, status: null, meter: null, spatialGroup: null };
+  var ui = { host: null, root: null, fab: null, scrim: null, scroll: null, status: null, meter: null, smart: null, spatialGroup: null };
 
   function ensureHost() {
     if (ui.host && ui.host.isConnected) return true;
@@ -1369,9 +1761,96 @@
     parent.appendChild(box);
   }
 
+  var ROUTE_NAMES = {
+    speaker: 'Loa ngoài điện thoại', bt_speaker: 'Loa Bluetooth', bt_headphones: 'Tai nghe Bluetooth',
+    headphones: 'Tai nghe có dây', usb: 'DAC / tai nghe USB', hdmi: 'HDMI', car: 'Âm thanh ô tô', other: 'Thiết bị ngoài'
+  };
+
+  function routeLabel() {
+    if (!audioRoute) return 'Loa ngoài';
+    var n = ROUTE_NAMES[audioRoute.kind] || 'Thiết bị ngoài';
+    return audioRoute.name ? n + ' · ' + audioRoute.name : n;
+  }
+
+  function renderRoute(parent) {
+    parent.appendChild(el('div', 'sec', 'Thiết bị phát'));
+    var box = el('div', 'box');
+    var row = el('div', 'route');
+    row.appendChild(el('span', 'route-dot' + (pureRoute() ? ' is-pure' : '')));
+    row.appendChild(el('span', 'route-tx', audioRoute ? routeLabel() : 'Chưa nhận được thông tin thiết bị'));
+    box.appendChild(row);
+    var note;
+    if (!audioRoute) {
+      note = 'Trình duyệt chưa báo thiết bị phát nên Yue EQ coi như đang dùng loa ngoài.';
+    } else if (pureRoute()) {
+      note = 'Đang giữ âm thuần cho tai nghe: preset loa ngoài, Psycho Bass, Âm vòm 3D và bù nghe nhỏ tạm nghỉ. Âm lượng thông minh, Bù âm lượng và chống rè vẫn hoạt động.';
+    } else if (audioRoute.loudspeaker) {
+      note = 'Đang phát qua loa nên mọi chỉnh âm cho loa ngoài được áp dụng.';
+    } else {
+      note = 'Đang áp dụng chỉnh âm loa ngoài cho cả tai nghe vì đã tắt giữ âm thuần.';
+    }
+    var n1 = el('div', 'note', note);
+    n1.style.margin = '6px 0 8px';
+    box.appendChild(n1);
+    switchRow(box, 'Tai nghe & DAC giữ âm thuần', settings.routeAware, function (v) {
+      settings.routeAware = v;
+      persist('route_aware', v);
+      onSettingsChanged();
+    });
+    if (audioRoute && audioRoute.canMarkSpeaker) {
+      switchRow(box, 'Thiết bị Bluetooth này là loa', !!audioRoute.userMarkedSpeaker || audioRoute.kind === 'bt_speaker', function (v) {
+        markCurrentAsSpeaker(v);
+      });
+      box.appendChild(el('div', 'note', 'Android không phân biệt được mọi loa Bluetooth với tai nghe. Bật mục này để Yue nhớ thiết bị này là loa và dùng chỉnh âm loa ngoài.'));
+    }
+    parent.appendChild(box);
+  }
+
+  function smartText() {
+    if (!settings.smartVolume) return 'Đang tắt.';
+    if (isBypassed()) return 'Yue EQ đang tắt.';
+    if (!engine) return 'Sẽ đo độ to khi trang phát âm thanh.';
+    if (!engine.lufsMeter) return engine.tpState === 'loading' ? 'Đang khởi động…' : 'Trang này chặn bộ đo độ to, không dùng được ở đây.';
+    if (engine.lufs === null || engine.lufsBlocks < 20) return 'Đang nghe thử để đo độ to…';
+    var l = Math.round(engine.lufs * 10) / 10;
+    return 'Nguồn ' + String(l).replace('.', ',').replace('-', '−') + ' LUFS · ' + (Math.abs(engine.normDb) < 0.2 ? 'đã đúng mức' : (engine.normDb > 0 ? 'tăng ' : 'giảm ') + String(Math.abs(engine.normDb)).replace('.', ',') + ' dB');
+  }
+
+  function updateSmartUi() {
+    if (typeof ui === 'undefined' || !ui || !ui.smart) return;
+    var t = smartText();
+    if (ui.smart.textContent !== t) ui.smart.textContent = t;
+  }
+
   function renderLoudness(parent) {
     parent.appendChild(el('div', 'sec', 'Âm lượng & chống rè'));
     var box = el('div', 'box');
+    switchRow(box, 'Âm lượng thông minh', settings.smartVolume, function (v) {
+      settings.smartVolume = v;
+      persist('smart_volume', v);
+      onSettingsChanged();
+    });
+    box.appendChild(el('div', 'note', 'Tự đo độ to (chuẩn LUFS) của từng video, bài nhạc rồi đưa về cùng một mức, để YouTube, TikTok hay trang tin nghe đều tai, không phải chỉnh âm lượng liên tục.'));
+    ui.smart = el('div', 'meter');
+    ui.smart.style.marginBottom = '8px';
+    box.appendChild(ui.smart);
+    updateSmartUi();
+
+    var comp = lowVolumeCompDb();
+    var compOn = comp.low > 0 || comp.high > 0;
+    switchRow(box, 'Bù khi nghe nhỏ (ISO 226)', settings.lowVolumeComp, function (v) {
+      settings.lowVolumeComp = v;
+      persist('low_volume_comp', v);
+      onSettingsChanged();
+    });
+    var cn = 'Nghe nhỏ tai sẽ hụt trầm và cao trước. Yue bù lại theo âm lượng máy, chỉ trên loa.';
+    if (settings.lowVolumeComp && audioRoute && typeof audioRoute.volume === 'number') {
+      cn += ' Âm lượng máy ' + Math.round(audioRoute.volume * 100) + '%' + (pureRoute() ? ' · đang nghỉ vì dùng tai nghe.' : compOn ? ' · trầm +' + String(comp.low).replace('.', ',') + ' dB, cao +' + String(comp.high).replace('.', ',') + ' dB.' : ' · đủ lớn, không cần bù.');
+    }
+    var cnEl = el('div', 'note', cn);
+    cnEl.style.marginBottom = '8px';
+    box.appendChild(cnEl);
+
     var loudOn = settings.loudnessMb > 0;
     switchRow(box, 'Bù âm lượng' + (loudOn ? ' (+' + (settings.loudnessMb / 100) + ' dB)' : ''), loudOn, function (v) {
       settings.loudnessMb = v ? LOUDNESS_DEFAULT_ON_MB : 0;
@@ -1436,7 +1915,7 @@
     head.appendChild(ic);
     var tx = el('div', 'head-tx');
     tx.appendChild(el('div', 'title', 'Yue EQ'));
-    tx.appendChild(el('div', 'subtitle', 'Âm thanh loa ngoài · ' + topHost()));
+    tx.appendChild(el('div', 'subtitle', routeLabel() + ' · ' + topHost()));
     head.appendChild(tx);
     head.appendChild(makeSwitch(settings.enabled, 'Bật Yue EQ', function (v) {
       settings.enabled = v;
@@ -1450,6 +1929,10 @@
 
     var dim = el('div', 'dim' + (isBypassed() ? ' is-bypassed' : ''));
     col.appendChild(dim);
+    renderRoute(dim);
+    var pure = pureRoute();
+    // Speaker-only sections rest while headphones keep the sound pure (still editable).
+    var spk = el('div', 'dim2' + (pure ? ' is-rest' : ''));
 
     // Response curve
     var bands = effectivePeqBands();
@@ -1463,18 +1946,20 @@
     meta.appendChild(el('span', '', '20 kHz'));
     curveBox.appendChild(meta);
     dim.appendChild(curveBox);
+    dim.appendChild(spk);
 
     // Presets
-    dim.appendChild(el('div', 'sec', 'Preset loa ngoài'));
+    spk.appendChild(el('div', 'sec', 'Preset loa ngoài'));
     if (on3d) {
       var n3d = el('div', 'note', 'Âm vòm 3D đang bật nên dùng đường cong EQ riêng của preset 3D. Tắt Âm vòm 3D để dùng lại preset loa ngoài.');
       n3d.style.padding = '0 2px 6px';
-      dim.appendChild(n3d);
+      spk.appendChild(n3d);
     }
     var eqWrap = el('div', 'dim2' + (on3d ? ' is-off' : ''));
-    dim.appendChild(eqWrap);
+    spk.appendChild(eqWrap);
     var grid = el('div', 'grid');
-    PRESETS.concat([{ id: CUSTOM_ID, nameVi: 'Tùy chỉnh', sub: '10 băng tự chỉnh', desc: '' }]).forEach(function (p) {
+    var autoP = { id: AUTO_ID, nameVi: 'Tự động', sub: 'Theo nội dung · ' + SCENE_NAME[autoScene], desc: '' };
+    [autoP].concat(PRESETS, [{ id: CUSTOM_ID, nameVi: 'Tùy chỉnh', sub: '10 băng tự chỉnh', desc: '' }]).forEach(function (p) {
       var on = settings.preset === p.id;
       var b = el('button', 'preset' + (on ? ' is-on' : ''));
       b.type = 'button';
@@ -1493,8 +1978,12 @@
       grid.appendChild(b);
     });
     eqWrap.appendChild(grid);
-    var active = findPreset(settings.preset);
-    if (active && active.desc) {
+    var active = findPreset(resolvedPresetId());
+    if (settings.preset === AUTO_ID && active) {
+      var autoBox = el('div', 'note', 'Trang đang phát ' + SCENE_NAME[autoScene].toLowerCase() + ' nên dùng ' + active.nameVi + ' (' + active.desc.charAt(0).toLowerCase() + active.desc.slice(1) + '). Nhạc dùng Trầm Lực, video và phim dùng Hòa Tấu, podcast và tin tức dùng Đàm Thoại.');
+      autoBox.style.padding = '0 2px 6px';
+      eqWrap.appendChild(autoBox);
+    } else if (active && active.desc) {
       var descBox = el('div', 'note', active.desc);
       descBox.style.padding = '0 2px 6px';
       eqWrap.appendChild(descBox);
@@ -1535,7 +2024,7 @@
     }
 
     // Psycho Bass
-    dim.appendChild(el('div', 'sec', 'Psycho Bass'));
+    spk.appendChild(el('div', 'sec', 'Psycho Bass'));
     var pbBox = el('div', 'box');
     switchRow(pbBox, 'Tạo hài âm trầm cho loa nhỏ', settings.psychoBass, function (v) {
       settings.psychoBass = v;
@@ -1557,10 +2046,10 @@
     pbRow.appendChild(pbSeek);
     pbRow.appendChild(pbVal);
     pbBox.appendChild(pbRow);
-    pbBox.appendChild(el('div', 'note', 'Tách dải dưới 110 Hz, tạo hài âm bậc 2–3 rồi trộn lại ở 65–250 Hz để loa điện thoại nghe ra tiếng trầm.'));
-    dim.appendChild(pbBox);
+    pbBox.appendChild(el('div', 'note', 'Tách dải dưới 110 Hz, tạo hài âm bậc 2–4 ở 65–250 Hz rồi trộn lại. Tai sẽ tự nghe ra nốt trầm gốc mà loa điện thoại không phát được, kể cả khi nhạc nhỏ.'));
+    spk.appendChild(pbBox);
 
-    renderSpatial(dim);
+    renderSpatial(spk);
     renderLoudness(dim);
 
     // This site
@@ -1601,18 +2090,53 @@
     sheet.appendChild(scroll);
     scrim.appendChild(sheet);
     scrim.addEventListener('click', function (e) { if (e.target === scrim) closeSheet(); });
+    // Pull down from the handle (or anywhere once the list is at the top) to close.
+    var dragY = -1, dragDy = 0, dragT = 0;
+    sheet.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1) return;
+      var fromHandle = e.target && e.target.classList && e.target.classList.contains('handle');
+      if (!fromHandle && scroll.scrollTop > 0) return;
+      dragY = e.touches[0].clientY; dragDy = 0; dragT = Date.now();
+    }, { passive: true });
+    sheet.addEventListener('touchmove', function (e) {
+      if (dragY < 0) return;
+      dragDy = Math.max(0, e.touches[0].clientY - dragY);
+      if (dragDy > 6 && scroll.scrollTop <= 0) {
+        sheet.classList.add('is-dragging');
+        sheet.style.transform = 'translateY(' + dragDy + 'px)';
+        if (e.cancelable) e.preventDefault();
+      }
+    }, { passive: false });
+    sheet.addEventListener('touchend', function () {
+      if (dragY < 0) return;
+      var v = dragDy / Math.max(1, Date.now() - dragT);
+      dragY = -1;
+      sheet.classList.remove('is-dragging');
+      if (dragDy > sheet.offsetHeight * 0.3 || (dragDy > 24 && v > 0.9)) closeSheet();
+      else sheet.style.transform = '';
+    });
     ui.root.appendChild(scrim);
     ui.scrim = scrim;
     ui.scroll = scroll;
     renderSheet();
   }
 
+  // Same motion as Yue's native sheets: glides down while fading, scrim fades with it.
   function closeSheet() {
-    if (ui.scrim && ui.scrim.parentNode) ui.scrim.parentNode.removeChild(ui.scrim);
+    var sc = ui.scrim;
+    if (sc && !sc.classList.contains('is-closing')) {
+      sc.classList.add('is-closing');
+      var sh = sc.firstChild;
+      if (sh && sh.classList) { sh.classList.remove('is-dragging'); sh.style.transform = ''; }
+      setTimeout(function () { if (sc.parentNode) sc.parentNode.removeChild(sc); }, 230);
+    } else if (sc && sc.parentNode) {
+      sc.parentNode.removeChild(sc);
+    }
     ui.scrim = null;
     ui.scroll = null;
     ui.status = null;
     ui.meter = null;
+    ui.smart = null;
   }
 
   document.addEventListener('keydown', function (e) {
@@ -1650,6 +2174,25 @@
   GM_registerMenuCommand('Bật / Tắt Yue EQ', toggleEnabled);
 
   function onReady() {
+    if (IS_TOP) {
+      refreshAutoScene();
+      var titleTimer = 0;
+      var watchTitle = function () {
+        clearTimeout(titleTimer);
+        titleTimer = setTimeout(refreshAutoScene, 800);
+      };
+      try {
+        var head = document.head || document.documentElement;
+        new MutationObserver(function (list) {
+          for (var i = 0; i < list.length; i++) {
+            var n = list[i].target;
+            if (n && (n.nodeName === 'TITLE' || (n.parentNode && n.parentNode.nodeName === 'TITLE'))) { watchTitle(); return; }
+          }
+        }).observe(head, { subtree: true, childList: true, characterData: true });
+      } catch (_) {}
+      window.addEventListener('urlchange', watchTitle);
+      window.addEventListener('popstate', watchTitle);
+    }
     scanExistingMedia();
     updateFab();
   }
