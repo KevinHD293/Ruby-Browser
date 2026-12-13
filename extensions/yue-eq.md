@@ -1,6 +1,8 @@
 # Yue EQ — Âm thanh loa ngoài Honor
 
-Yue EQ chỉnh âm thanh cho video và nhạc phát trên trang web, giúp loa ngoài điện thoại nghe dày và rõ hơn.
+Yue EQ chỉnh âm thanh cho video và nhạc phát trên trang web, giúp loa ngoài điện thoại nghe dày, rõ và rộng hơn.
+
+Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực tuyến ngay trên trình duyệt. Để thưởng thức âm thanh ở chất lượng cao nhất, bạn có thể dùng Nhạc Quán, ứng dụng nghe nhạc chuyên dụng cùng hệ sinh thái với Yue Browser.
 
 ## 5 preset cho loa ngoài
 
@@ -18,6 +20,19 @@ Yue EQ chỉnh âm thanh cho video và nhạc phát trên trang web, giúp loa n
 - Bộ giới hạn chống vỡ tiếng và tự hạ âm lượng đầu vào khi tăng băng tần, nên tăng trầm mạnh vẫn không bị rè.
 - Đồ thị đáp tuyến cho thấy ngay preset đang tăng hay giảm vùng tần số nào.
 
+## Âm vòm 3D
+
+- Mở rộng âm trường stereo, thêm độ vang và độ sâu tiếng trầm, theo bộ âm vòm 3D của Nhạc Quán.
+- 14 kiểu không gian chia 3 nhóm: Âm nhạc (Âm nhạc, Cổ điển, Mạnh mẽ, Giọng hát, Rock, Pop), Phim & game (Phim ảnh, Rạp phim, Bao quanh, Vòm phía trước, Trò chơi), Giọng & chi tiết (Podcast, Rõ nét, Sáng cao).
+- Tự chỉnh độ rộng và chọn không gian vang: phòng nhỏ, phòng vừa, phòng lớn, sảnh vừa, sảnh lớn, tấm vang.
+- Khi bật Âm vòm 3D, Yue EQ dùng đường cong EQ riêng của kiểu không gian đó thay cho preset loa ngoài.
+
+## Âm lượng và chống rè
+
+- Bù âm lượng +2,5, +4,5, +7 hoặc +10 dB cho video và bản thu nhỏ tiếng.
+- Chống rè đỉnh True Peak: giữ đỉnh dưới −0,8 dB, dò cả đỉnh nằm giữa các mẫu bằng cách lấy mẫu 4 lần, nên tăng bass, EQ hay âm lượng vẫn không bị vỡ tiếng.
+- Bảng chỉnh âm hiện trực tiếp mức đỉnh và mức đang giảm.
+
 ## Cách dùng
 
 - Nút EQ nổi hiện ra khi trang có âm thanh. Chạm vào để mở bảng chỉnh âm.
@@ -28,3 +43,4 @@ Yue EQ chỉnh âm thanh cho video và nhạc phát trên trang web, giúp loa n
 ## Lưu ý
 
 - Một số trang phát âm thanh từ máy chủ khác mà không cho phép xử lý (CORS). Khi đó Yue EQ bỏ qua trang đó để không làm mất tiếng.
+- Một số trang chặn bộ xử lý True Peak. Khi đó Yue EQ tự chuyển sang bộ giới hạn dự phòng, vẫn chống vỡ tiếng nhưng không dò đỉnh giữa các mẫu.

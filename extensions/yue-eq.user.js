@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Yue EQ — Âm thanh loa ngoài Honor
 // @namespace    https://doccosau.github.io/Yue-Browser/
-// @version      1.0.1
-// @description  Chỉnh âm thanh cho video và nhạc trên mọi trang web. Gồm 5 preset 10 băng tần cho loa ngoài (Trầm Lực, Thanh Ca, Linh Tiêu, Hòa Tấu, Đàm Thoại), Psycho Bass làm dày tiếng trầm và bộ giới hạn chống vỡ tiếng.
+// @version      1.1.0
+// @description  Chỉnh âm thanh cho video và nhạc trên mọi trang web. Gồm 5 preset 10 băng tần cho loa ngoài, Psycho Bass làm dày tiếng trầm, Âm vòm 3D với 14 kiểu không gian, Bù âm lượng và bộ chống rè đỉnh True Peak.
 // @author       Yue Browser Official Team
 // @icon         data:image/png;base64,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
 // @match        https://*/*
@@ -83,6 +83,67 @@
   ];
   var CUSTOM_ID = 'custom';
 
+  // AudioEffectManager.setLoudnessGain options (LoudnessEnhancer target gain, mB)
+  var LOUDNESS_OPTIONS_MB = [250, 450, 700, 1000];
+  var LOUDNESS_DEFAULT_ON_MB = 450;
+  var LOUDNESS_MAX_MB = 1200;
+  // GlobalAudioFx::new → dynamics.set_limiter(true, 0.0, −0.8, 80.0)
+  var TP_RELEASE_MS = 80;
+
+  // android.media.audiofx.Equalizer (AOSP EffectBundle): 5 bands, Q 0.96
+  var AOSP_EQ_FREQS = [60, 230, 910, 3600, 14000];
+  var AOSP_EQ_Q = 0.96;
+  // Virtualizer strength 1000 → side (L−R) lift above SIDE_HPF_HZ, keeps the bass centred
+  var VIRT_MAX_SIDE = 0.6;
+  var VIRT_SIDE_HPF_HZ = 180;
+
+  // android.media.audiofx.PresetReverb.PRESET_* rooms, rendered as procedural stereo IRs
+  // (generateRoomImpulseSamples from Nhạc Quán's Web Audio engine)
+  var REVERBS = [
+    { id: 0, name: 'Tắt' },
+    { id: 1, name: 'Phòng nhỏ', dur: 0.6, decay: 3.4, preMs: 6, damp: 0.45, wet: 0.16, seed: 104729 },
+    { id: 2, name: 'Phòng vừa', dur: 0.9, decay: 3.2, preMs: 10, damp: 0.42, wet: 0.18, seed: 1299709 },
+    { id: 3, name: 'Phòng lớn', dur: 1.4, decay: 3.0, preMs: 16, damp: 0.40, wet: 0.2, seed: 15485863 },
+    { id: 4, name: 'Sảnh vừa', dur: 1.8, decay: 2.8, preMs: 22, damp: 0.5, wet: 0.22, seed: 32452843 },
+    { id: 5, name: 'Sảnh lớn', dur: 2.4, decay: 2.6, preMs: 30, damp: 0.55, wet: 0.24, seed: 49979687 },
+    { id: 6, name: 'Tấm vang', dur: 1.3, decay: 3.0, preMs: 2, damp: 0.2, wet: 0.2, seed: 67867967 }
+  ];
+
+  function findReverb(id) {
+    for (var i = 0; i < REVERBS.length; i++) if (REVERBS[i].id === id) return REVERBS[i];
+    return REVERBS[0];
+  }
+
+  // SpatialPresets (Nhạc Quán Android): virtualizer 0–1000, PresetReverb, BassBoost 0–1000,
+  // 5-band EQ in mB. Values unchanged; Yue shows its own names instead of vendor trademarks.
+  var SPATIAL_GROUPS = [
+    { id: 'music', name: 'Âm nhạc' },
+    { id: 'cinema', name: 'Phim & game' },
+    { id: 'voice', name: 'Giọng & chi tiết' }
+  ];
+  var SPATIAL_PRESETS = [
+    { id: 'dolby_music', group: 'music', name: 'Âm nhạc', sub: 'Cân bằng, sống động', virt: 700, reverb: 4, bass: 500, eq: [500, 100, -100, 150, 450] },
+    { id: 'dolby_classic', group: 'music', name: 'Cổ điển', sub: 'Tự nhiên, tinh tế', virt: 500, reverb: 6, bass: 250, eq: [300, 150, 0, 100, 350] },
+    { id: 'mi_dynamic', group: 'music', name: 'Mạnh mẽ', sub: 'Năng động, bass mạnh', virt: 800, reverb: 2, bass: 700, eq: [700, 300, 0, 300, 600] },
+    { id: 'mi_vocal', group: 'music', name: 'Giọng hát', sub: 'Giọng rõ ràng, ấm', virt: 400, reverb: 1, bass: 300, eq: [200, -100, 150, 350, 200] },
+    { id: 'mi_rock', group: 'music', name: 'Rock', sub: 'Guitar mạnh, trống chắc', virt: 600, reverb: 2, bass: 600, eq: [500, 200, -100, 400, 500] },
+    { id: 'mi_pop', group: 'music', name: 'Pop', sub: 'Sáng, bắt tai', virt: 550, reverb: 4, bass: 450, eq: [400, 100, 50, 300, 400] },
+    { id: 'dolby_video', group: 'cinema', name: 'Phim ảnh', sub: 'Điện ảnh, hoành tráng', virt: 900, reverb: 5, bass: 600, eq: [600, 200, 100, 200, 400] },
+    { id: 'dts_movie', group: 'cinema', name: 'Rạp phim', sub: 'Trầm sâu, thoại rõ', virt: 900, reverb: 5, bass: 650, eq: [600, 150, 200, 300, 400] },
+    { id: 'dts_surround', group: 'cinema', name: 'Bao quanh', sub: 'Vòm ảo, rộng mở', virt: 1000, reverb: 4, bass: 500, eq: [400, 100, 0, 250, 500] },
+    { id: 'sony_s_force', group: 'cinema', name: 'Vòm phía trước', sub: 'Âm trường rộng trước mặt', virt: 950, reverb: 4, bass: 500, eq: [500, 200, -100, 300, 500] },
+    { id: 'dts_game', group: 'cinema', name: 'Trò chơi', sub: 'Định vị rõ, nghe bước chân', virt: 1000, reverb: 3, bass: 400, eq: [300, -50, 200, 400, 350] },
+    { id: 'dolby_voice', group: 'voice', name: 'Podcast', sub: 'Hội thoại rõ ràng', virt: 400, reverb: 1, bass: 200, eq: [100, -150, 300, 400, 200] },
+    { id: 'sony_clearaudio', group: 'voice', name: 'Rõ nét', sub: 'Cân bằng, nhiều chi tiết', virt: 300, reverb: 1, bass: 400, eq: [300, 100, 0, 200, 500] },
+    { id: 'sony_dsee_hx', group: 'voice', name: 'Sáng cao', sub: 'Nâng dải cao, ít vang', virt: 100, reverb: 0, bass: 200, eq: [0, 0, 100, 400, 800] }
+  ];
+  var SPATIAL_DEFAULT_ID = 'dolby_music';
+
+  function findSpatial(id) {
+    for (var i = 0; i < SPATIAL_PRESETS.length; i++) if (SPATIAL_PRESETS[i].id === id) return SPATIAL_PRESETS[i];
+    return null;
+  }
+
   function findPreset(id) {
     for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i].id === id) return PRESETS[i];
     return null;
@@ -118,6 +179,12 @@
     var strength = parseFloat(initPref('psycho_bass_strength', String(PB_DEFAULT_STRENGTH)));
     var presetId = String(initPref('eq_preset', 'honor_shock_bass'));
     if (presetId !== CUSTOM_ID && !findPreset(presetId)) presetId = 'honor_shock_bass';
+    var spatialId = String(initPref('spatial_preset', SPATIAL_DEFAULT_ID));
+    var sp = findSpatial(spatialId);
+    if (!sp) { spatialId = SPATIAL_DEFAULT_ID; sp = findSpatial(spatialId); }
+    var width = parseInt(initPref('spatial_width', String(sp.virt)), 10);
+    var reverb = parseInt(initPref('spatial_reverb', String(sp.reverb)), 10);
+    var loud = parseInt(initPref('loudness_gain_mb', '0'), 10);
     return {
       enabled: !!initPref('eq_enabled', true),
       preset: presetId,
@@ -125,7 +192,13 @@
       psychoBass: !!initPref('psycho_bass_enabled', true),
       psychoStrength: clamp(isFinite(strength) ? strength : PB_DEFAULT_STRENGTH, 0.1, 1.0),
       showFab: !!initPref('show_fab_button', true),
-      disabledSites: String(initPref('disabled_sites', ''))
+      disabledSites: String(initPref('disabled_sites', '')),
+      limiter: !!initPref('limiter_enabled', true),
+      loudnessMb: clamp(isFinite(loud) ? loud : 0, 0, LOUDNESS_MAX_MB),
+      spatial: !!initPref('spatial_enabled', false),
+      spatialPreset: spatialId,
+      spatialWidth: clamp(isFinite(width) ? width : sp.virt, 0, 1000),
+      spatialReverb: findReverb(isFinite(reverb) ? reverb : sp.reverb).id
     };
   }
 
@@ -186,10 +259,196 @@
     return !settings.enabled || isSiteDisabled();
   }
 
+  // AudioEffectManager.applySpatialPreset: 3D replaces the software PEQ with the preset's
+  // 5-band Equalizer curve + BassBoost, and adds Virtualizer + PresetReverb.
+  function spatialActive() {
+    return settings.spatial && !!findSpatial(settings.spatialPreset);
+  }
+
+  function activeSpatialEqDb() {
+    if (!spatialActive()) return [0, 0, 0, 0, 0];
+    return findSpatial(settings.spatialPreset).eq.map(function (mb) { return mb / 100; });
+  }
+
+  function effectivePeqBands() {
+    return spatialActive() ? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] : activeBands();
+  }
+
+  function effectiveBassBoostStrength() {
+    return spatialActive() ? findSpatial(settings.spatialPreset).bass : activeBassBoostStrength();
+  }
+
+  function effectivePreampDb() {
+    // biquad.rs calculate_preamp_gain on whichever EQ curve is active; BassBoost peaks go to the limiter.
+    return preampDb(spatialActive() ? activeSpatialEqDb() : activeBands());
+  }
+
+  // RBJ peaking magnitude (identical to nq-engine compute_biquad_coeffs PK and Web Audio 'peaking')
+  function peakingDb(f, f0, gainDb, q, fs) {
+    if (!gainDb) return 0;
+    var A = Math.pow(10, gainDb / 40);
+    var w0 = 2 * Math.PI * f0 / fs;
+    var alpha = Math.sin(w0) / (2 * q);
+    var cw = Math.cos(w0);
+    var b0 = 1 + alpha * A, b1 = -2 * cw, b2 = 1 - alpha * A;
+    var a0 = 1 + alpha / A, a1 = -2 * cw, a2 = 1 - alpha / A;
+    var w = 2 * Math.PI * f / fs;
+    var c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+    var nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2);
+    var dr = a0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
+    return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+
+  function responseDb(f, bands, bbDb, spatialEq) {
+    var fs = 48000;
+    var sum = 0;
+    for (var i = 0; i < ISO_FREQS.length; i++) sum += peakingDb(f, ISO_FREQS[i], bands[i], PEQ_Q, fs);
+    if (spatialEq) for (var j = 0; j < AOSP_EQ_FREQS.length; j++) sum += peakingDb(f, AOSP_EQ_FREQS[j], spatialEq[j], AOSP_EQ_Q, fs);
+    sum += peakingDb(f, BB_CENTRE_HZ, bbDb, BB_Q, fs);
+    return sum;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // True-peak limiter (AudioWorklet). Same law as nq-engine DynamicsChain::process_limiter_frame
+  // (linked stereo, 0.5 ms attack, 80 ms release, −0.8 dB ceiling, input gain, hard clamp),
+  // but the detector also checks 4× oversampled inter-sample peaks (BS.1770 true peak);
+  // the audio is delayed by the interpolator's group delay so detection lines up.
+  // Kept ASCII-only: it is shipped to the worklet as a module URL.
+  // ─────────────────────────────────────────────────────────────────────────
+
+  var TP_PROCESSOR = 'yue-true-peak-limiter';
+
+  function truePeakWorkletSource() {
+    var body = function () {
+      var PHASES = 4, TAPS = 12, N = PHASES * TAPS, DELAY = 6;
+      var poly = [];
+      (function () {
+        // Centred on an integer sample so the phases sit at 0, 1/4, 1/2, 3/4 (as in BS.1770).
+        var mid = PHASES * DELAY;
+        var h = new Float64Array(N);
+        for (var i = 0; i < N; i++) {
+          var t = (i - mid) / PHASES;
+          var sinc = Math.abs(t) < 1e-9 ? 1 : Math.sin(Math.PI * t) / (Math.PI * t);
+          var w = 0.5 + 0.5 * Math.cos(Math.PI * (i - mid) / (mid + 1));
+          h[i] = sinc * w;
+        }
+        for (var p = 0; p < PHASES; p++) {
+          var c = new Float32Array(TAPS), s = 0;
+          for (var k = 0; k < TAPS; k++) { c[k] = h[p + PHASES * k]; s += c[k]; }
+          for (var k2 = 0; k2 < TAPS; k2++) c[k2] /= s;
+          poly.push(c);
+        }
+      })();
+      function coeff(ms) { return Math.exp(-1 / (Math.max(0.1, ms) / 1000 * sampleRate)); }
+      function lin(db) { return Math.pow(10, db / 20); }
+
+      class YueTruePeakLimiter extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.enabled = true;
+          this.ceiling = lin(-0.8);
+          this.inGain = 1;
+          this.attack = coeff(0.5);
+          this.release = coeff(80);
+          this.gain = 1;
+          this.hist = [new Float32Array(TAPS), new Float32Array(TAPS)];
+          this.pos = 0;
+          // Lookahead: the audio waits ~1 ms behind the detector and the detected peak is held
+          // that long, so the gain is already down when the peak reaches the output.
+          this.look = DELAY + Math.round(sampleRate * 0.001);
+          this.dly = [new Float32Array(this.look + 1), new Float32Array(this.look + 1)];
+          this.dpos = 0;
+          this.held = 0;
+          this.holdLeft = 0;
+          this.reportEvery = Math.round(sampleRate / 10);
+          this.count = 0;
+          this.minGain = 1;
+          this.maxPeak = 0;
+          var self = this;
+          this.port.onmessage = function (e) {
+            var d = e.data || {};
+            if (typeof d.enabled === 'boolean') self.enabled = d.enabled;
+            if (typeof d.ceilingDb === 'number') self.ceiling = lin(Math.min(0, Math.max(-12, d.ceilingDb)));
+            if (typeof d.inputGainDb === 'number') self.inGain = lin(Math.min(12, Math.max(0, d.inputGainDb)));
+            if (typeof d.releaseMs === 'number') self.release = coeff(Math.min(300, Math.max(20, d.releaseMs)));
+            if (!self.enabled) { self.gain = 1; self.held = 0; self.holdLeft = 0; }
+          };
+        }
+
+        process(inputs, outputs) {
+          var input = inputs[0];
+          var output = outputs[0];
+          var frames = output[0].length;
+          var chans = Math.min(2, output.length);
+          var hist = this.hist;
+          var dlen = this.look + 1;
+          for (var n = 0; n < frames; n++) {
+            var pos = (this.pos + 1) % TAPS;
+            this.pos = pos;
+            var dpos = (this.dpos + 1) % dlen;
+            this.dpos = dpos;
+            var peak = 0;
+            var ch;
+            for (ch = 0; ch < chans; ch++) {
+              var src = input.length ? input[Math.min(ch, input.length - 1)] : null;
+              var x = src ? src[n] * this.inGain : 0;
+              var hb = hist[ch];
+              hb[pos] = x;
+              this.dly[ch][dpos] = x;
+              if (!this.enabled) continue;
+              for (var p = 0; p < PHASES; p++) {
+                var c = poly[p], acc = 0;
+                for (var k = 0; k < TAPS; k++) acc += c[k] * hb[(pos - k + TAPS) % TAPS];
+                if (acc < 0) acc = -acc;
+                if (acc > peak) peak = acc;
+              }
+              var a = hb[(pos - DELAY + TAPS) % TAPS];
+              if (a < 0) a = -a;
+              if (a > peak) peak = a;
+            }
+            if (this.enabled) {
+              if (peak >= this.held) {
+                this.held = peak;
+                this.holdLeft = this.look;
+              } else if (this.holdLeft > 0) {
+                this.holdLeft--;
+              } else {
+                this.held = peak;
+              }
+              var desired = this.held > this.ceiling && this.held > 1e-6 ? this.ceiling / this.held : 1;
+              var k1 = desired < this.gain ? this.attack : this.release;
+              this.gain = k1 * this.gain + (1 - k1) * desired;
+              if (peak > this.maxPeak) this.maxPeak = peak;
+              if (this.gain < this.minGain) this.minGain = this.gain;
+            }
+            for (ch = 0; ch < chans; ch++) {
+              var y = this.dly[ch][(dpos + 1) % dlen];
+              if (this.enabled) {
+                y *= this.gain;
+                if (y > 1) y = 1; else if (y < -1) y = -1;
+              }
+              output[ch][n] = y;
+            }
+          }
+          this.count += frames;
+          if (this.count >= this.reportEvery) {
+            this.port.postMessage({ grDb: 20 * Math.log10(Math.max(1e-6, this.minGain)), peakDb: 20 * Math.log10(Math.max(1e-6, this.maxPeak)) });
+            this.count = 0;
+            this.minGain = 1;
+            this.maxPeak = 0;
+          }
+          return true;
+        }
+      }
+      registerProcessor('yue-true-peak-limiter', YueTruePeakLimiter);
+    };
+    return '(' + body.toString() + ')();';
+  }
+
   // ─────────────────────────────────────────────────────────────────────────
   // Audio graph
-  //   media → preamp → 10× PK(Q 1.414) → [dry + PsychoBass wet] → BassBoost(90 Hz)
-  //         → limiter(−0.8 dBFS) → makeup-compensation → destination
+  //   media → preamp → 10× PK(Q 1.414) → 3D 5-band EQ → [dry + PsychoBass wet] → BassBoost(90 Hz)
+  //         → 3D widener → [dry + room reverb] → loudness gain → true-peak limiter(−0.8 dB) → destination
   // ─────────────────────────────────────────────────────────────────────────
 
   var engine = null;
@@ -214,6 +473,41 @@
     return curve;
   }
 
+  // Procedural stereo room IR (generateRoomImpulseSamples, Nhạc Quán Web Audio engine)
+  function buildRoomImpulse(ctx, rv) {
+    var sr = ctx.sampleRate;
+    var length = Math.max(1, Math.floor(sr * rv.dur));
+    var left = new Float32Array(length);
+    var right = new Float32Array(length);
+    var pre = Math.floor((rv.preMs / 1000) * sr);
+    var seed = rv.seed >>> 0;
+    function noise() {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed / 0xffffffff) * 2 - 1;
+    }
+    var lpL = 0, lpR = 0, a = 1 - rv.damp;
+    for (var i = pre; i < length; i++) {
+      var prog = (i - pre) / Math.max(1, length - pre);
+      var env = Math.pow(1 - prog, rv.decay);
+      lpL += a * (noise() * env - lpL);
+      lpR += a * (noise() * env - lpR);
+      left[i] = lpL * 0.5;
+      right[i] = lpR * 0.5;
+    }
+    [8, 15, 24, 37, 51].forEach(function (ms, idx) {
+      var s = pre + Math.floor((ms / 1000) * sr);
+      if (s < length) {
+        var amp = 0.28 * Math.pow(0.72, idx);
+        left[s] += idx % 2 === 0 ? amp : amp * 0.65;
+        right[s] += idx % 2 === 1 ? amp : amp * 0.65;
+      }
+    });
+    var buf = ctx.createBuffer(2, length, sr);
+    buf.getChannelData(0).set(left);
+    buf.getChannelData(1).set(right);
+    return buf;
+  }
+
   function createEngine() {
     var ctx;
     try { ctx = new AC({ latencyHint: 'playback' }); } catch (_) {
@@ -235,6 +529,19 @@
       prev.connect(f);
       prev = f;
       peq.push(f);
+    }
+
+    // 3D: AOSP 5-band Equalizer curve of the spatial preset (flat when 3D is off)
+    var speq = [];
+    for (var s = 0; s < AOSP_EQ_FREQS.length; s++) {
+      var sf = ctx.createBiquadFilter();
+      sf.type = 'peaking';
+      sf.frequency.value = AOSP_EQ_FREQS[s];
+      sf.Q.value = AOSP_EQ_Q;
+      sf.gain.value = 0;
+      prev.connect(sf);
+      prev = sf;
+      speq.push(sf);
     }
 
     var sum = ctx.createGain();
@@ -270,13 +577,61 @@
     bassBoost.gain.value = 0;
     sum.connect(bassBoost);
 
+    // 3D: Virtualizer as a mid/side widener. Mono sources are upmixed first so both
+    // channels always carry signal. L' = L + w·HP(L−R), R' = R − w·HP(L−R).
+    var stereo = ctx.createGain();
+    stereo.channelCount = 2;
+    stereo.channelCountMode = 'explicit';
+    stereo.channelInterpretation = 'speakers';
+    bassBoost.connect(stereo);
+    var split = ctx.createChannelSplitter(2);
+    var merge = ctx.createChannelMerger(2);
+    stereo.connect(split);
+    split.connect(merge, 0, 0);
+    split.connect(merge, 1, 1);
+    var side = ctx.createGain();
+    var invR = ctx.createGain();
+    invR.gain.value = -1;
+    split.connect(side, 0);
+    split.connect(invR, 1);
+    invR.connect(side);
+    var sideHp = ctx.createBiquadFilter();
+    sideHp.type = 'highpass';
+    sideHp.frequency.value = VIRT_SIDE_HPF_HZ;
+    sideHp.Q.value = 0.707;
+    side.connect(sideHp);
+    var width = ctx.createGain();
+    width.gain.value = 0;
+    sideHp.connect(width);
+    width.connect(merge, 0, 0);
+    var widthInv = ctx.createGain();
+    widthInv.gain.value = -1;
+    width.connect(widthInv);
+    widthInv.connect(merge, 0, 1);
+
+    // 3D: PresetReverb as a parallel convolution room
+    var mix = ctx.createGain();
+    var dry = ctx.createGain();
+    merge.connect(dry);
+    dry.connect(mix);
+    var convolver = ctx.createConvolver();
+    var wet = ctx.createGain();
+    wet.gain.value = 0;
+    convolver.connect(wet);
+    wet.connect(mix);
+
+    // LoudnessEnhancer target gain, then the limiter
+    var loudness = ctx.createGain();
+    mix.connect(loudness);
+
+    // Fallback limiter (no AudioWorklet): DynamicsCompressor at the same ceiling
     var limiter = ctx.createDynamicsCompressor();
     limiter.knee.value = 0;
     limiter.ratio.value = 20;
     limiter.attack.value = LIMITER_ATTACK_S;
     limiter.release.value = LIMITER_RELEASE_S;
     limiter.threshold.value = LIMITER_CEILING_DB;
-    bassBoost.connect(limiter);
+    loudness.connect(limiter);
 
     // DynamicsCompressorNode adds automatic makeup gain; undo it so the limiter only limits.
     var makeup = ctx.createGain();
@@ -284,8 +639,10 @@
     makeup.connect(ctx.destination);
 
     var eng = {
-      ctx: ctx, input: input, preamp: preamp, peq: peq, pbWet: pbWet, pbShaper: pbShaper,
-      bassBoost: bassBoost, limiter: limiter, makeup: makeup, curveStrength: -1
+      ctx: ctx, input: input, preamp: preamp, peq: peq, speq: speq, pbWet: pbWet, pbShaper: pbShaper,
+      bassBoost: bassBoost, width: width, merge: merge, dry: dry, convolver: convolver, wet: wet,
+      reverbId: 0, reverbLinked: false, loudness: loudness,
+      limiter: limiter, makeup: makeup, tp: null, tpState: 'loading', meter: null, curveStrength: -1
     };
 
     ctx.onstatechange = function () {
@@ -295,13 +652,80 @@
         ctx.resume().catch(function () {});
       }
     };
+    loadTruePeak(eng);
     return eng;
+  }
+
+  // Swap the fallback limiter for the true-peak worklet once its module loads.
+  // Pages whose CSP forbids blob:/data: modules keep the fallback.
+  function loadTruePeak(eng) {
+    var ctx = eng.ctx;
+    if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+      eng.tpState = 'fallback';
+      return;
+    }
+    var src = truePeakWorkletSource();
+    var urls = [];
+    try { urls.push(URL.createObjectURL(new Blob([src], { type: 'application/javascript' }))); } catch (_) {}
+    try { urls.push('data:application/javascript;base64,' + btoa(src)); } catch (_) {}
+    function attempt(i) {
+      if (i >= urls.length) {
+        eng.tpState = 'fallback';
+        updateMeterUi();
+        return;
+      }
+      ctx.audioWorklet.addModule(urls[i]).then(function () {
+        if (/^blob:/.test(urls[i])) { try { URL.revokeObjectURL(urls[i]); } catch (_) {} }
+        var node = new AudioWorkletNode(ctx, TP_PROCESSOR, {
+          numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
+          channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers'
+        });
+        node.port.onmessage = function (e) {
+          eng.meter = e.data;
+          updateMeterUi();
+        };
+        eng.loudness.disconnect();
+        eng.loudness.connect(node);
+        node.connect(ctx.destination);
+        try { eng.makeup.disconnect(); } catch (_) {}
+        eng.tp = node;
+        eng.tpState = 'worklet';
+        applyEngine();
+        updateMeterUi();
+      }).catch(function () { attempt(i + 1); });
+    }
+    attempt(0);
   }
 
   // Spec makeup gain: (1 / curve(1.0))^0.6, with curve(0 dBFS) = threshold + (0 - threshold) / ratio
   function compressorMakeupLin(thresholdDb, ratio) {
     var fullRangeDb = thresholdDb + (0 - thresholdDb) / ratio;
     return Math.pow(1 / dbToLin(fullRangeDb), 0.6);
+  }
+
+  function setReverb(id) {
+    if (!engine) return;
+    var rv = findReverb(id);
+    var t = engine.ctx.currentTime;
+    if (rv.id === 0) {
+      engine.wet.gain.setTargetAtTime(0, t, 0.05);
+      engine.dry.gain.setTargetAtTime(1, t, 0.05);
+      if (engine.reverbLinked) {
+        try { engine.merge.disconnect(engine.convolver); } catch (_) {}
+        engine.reverbLinked = false;
+      }
+      return;
+    }
+    if (engine.reverbId !== rv.id) {
+      try { engine.convolver.buffer = buildRoomImpulse(engine.ctx, rv); } catch (_) { return; }
+      engine.reverbId = rv.id;
+    }
+    if (!engine.reverbLinked) {
+      engine.merge.connect(engine.convolver);
+      engine.reverbLinked = true;
+    }
+    engine.wet.gain.setTargetAtTime(rv.wet, t, 0.05);
+    engine.dry.gain.setTargetAtTime(1 - rv.wet * 0.35, t, 0.05);
   }
 
   function applyEngine() {
@@ -316,21 +740,34 @@
         param.linearRampToValueAtTime(v, t + ramp);
       } catch (_) { param.value = v; }
     }
+    function setLimiter(on, inputGainDb) {
+      setP(engine.loudness.gain, dbToLin(inputGainDb));
+      if (engine.tp) {
+        engine.tp.port.postMessage({ enabled: on, ceilingDb: LIMITER_CEILING_DB, inputGainDb: 0, releaseMs: TP_RELEASE_MS });
+        return;
+      }
+      engine.limiter.threshold.value = on ? LIMITER_CEILING_DB : 0;
+      engine.limiter.ratio.value = on ? 20 : 1;
+      setP(engine.makeup.gain, on ? 1 / compressorMakeupLin(LIMITER_CEILING_DB, 20) : 1);
+    }
 
     if (isBypassed()) {
       setP(engine.preamp.gain, 1);
       for (var i = 0; i < engine.peq.length; i++) setP(engine.peq[i].gain, 0);
+      for (var k = 0; k < engine.speq.length; k++) setP(engine.speq[k].gain, 0);
       setP(engine.pbWet.gain, 0);
       setP(engine.bassBoost.gain, 0);
-      engine.limiter.threshold.value = 0;
-      engine.limiter.ratio.value = 1;
-      setP(engine.makeup.gain, 1);
+      setP(engine.width.gain, 0);
+      setReverb(0);
+      setLimiter(false, 0);
       return;
     }
 
-    var bands = activeBands();
-    setP(engine.preamp.gain, dbToLin(preampDb(bands)));
+    var bands = effectivePeqBands();
+    setP(engine.preamp.gain, dbToLin(effectivePreampDb()));
     for (var j = 0; j < engine.peq.length; j++) setP(engine.peq[j].gain, bands[j]);
+    var seq = activeSpatialEqDb();
+    for (var m = 0; m < engine.speq.length; m++) setP(engine.speq[m].gain, seq[m]);
 
     if (settings.psychoBass) {
       if (engine.curveStrength !== settings.psychoStrength) {
@@ -342,11 +779,13 @@
       setP(engine.pbWet.gain, 0);
     }
 
-    setP(engine.bassBoost.gain, bassBoostDb(activeBassBoostStrength()));
+    setP(engine.bassBoost.gain, bassBoostDb(effectiveBassBoostStrength()));
 
-    engine.limiter.threshold.value = LIMITER_CEILING_DB;
-    engine.limiter.ratio.value = 20;
-    setP(engine.makeup.gain, 1 / compressorMakeupLin(LIMITER_CEILING_DB, 20));
+    var on3d = spatialActive();
+    setP(engine.width.gain, on3d ? VIRT_MAX_SIDE * settings.spatialWidth / 1000 : 0);
+    setReverb(on3d ? settings.spatialReverb : 0);
+
+    setLimiter(settings.limiter, settings.loudnessMb / 100);
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -478,6 +917,12 @@
       psychoBass: settings.psychoBass,
       psychoStrength: settings.psychoStrength,
       disabledSites: settings.disabledSites,
+      limiter: settings.limiter,
+      loudnessMb: settings.loudnessMb,
+      spatial: settings.spatial,
+      spatialPreset: settings.spatialPreset,
+      spatialWidth: settings.spatialWidth,
+      spatialReverb: settings.spatialReverb,
       topHost: topHost()
     };
   }
@@ -500,6 +945,12 @@
     if (typeof s.psychoBass === 'boolean') settings.psychoBass = s.psychoBass;
     if (typeof s.psychoStrength === 'number' && isFinite(s.psychoStrength)) settings.psychoStrength = clamp(s.psychoStrength, 0.1, 1.0);
     if (typeof s.disabledSites === 'string') settings.disabledSites = s.disabledSites;
+    if (typeof s.limiter === 'boolean') settings.limiter = s.limiter;
+    if (typeof s.loudnessMb === 'number' && isFinite(s.loudnessMb)) settings.loudnessMb = clamp(s.loudnessMb, 0, LOUDNESS_MAX_MB);
+    if (typeof s.spatial === 'boolean') settings.spatial = s.spatial;
+    if (typeof s.spatialPreset === 'string' && findSpatial(s.spatialPreset)) settings.spatialPreset = s.spatialPreset;
+    if (typeof s.spatialWidth === 'number' && isFinite(s.spatialWidth)) settings.spatialWidth = clamp(s.spatialWidth, 0, 1000);
+    if (typeof s.spatialReverb === 'number') settings.spatialReverb = findReverb(s.spatialReverb).id;
     if (typeof s.topHost === 'string' && s.topHost) remoteTopHost = s.topHost;
     applyEngine();
   }
@@ -684,7 +1135,16 @@
     // Buttons (YueTheme.ripple pills)
     '.btn { border: none; border-radius: 14px; padding: 9px 14px; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; background: var(--y-surface); color: var(--y-text); }',
     '.btn:active { background-image: linear-gradient(var(--y-ripple), var(--y-ripple)); }',
-    '.dim.is-bypassed { opacity: 0.45; pointer-events: none; }'
+    '.dim.is-bypassed, .dim2.is-off { opacity: 0.45; pointer-events: none; }',
+    // Choice chips (Yue pill buttons)
+    '.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }',
+    '.chip { border: none; border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; background: var(--y-surface); color: var(--y-text); }',
+    '.chip:active { background-image: linear-gradient(var(--y-ripple), var(--y-ripple)); }',
+    '.chip.is-on { background: var(--y-accent); color: var(--y-on-accent); }',
+    '.chip:disabled { opacity: 0.4; }',
+    '.box .grid .preset { background: var(--y-surface); }',
+    '.box .grid .preset.is-on { background: var(--y-accent-soft); }',
+    '.meter { font-size: 11.5px; color: var(--y-sub); font-variant-numeric: tabular-nums; margin-top: 4px; }'
   ].join('\n');
 
   // YueIcons (Lucide 24×24, stroke 1.65)
@@ -711,7 +1171,7 @@
     return n;
   }
 
-  var ui = { host: null, root: null, fab: null, scrim: null, scroll: null, status: null };
+  var ui = { host: null, root: null, fab: null, scrim: null, scroll: null, status: null, meter: null, spatialGroup: null };
 
   function ensureHost() {
     if (ui.host && ui.host.isConnected) return true;
@@ -742,37 +1202,13 @@
     else if (darkMq.addListener) darkMq.addListener(onScheme);
   }
 
-  // RBJ peaking magnitude (identical to nq-engine compute_biquad_coeffs PK and Web Audio 'peaking')
-  function peakingDb(f, f0, gainDb, q, fs) {
-    if (!gainDb) return 0;
-    var A = Math.pow(10, gainDb / 40);
-    var w0 = 2 * Math.PI * f0 / fs;
-    var alpha = Math.sin(w0) / (2 * q);
-    var cw = Math.cos(w0);
-    var b0 = 1 + alpha * A, b1 = -2 * cw, b2 = 1 - alpha * A;
-    var a0 = 1 + alpha / A, a1 = -2 * cw, a2 = 1 - alpha / A;
-    var w = 2 * Math.PI * f / fs;
-    var c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
-    var nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2);
-    var dr = a0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
-    return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
-  }
-
-  function responseDb(f, bands, bbDb) {
-    var fs = 48000;
-    var sum = 0;
-    for (var i = 0; i < ISO_FREQS.length; i++) sum += peakingDb(f, ISO_FREQS[i], bands[i], PEQ_Q, fs);
-    sum += peakingDb(f, BB_CENTRE_HZ, bbDb, BB_Q, fs);
-    return sum;
-  }
-
-  function buildCurve(bands, bbDb) {
+  function buildCurve(bands, bbDb, spatialEq) {
     var W = 320, H = 112;
     var samples = [];
     var peakAbs = 0;
     for (var i = 0; i <= 120; i++) {
       var fq = 20 * Math.pow(1000, i / 120);
-      var db = responseDb(fq, bands, bbDb);
+      var db = responseDb(fq, bands, bbDb, spatialEq);
       samples.push([fq, db]);
       if (Math.abs(db) > peakAbs) peakAbs = Math.abs(db);
     }
@@ -846,6 +1282,147 @@
     return inp;
   }
 
+  function chip(label, on, onClick) {
+    var b = el('button', 'chip' + (on ? ' is-on' : ''), label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function applySpatialPreset(sp) {
+    // AudioEffectManager.applySpatialPreset: preset sets Virtualizer, Reverb and enables 3D
+    settings.spatial = true;
+    settings.spatialPreset = sp.id;
+    settings.spatialWidth = sp.virt;
+    settings.spatialReverb = sp.reverb;
+    persist('spatial_enabled', true);
+    persist('spatial_preset', sp.id);
+    persist('spatial_width', String(sp.virt));
+    persist('spatial_reverb', String(sp.reverb));
+    onSettingsChanged();
+  }
+
+  function renderSpatial(parent) {
+    parent.appendChild(el('div', 'sec', 'Âm vòm 3D'));
+    var box = el('div', 'box');
+    switchRow(box, 'Không gian âm vòm 3D', settings.spatial, function (v) {
+      settings.spatial = v;
+      persist('spatial_enabled', v);
+      onSettingsChanged();
+    });
+    var cur = findSpatial(settings.spatialPreset) || findSpatial(SPATIAL_DEFAULT_ID);
+    if (!ui.spatialGroup) ui.spatialGroup = cur.group;
+    var inner = el('div', 'dim2' + (settings.spatial ? '' : ' is-off'));
+    var chips = el('div', 'chips');
+    SPATIAL_GROUPS.forEach(function (g) {
+      chips.appendChild(chip(g.name, ui.spatialGroup === g.id, function () {
+        ui.spatialGroup = g.id;
+        renderSheet();
+      }));
+    });
+    inner.appendChild(chips);
+    var grid = el('div', 'grid');
+    SPATIAL_PRESETS.filter(function (p) { return p.group === ui.spatialGroup; }).forEach(function (p) {
+      var on = settings.spatialPreset === p.id;
+      var b = el('button', 'preset' + (on ? ' is-on' : ''));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.appendChild(el('span', 'pn', p.name));
+      b.appendChild(el('span', 'ps', p.sub));
+      var ck = el('span', 'ck');
+      ck.appendChild(yueIcon(ICON_CHECK, 16));
+      b.appendChild(ck);
+      b.addEventListener('click', function () { applySpatialPreset(p); });
+      grid.appendChild(b);
+    });
+    inner.appendChild(grid);
+
+    var wRow = el('div', 'band');
+    wRow.appendChild(el('span', '', 'Độ rộng'));
+    var wVal = el('span', 'bv', Math.round(settings.spatialWidth / 10) + '%');
+    wRow.appendChild(makeSeek(0, 1000, 10, settings.spatialWidth, function (v) {
+      settings.spatialWidth = clamp(v, 0, 1000);
+      wVal.textContent = Math.round(settings.spatialWidth / 10) + '%';
+      applyEngine();
+      broadcastSettings();
+    }, function () {
+      persist('spatial_width', String(settings.spatialWidth));
+    }));
+    wRow.appendChild(wVal);
+    inner.appendChild(wRow);
+
+    var rvLabel = el('div', 'note', 'Không gian vang');
+    rvLabel.style.marginTop = '6px';
+    inner.appendChild(rvLabel);
+    var rvChips = el('div', 'chips');
+    REVERBS.forEach(function (rv) {
+      rvChips.appendChild(chip(rv.name, settings.spatialReverb === rv.id, function () {
+        settings.spatialReverb = rv.id;
+        persist('spatial_reverb', String(rv.id));
+        onSettingsChanged();
+      }));
+    });
+    inner.appendChild(rvChips);
+    inner.appendChild(el('div', 'note', 'Mở rộng âm trường stereo, thêm độ vang và độ sâu tiếng trầm. Nghe rõ nhất bằng tai nghe hoặc khi cầm ngang máy. Âm thanh mono sẽ không rộng thêm.'));
+    box.appendChild(inner);
+    parent.appendChild(box);
+  }
+
+  function renderLoudness(parent) {
+    parent.appendChild(el('div', 'sec', 'Âm lượng & chống rè'));
+    var box = el('div', 'box');
+    var loudOn = settings.loudnessMb > 0;
+    switchRow(box, 'Bù âm lượng' + (loudOn ? ' (+' + (settings.loudnessMb / 100) + ' dB)' : ''), loudOn, function (v) {
+      settings.loudnessMb = v ? LOUDNESS_DEFAULT_ON_MB : 0;
+      persist('loudness_gain_mb', String(settings.loudnessMb));
+      onSettingsChanged();
+    });
+    var chips = el('div', 'chips');
+    LOUDNESS_OPTIONS_MB.forEach(function (mb) {
+      var c = chip('+' + (mb / 100) + ' dB', settings.loudnessMb === mb, function () {
+        settings.loudnessMb = mb;
+        persist('loudness_gain_mb', String(mb));
+        onSettingsChanged();
+      });
+      c.disabled = !loudOn;
+      chips.appendChild(c);
+    });
+    box.appendChild(chips);
+    var ln = el('div', 'note', 'Kéo âm lượng lên đều hơn cho video hoặc bản thu nhỏ tiếng. Bộ chống rè đỉnh giữ cho tiếng không bị vỡ khi tăng.');
+    ln.style.marginBottom = '8px';
+    box.appendChild(ln);
+
+    switchRow(box, 'Chống rè đỉnh (True Peak)', settings.limiter, function (v) {
+      settings.limiter = v;
+      persist('limiter_enabled', v);
+      onSettingsChanged();
+    });
+    box.appendChild(el('div', 'note', 'Ngưỡng an toàn −0,8 dB, dò cả đỉnh nằm giữa các mẫu (lấy mẫu 4×) để chặn vỡ tiếng khi tăng bass, EQ hoặc âm lượng.'));
+    ui.meter = el('div', 'meter');
+    box.appendChild(ui.meter);
+    updateMeterUi();
+    parent.appendChild(box);
+  }
+
+  function updateMeterUi() {
+    if (typeof ui === 'undefined' || !ui || !ui.meter) return;
+    var txt;
+    if (!engine) txt = 'Chưa có âm thanh đi qua bộ xử lý.';
+    else if (engine.tpState === 'loading') txt = 'Đang khởi động bộ chống rè…';
+    else if (engine.tpState === 'fallback') txt = 'Trang này chặn bộ xử lý true peak, đang dùng bộ giới hạn dự phòng.';
+    else if (!settings.limiter || isBypassed()) txt = 'Bộ chống rè đang tắt.';
+    else {
+      var m = engine.meter;
+      if (!m || m.peakDb < -90) txt = 'True peak 4× đang hoạt động.';
+      else {
+        var gr = Math.round(-m.grDb * 10) / 10;
+        txt = 'Đỉnh vào ' + fmtDb(m.peakDb).replace(' dB', ' dBTP') + ' · ' + (gr >= 0.1 ? 'đang giảm ' + gr + ' dB' : 'không cần giảm');
+      }
+    }
+    if (ui.meter.textContent !== txt) ui.meter.textContent = txt;
+  }
+
   function renderSheet() {
     if (!ui.scroll) return;
     var col = ui.scroll;
@@ -875,19 +1452,27 @@
     col.appendChild(dim);
 
     // Response curve
-    var bands = activeBands();
-    var bb = bassBoostDb(activeBassBoostStrength());
+    var bands = effectivePeqBands();
+    var bb = bassBoostDb(effectiveBassBoostStrength());
+    var on3d = spatialActive();
     var curveBox = el('div', 'box');
-    curveBox.appendChild(buildCurve(bands, bb));
+    curveBox.appendChild(buildCurve(bands, bb, on3d ? activeSpatialEqDb() : null));
     var meta = el('div', 'meta');
     meta.appendChild(el('span', '', '20 Hz'));
-    meta.appendChild(el('span', '', 'Khuếch đại đầu vào ' + fmtDb(preampDb(bands)) + (bb ? ' · Bass Boost ' + fmtDb(bb) : '')));
+    meta.appendChild(el('span', '', 'Khuếch đại đầu vào ' + fmtDb(effectivePreampDb()) + (bb ? ' · Bass Boost ' + fmtDb(bb) : '') + (on3d ? ' · Vòm 3D' : '')));
     meta.appendChild(el('span', '', '20 kHz'));
     curveBox.appendChild(meta);
     dim.appendChild(curveBox);
 
     // Presets
     dim.appendChild(el('div', 'sec', 'Preset loa ngoài'));
+    if (on3d) {
+      var n3d = el('div', 'note', 'Âm vòm 3D đang bật nên dùng đường cong EQ riêng của preset 3D. Tắt Âm vòm 3D để dùng lại preset loa ngoài.');
+      n3d.style.padding = '0 2px 6px';
+      dim.appendChild(n3d);
+    }
+    var eqWrap = el('div', 'dim2' + (on3d ? ' is-off' : ''));
+    dim.appendChild(eqWrap);
     var grid = el('div', 'grid');
     PRESETS.concat([{ id: CUSTOM_ID, nameVi: 'Tùy chỉnh', sub: '10 băng tự chỉnh', desc: '' }]).forEach(function (p) {
       var on = settings.preset === p.id;
@@ -907,12 +1492,12 @@
       });
       grid.appendChild(b);
     });
-    dim.appendChild(grid);
+    eqWrap.appendChild(grid);
     var active = findPreset(settings.preset);
     if (active && active.desc) {
       var descBox = el('div', 'note', active.desc);
       descBox.style.padding = '0 2px 6px';
-      dim.appendChild(descBox);
+      eqWrap.appendChild(descBox);
     }
 
     // Custom 10-band
@@ -946,7 +1531,7 @@
       });
       resetRow.appendChild(resetBtn);
       customBox.appendChild(resetRow);
-      dim.appendChild(customBox);
+      eqWrap.appendChild(customBox);
     }
 
     // Psycho Bass
@@ -975,6 +1560,9 @@
     pbBox.appendChild(el('div', 'note', 'Tách dải dưới 110 Hz, tạo hài âm bậc 2–3 rồi trộn lại ở 65–250 Hz để loa điện thoại nghe ra tiếng trầm.'));
     dim.appendChild(pbBox);
 
+    renderSpatial(dim);
+    renderLoudness(dim);
+
     // This site
     col.appendChild(el('div', 'sec', 'Trang này'));
     var siteBox = el('div', 'box');
@@ -994,6 +1582,10 @@
     siteNote.style.marginTop = '4px';
     siteBox.appendChild(siteNote);
     col.appendChild(siteBox);
+
+    var about = el('div', 'note', 'Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực tuyến ngay trên trình duyệt. Để thưởng thức âm thanh ở chất lượng cao nhất, bạn có thể dùng Nhạc Quán, ứng dụng nghe nhạc chuyên dụng cùng hệ sinh thái với Yue Browser.');
+    about.style.padding = '6px 2px 2px';
+    col.appendChild(about);
 
     col.scrollTop = scrollTop;
   }
@@ -1020,6 +1612,7 @@
     ui.scrim = null;
     ui.scroll = null;
     ui.status = null;
+    ui.meter = null;
   }
 
   document.addEventListener('keydown', function (e) {
