@@ -2,7 +2,7 @@
 
 Yue EQ chỉnh âm thanh cho video và nhạc phát trên trang web, giúp loa ngoài điện thoại nghe dày, rõ và rộng hơn.
 
-Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực tuyến ngay trên trình duyệt. Để thưởng thức âm thanh ở chất lượng cao nhất, bạn có thể dùng Nhạc Quán, ứng dụng nghe nhạc chuyên dụng cùng hệ sinh thái với Yue Browser.
+Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực tuyến ngay trên trình duyệt. Để thưởng thức âm thanh ở chất lượng cao nhất, bạn có thể dùng Nhạc Quán Neo – Tịch Phong Nhạc Quán, ứng dụng nghe nhạc chuyên dụng cùng thuộc hệ sinh thái Tịch Phong Thiên Sơn (夕风天山) với Yue Browser.
 
 ## 5 preset cho loa ngoài
 
