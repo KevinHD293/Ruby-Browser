@@ -94,6 +94,27 @@ object YueNative {
     ): String
     @JvmStatic external fun nativeHlsCancel(taskId: Long)
 
+    /** Receives Yue Edge TTS output while [nativeEdgeSynthesize] runs (on the calling thread). */
+    interface EdgeTtsCallback {
+        /** Mono 16-bit PCM. Return false to stop synthesis. */
+        fun onPcm(samples: ShortArray, sampleRate: Int): Boolean
+        fun onWord(offsetSamples: Long, durationSamples: Long, text: String)
+    }
+
+    /** Blocks while synthesising. Returns "OK" or "ERR\t<code>\t<detail>". */
+    @JvmStatic external fun nativeEdgeSynthesize(
+        taskId: Long,
+        text: String,
+        voice: String,
+        rate: String,
+        pitch: String,
+        maxAttempts: Int,
+        callback: EdgeTtsCallback
+    ): String
+    @JvmStatic external fun nativeEdgeCancel(taskId: Long)
+    /** "url\nHeader: value\n..." for the Edge voice list. */
+    @JvmStatic external fun nativeEdgeVoicesRequest(): String
+
     data class HlsVariant(
         val label: String,
         val bandwidth: Long,

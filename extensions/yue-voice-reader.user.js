@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Yue Voice — Đọc truyện và báo
 // @namespace    https://doccosau.github.io/Yue-Browser/
-// @version      1.3.3
-// @description  Đọc to truyện chữ và bài báo trên mọi trang web. Dùng giọng đọc có sẵn trên máy, hoặc giọng Microsoft Hoài My, Nam Minh khi nhập key Azure Speech của riêng bạn (gói F0 miễn phí 500.000 ký tự mỗi tháng). Tự sang chương mới, hẹn giờ tắt và tô sáng đoạn đang đọc.
+// @version      1.4.0
+// @description  Đọc to truyện chữ và bài báo trên mọi trang web. Giọng Microsoft Edge miễn phí (Hoài My, Nam Minh và hàng trăm giọng khác, cần mạng) hoặc giọng có sẵn trên máy. Tự sang chương mới, hẹn giờ tắt, tô sáng đoạn và từng từ đang đọc.
 // @author       Yue Browser Official Team
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABpUlEQVR42u3d0VFCMRBGYcnQhEVIYfIilfhkYzZhGdiAM1yEZP/cfOeZgd092SyBMBze3j+uLyijKQEBBIAAAkAAASCAABBAAAggAAQQAAIIAAEEgAAC0IfjTMF+f31ufuzpfJkip0PytZR7Cj6rkEgBzyx8uogoAT0LnyoiQsDIwqeJaCsXP+H128rJJ8RRsgU9kvCWLaP3808t4D/FeaQoo18vWkD1QSrxIBf5UUSv5BMPY8M6YMvqG1mglHjaisUfMcxjBCQWP0lC+Qyo3pd3fRK+tXpShuKtOHp2wVTfB2yU/vNHgV9T422rr/7qLmiJya40D1rF6p94e1vjJLwSbYU2T45PB+ytA/a6//fK75je3hXv60/ny7CFZAtaaQjPsj2NjLPtObkZ4msVwadKqIi/Va2cNAlV8RvCq52EQQABIIAAEEAACCCAABBAAAggACXEX85NvlirAwgAAWaAmRHRAffeepvtBxq94m8VScz+A41nxt9GJzH79fRnx3/wV4beBREAAggAAQSAAAJAAAEggAAQQAAIIAAEEAACCEAffgFNXZ5Ngy12ZwAAAABJRU5ErkJggg==
 // @match        https://*/*
@@ -15,9 +15,6 @@
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_addStyle
-// @grant        GM_xmlhttpRequest
-// @grant        GM_openInTab
-// @connect      tts.speech.microsoft.com
 // ==/UserScript==
 
 (function () {
@@ -42,24 +39,16 @@
   // Settings (also editable in Yue's Extension Custom Settings sheet)
   // ─────────────────────────────────────────────────────────────────────────
 
-  var AZURE_VOICES = [
-    { id: 'vi-VN-HoaiMyNeural', name: 'Hoài My', sub: 'Giọng nữ', lang: 'vi-VN' },
-    { id: 'vi-VN-NamMinhNeural', name: 'Nam Minh', sub: 'Giọng nam', lang: 'vi-VN' }
-  ];
-  var AZURE_REGIONS = [
-    { id: 'southeastasia', name: 'Southeast Asia (Singapore)' },
-    { id: 'eastasia', name: 'East Asia (Hồng Kông)' },
-    { id: 'japaneast', name: 'Japan East' },
-    { id: 'koreacentral', name: 'Korea Central' },
-    { id: 'australiaeast', name: 'Australia East' },
-    { id: 'centralindia', name: 'Central India' },
-    { id: 'eastus', name: 'East US' },
-    { id: 'westus2', name: 'West US 2' },
-    { id: 'westeurope', name: 'West Europe' },
-    { id: 'northeurope', name: 'North Europe' }
-  ];
-  var AZURE_PORTAL_URL = 'https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices';
   var SPEEDS = [1.0, 1.25, 1.5, 1.75, 2.0];
+
+  // Voices checked against the live Edge list; used before the list loads and for "Tự động".
+  var EDGE_AUTO_VOICES = {
+    vi: 'vi-VN-HoaiMyNeural',
+    zh: 'zh-CN-XiaoxiaoNeural',
+    en: 'en-US-JennyNeural'
+  };
+  var EDGE_MULTILINGUAL = 'en-US-EmmaMultilingualNeural';
+  var VOICE_NAMES = { HoaiMy: 'Hoài My', NamMinh: 'Nam Minh' };
 
   function getRate() {
     var r = parseFloat(initPref('tts_rate', '1.0'));
@@ -69,29 +58,27 @@
     var p = parseFloat(initPref('tts_pitch', '1.0'));
     return isFinite(p) ? clamp(p, 0.6, 1.6) : 1.0;
   }
+  // Yue builds with the native Edge engine expose GM_tts.prefetch.
+  function edgeSupported() { return typeof GM_tts.prefetch === 'function' && typeof GM_tts.getEdgeVoices === 'function'; }
   function getEngine() {
-    var e = String(initPref('voice_engine', 'android'));
-    return e === 'azure' ? 'azure' : 'android';
+    var e = String(initPref('voice_engine', edgeSupported() ? 'edge' : 'android'));
+    if (e === 'azure') { e = 'edge'; GM_setValue('voice_engine', e); }
+    return e === 'edge' && edgeSupported() ? 'edge' : 'android';
   }
   function getAndroidVoice() { return String(initPref('android_voice', '')); }
-  // The key is trimmed once when saved; reading it avoids String.prototype methods a page could hook.
-  function getAzureKey() { return String(initPref('azure_key', '')); }
-  function saveAzureKey(raw) {
-    GM_setValue('azure_key', String(raw || '').trim());
-    state.azureBlocked = '';
-    sheetState.keyStatus = null;
-    sheetState.keyEditing = false;
-    clearAzureCache();
+  function getEdgeVoicePref() {
+    var v = String(initPref('edge_voice', 'auto'));
+    return v === 'auto' || /^[A-Za-z0-9_-]{3,80}$/.test(v) ? v : 'auto';
   }
-  function getAzureRegion() {
-    var r = String(initPref('azure_region', 'southeastasia')).trim().toLowerCase();
-    return /^[a-z0-9]+$/.test(r) ? r : 'southeastasia';
+  function getEdgeFavs() {
+    try {
+      var list = JSON.parse(String(initPref('edge_favorites', '[]')));
+      return Array.isArray(list) ? list.filter(function (x) { return /^[A-Za-z0-9_-]{3,80}$/.test(String(x)); }).slice(0, 24) : [];
+    } catch (_) { return []; }
   }
-  function getAzureVoice() {
-    var v = String(initPref('azure_voice', AZURE_VOICES[0].id));
-    for (var i = 0; i < AZURE_VOICES.length; i++) if (AZURE_VOICES[i].id === v) return AZURE_VOICES[i];
-    return AZURE_VOICES[0];
-  }
+  function setEdgeFavs(list) { GM_setValue('edge_favorites', JSON.stringify(list.slice(0, 24))); }
+  function getEdgeFallback() { return !!initPref('edge_fallback_device', false); }
+  function getWordHighlight() { return !!initPref('highlight_word', true); }
   function getAutoNext() { return !!initPref('auto_next_chapter', true); }
   function getHighlight() { return !!initPref('highlight_paragraph', true); }
   function getShowFab() { return !!initPref('show_fab_button', true); }
@@ -101,13 +88,11 @@
     return isFinite(m) && m >= 0 ? m : 0;
   }
 
-  function azureActive() {
-    return getEngine() === 'azure' && !!getAzureKey() && !state.azureBlocked;
-  }
+  function edgeActive() { return getEngine() === 'edge'; }
 
-  // Azure F0 allows ~20 requests/minute: send longer chunks to it.
+  // Edge pays per request (and each new request may need retries): send it longer chunks.
   function chunkTargetLen() {
-    return azureActive() ? 600 : 260;
+    return edgeActive() ? 600 : 260;
   }
 
   var state = {
@@ -118,12 +103,9 @@
     activeEl: null,
     sleepTimerId: null,
     missingWarned: false,
-    // Azure playback
-    audio: null,
-    audioIdx: -1,
-    cache: Object.create(null), // idx -> { sig, status: 'loading'|'ready'|'error', url, waiters: [] }
-    azureBlocked: '',           // reason when the key is rejected; falls back to Android for this page
-    notice: ''
+    notice: '',
+    edgeError: '',      // last Edge failure; reading pauses until the user retries
+    wordCursor: 0       // where the next spoken word is searched for in the paragraph text
   };
 
   var NOVEL_SELECTORS = [
@@ -266,146 +248,133 @@
 
 
   // ─────────────────────────────────────────────────────────────────────────
-  // Microsoft Azure Speech (official REST API, user's own free F0 key)
+  // Microsoft Edge voices (Yue's native engine: online, unofficial, no key)
   // ─────────────────────────────────────────────────────────────────────────
 
-  function xmlEscape(s) {
-    return String(s).replace(/[<>&'"]/g, function (c) {
-      return { '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c];
-    });
+  // Language of a piece of text from its script, falling back to the page language.
+  function textLang(text) {
+    var t = String(text || '');
+    if (/[぀-ヿ]/.test(t)) return 'ja';
+    if (/[가-힯]/.test(t)) return 'ko';
+    if (/[一-鿿]/.test(t)) return 'zh';
+    if (/[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(t)) return 'vi';
+    var page = detectLang().slice(0, 2).toLowerCase();
+    if (/[a-z]/i.test(t) && page !== 'vi') return page || 'en';
+    return page || 'vi';
   }
 
-  function pct(v) {
-    var n = Math.round(v);
-    return (n >= 0 ? '+' : '') + n + '%';
-  }
+  var edgeVoiceList = null; // [{name, lang, gender, label}] once loaded
 
-  function azureSignature() {
-    return [getAzureRegion(), getAzureVoice().id, getRate().toFixed(2), getPitch().toFixed(2)].join('|');
-  }
-
-  function buildSsml(text) {
-    var v = getAzureVoice();
-    return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='" + v.lang + "'>" +
-      "<voice name='" + v.id + "'>" +
-      "<prosody rate='" + pct((getRate() - 1) * 100) + "' pitch='" + pct((getPitch() - 1) * 50) + "'>" +
-      xmlEscape(text) +
-      '</prosody></voice></speak>';
-  }
-
-  function azureErrorText(status) {
-    if (status === 401 || status === 403) return 'Key Azure không đúng, hoặc không khớp vùng đã chọn';
-    if (status === 429) return 'Azure báo vượt giới hạn (gói miễn phí: khoảng 20 lượt mỗi phút và 0,5 triệu ký tự mỗi tháng)';
-    if (status === 400) return 'Azure không đọc được đoạn văn này';
-    if (status >= 500) return 'Máy chủ Azure đang lỗi (' + status + ')';
-    if (status === 0) return 'Không kết nối được tới Azure';
-    return 'Azure lỗi ' + status;
-  }
-
-  // onOk(blobUrl) | onErr({ status, text, fatal })
-  function azureSynthesize(text, onOk, onErr, attempt) {
-    attempt = attempt || 0;
-    GM_xmlhttpRequest({
-      method: 'POST',
-      url: 'https://' + getAzureRegion() + '.tts.speech.microsoft.com/cognitiveservices/v1',
-      headers: {
-        'Ocp-Apim-Subscription-Key': getAzureKey(),
-        'Content-Type': 'application/ssml+xml',
-        'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
-        'User-Agent': 'YueVoice'
-      },
-      data: buildSsml(text),
-      responseType: 'arraybuffer',
-      timeout: 25000,
-      onload: function (res) {
-        if (res.status >= 200 && res.status < 300 && res.response && res.response.byteLength > 0) {
-          onOk(URL.createObjectURL(new Blob([res.response], { type: 'audio/mpeg' })));
-          return;
-        }
-        if (res.status === 429 && attempt < 2) {
-          setTimeout(function () { azureSynthesize(text, onOk, onErr, attempt + 1); }, 3500 * (attempt + 1));
-          return;
-        }
-        onErr({ status: res.status, text: azureErrorText(res.status), fatal: res.status === 401 || res.status === 403 });
-      },
-      onerror: function () { onErr({ status: 0, text: azureErrorText(0), fatal: false }); },
-      ontimeout: function () { onErr({ status: 0, text: 'Azure phản hồi quá lâu', fatal: false }); }
-    });
-  }
-
-  function revokeEntry(entry) {
-    if (entry && entry.url) {
-      try { URL.revokeObjectURL(entry.url); } catch (_) {}
-      entry.url = null;
-    }
-  }
-
-  function clearAzureCache() {
-    for (var k in state.cache) revokeEntry(state.cache[k]);
-    state.cache = Object.create(null);
-  }
-
-  function requestChunkAudio(idx) {
-    var sig = azureSignature();
-    var entry = state.cache[idx];
-    if (entry && entry.sig === sig && entry.status !== 'error') return entry;
-    if (entry) revokeEntry(entry);
-    entry = { sig: sig, status: 'loading', url: null, err: null, waiters: [] };
-    state.cache[idx] = entry;
-    azureSynthesize(state.chunks[idx].text, function (url) {
-      if (state.cache[idx] !== entry) { try { URL.revokeObjectURL(url); } catch (_) {} return; }
-      entry.status = 'ready';
-      entry.url = url;
-      flushWaiters(entry);
-    }, function (err) {
-      if (state.cache[idx] !== entry) return;
-      entry.status = 'error';
-      entry.err = err;
-      flushWaiters(entry);
-    });
-    return entry;
-  }
-
-  function flushWaiters(entry) {
-    var list = entry.waiters;
-    entry.waiters = [];
-    for (var i = 0; i < list.length; i++) { try { list[i](entry); } catch (_) {} }
-  }
-
-  function prefetchAzure(idx) {
-    if (!azureActive() || idx < 0 || idx >= state.chunks.length) return;
-    requestChunkAudio(idx);
-    // drop audio that is no longer needed
-    for (var k in state.cache) {
-      var n = Number(k);
-      if (n < state.index - 1 || n > state.index + 2) {
-        revokeEntry(state.cache[k]);
-        delete state.cache[k];
+  function edgeVoiceFor(text) {
+    var pref = getEdgeVoicePref();
+    if (pref !== 'auto') return pref;
+    var lang = textLang(text);
+    if (EDGE_AUTO_VOICES[lang]) return EDGE_AUTO_VOICES[lang];
+    if (edgeVoiceList) {
+      for (var i = 0; i < edgeVoiceList.length; i++) {
+        if (String(edgeVoiceList[i].lang || '').toLowerCase().indexOf(lang + '-') === 0) return edgeVoiceList[i].name;
       }
     }
+    return EDGE_MULTILINGUAL;
   }
 
-  function stopAudio() {
-    if (state.audio) {
-      try { state.audio.pause(); } catch (_) {}
-      state.audio.onended = null;
-      state.audio.onerror = null;
-      try { state.audio.removeAttribute('src'); state.audio.load(); } catch (_) {}
+  function voiceShort(id) {
+    var parts = String(id || '').split('-');
+    var base = (parts.slice(2).join('-') || id).replace(/(Multilingual)?Neural$/, '');
+    return VOICE_NAMES[base] || base;
+  }
+
+  function edgeOpts(voice) {
+    return { engine: 'edge', voice: voice, rate: getRate(), pitch: getPitch() };
+  }
+
+  var EDGE_ERRORS = {
+    network: 'Không kết nối được tới máy chủ giọng đọc Microsoft',
+    timeout: 'Máy chủ giọng đọc Microsoft phản hồi quá lâu',
+    no_audio: 'Microsoft không trả về âm thanh cho đoạn này',
+    rejected: 'Microsoft đang chặn yêu cầu từ Yue, cần cập nhật Yue',
+    protocol: 'Máy chủ Microsoft trả về dữ liệu lạ',
+    unavailable: 'Bản Yue này chưa có bộ đọc Edge'
+  };
+
+  function edgeErrorText(err) {
+    var code = String(err || '').replace(/^edge:/, '');
+    return EDGE_ERRORS[code] || 'Giọng Microsoft đang lỗi';
+  }
+
+  // ── Word highlight (CSS Custom Highlight API: the page DOM is never modified) ──
+  var wordHL = (function () {
+    try { return typeof Highlight === 'function' && window.CSS && CSS.highlights ? new Highlight() : null; } catch (_) { return null; }
+  })();
+  if (wordHL) { try { CSS.highlights.set('yue-tts-word', wordHL); } catch (_) { wordHL = null; } }
+
+  function clearWord() {
+    if (wordHL) { try { wordHL.clear(); } catch (_) {} }
+  }
+
+  // Text nodes of el with their start offsets in the concatenated text.
+  function textMap(el) {
+    var nodes = [];
+    var text = '';
+    var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    var n;
+    while ((n = walker.nextNode())) {
+      nodes.push({ node: n, start: text.length });
+      text += n.data;
     }
-    state.audioIdx = -1;
+    return { nodes: nodes, text: text, lower: text.toLowerCase() };
   }
 
-  function playUrl(url, idx, callbacks) {
-    if (!state.audio) state.audio = new Audio();
-    var a = state.audio;
-    stopAudio();
-    a.onended = function () { if (state.audioIdx === idx) callbacks.onDone(); };
-    a.onerror = function () { if (state.audioIdx === idx) callbacks.onFail({ text: 'Không phát được âm thanh Azure', fatal: false }); };
-    a.src = url;
-    a.playbackRate = 1;
-    state.audioIdx = idx;
-    var p = a.play();
-    if (p && p.catch) p.catch(function () { if (state.audioIdx === idx) callbacks.onFail({ text: 'Trình duyệt chặn tự phát âm thanh', fatal: false }); });
+  function rangeAt(map, start, len) {
+    var r = document.createRange();
+    var set = 0;
+    for (var i = 0; i < map.nodes.length; i++) {
+      var nd = map.nodes[i];
+      var end = nd.start + nd.node.data.length;
+      if (!set && start < end) { r.setStart(nd.node, start - nd.start); set = 1; }
+      if (set && start + len <= end) { r.setEnd(nd.node, start + len - nd.start); return r; }
+    }
+    return null;
+  }
+
+  // Called when a chunk starts: place the cursor at the chunk inside its paragraph.
+  function startWordTracking(chunk) {
+    clearWord();
+    state.wordMap = null;
+    state.wordCursor = 0;
+    if (!wordHL || !getWordHighlight() || !chunk || !chunk.el || !edgeActive()) return;
+    var map = textMap(chunk.el);
+    var head = chunk.text.slice(0, 24).toLowerCase();
+    var at = head ? map.lower.replace(/\s+/g, ' ').indexOf(head) : -1;
+    // Map the whitespace-collapsed position back to the raw text.
+    if (at > 0) {
+      var raw = 0;
+      var col = 0;
+      while (raw < map.lower.length && col < at) {
+        if (/\s/.test(map.lower[raw])) { while (raw < map.lower.length && /\s/.test(map.lower[raw])) raw++; col++; }
+        else { raw++; col++; }
+      }
+      at = raw;
+    }
+    state.wordMap = map;
+    state.wordCursor = Math.max(0, at);
+  }
+
+  function onSpokenWord(word) {
+    var map = state.wordMap;
+    if (!map || !wordHL) return;
+    var w = String(word || '').toLowerCase().trim();
+    if (!w) return;
+    var at = map.lower.indexOf(w, state.wordCursor);
+    // Words the page writes differently (numbers, abbreviations) are skipped, not guessed.
+    if (at < 0 || at - state.wordCursor > 240) return;
+    var r = rangeAt(map, at, w.length);
+    if (!r) return;
+    state.wordCursor = at + w.length;
+    try {
+      wordHL.clear();
+      wordHL.add(r);
+    } catch (_) {}
   }
 
   function speakAndroid(text, callbacks) {
@@ -426,36 +395,37 @@
     renderPlayer();
   }
 
-  // Speak chunk idx with the chosen engine; Azure failures fall back to the device voice for that chunk.
-  function speakChunk(idx, callbacks) {
-    var text = state.chunks[idx].text;
-    if (!azureActive()) {
-      speakAndroid(text, callbacks);
-      return;
-    }
-    var entry = requestChunkAudio(idx);
-    var handle = function (e) {
+  function speakEdge(idx, callbacks) {
+    var chunk = state.chunks[idx];
+    startWordTracking(chunk);
+    var o = edgeOpts(edgeVoiceFor(chunk.text));
+    o.onStart = callbacks.onStart;
+    o.onDone = callbacks.onDone;
+    o.onWord = onSpokenWord;
+    o.onError = function (err) {
       if (!state.playing || state.paused || state.index !== idx) return;
-      if (e.status === 'ready') {
-        playUrl(e.url, idx, {
-          onDone: callbacks.onDone,
-          onFail: function (err) { fallback(err); }
-        });
-        prefetchAzure(idx + 1);
-      } else {
-        fallback(e.err || { text: 'Azure lỗi', fatal: false });
+      clearWord();
+      var msg = edgeErrorText(err);
+      if (getEdgeFallback()) {
+        setNotice(msg + '. Đang đọc tạm bằng giọng của máy.');
+        speakAndroid(chunk.text, callbacks);
+        return;
       }
+      // Stop here and let the user retry instead of skipping paragraphs.
+      state.paused = true;
+      state.edgeError = msg;
+      setNotice(msg + '.');
+      publishSession();
     };
-    function fallback(err) {
-      if (err && err.fatal) {
-        state.azureBlocked = err.text;
-        clearAzureCache();
-      }
-      setNotice(err.text + '. Đang đọc tạm bằng giọng của máy.');
-      speakAndroid(text, callbacks);
-    }
-    if (entry.status === 'loading') entry.waiters.push(handle);
-    else handle(entry);
+    GM_tts.speak(chunk.text, o);
+    // Synthesise the next paragraph while this one plays.
+    var next = state.chunks[idx + 1];
+    if (next) GM_tts.prefetch(next.text, edgeOpts(edgeVoiceFor(next.text)));
+  }
+
+  function speakChunk(idx, callbacks) {
+    if (edgeActive()) speakEdge(idx, callbacks);
+    else speakAndroid(state.chunks[idx].text, callbacks);
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -486,9 +456,11 @@
       return;
     }
     GM_tts.stop();
-    stopAudio();
+    clearWord();
     state.playing = true;
     state.paused = false;
+    state.edgeError = '';
+    if (state.notice && edgeActive() && !getEdgeFallback()) state.notice = '';
     state.index = idx;
     highlightChunk(state.chunks[idx]);
     renderPlayer();
@@ -542,19 +514,12 @@
   function togglePause() {
     if (!state.playing) return;
     if (state.paused) {
-      state.paused = false;
-      if (state.audio && state.audioIdx === state.index && state.audio.src) {
-        var p = state.audio.play();
-        if (p && p.catch) p.catch(function () { speakAt(state.index); });
-        renderPlayer();
-        publishSession();
-      } else {
-        speakAt(state.index);
-      }
+      // Edge keeps the synthesised paragraph, so resuming does not ask Microsoft again.
+      speakAt(state.index);
     } else {
       state.paused = true;
       GM_tts.stop();
-      if (state.audio) { try { state.audio.pause(); } catch (_) {} }
+      clearWord();
       renderPlayer();
       publishSession();
     }
@@ -567,7 +532,6 @@
       toast('Không tìm thấy nội dung bài viết hoặc chương truyện để đọc trên trang này.');
       return;
     }
-    clearAzureCache();
     state.chunks = chunks;
     state.notice = '';
     armSleepTimer();
@@ -583,15 +547,14 @@
       state.sleepTimerId = null;
     }
     clearHighlight();
+    clearWord();
     GM_tts.stop();
-    stopAudio();
-    clearAzureCache();
     state.notice = '';
+    state.edgeError = '';
     renderPlayer();
   }
 
   function restartCurrent() {
-    clearAzureCache();
     if (state.playing && !state.paused) speakAt(state.index);
   }
 
@@ -809,7 +772,8 @@
   function applyPalette() {
     var p = currentPalette();
     if (ui.root) ui.root.style.cssText = paletteVars(p);
-    var css = '.yue-tts-active { background: ' + rgba(p.accent, p.isDark ? 56 : 34) + ' !important; border-radius: 8px; box-shadow: 0 0 0 4px ' + rgba(p.accent, p.isDark ? 56 : 34) + ' !important; transition: background 0.25s ease; }';
+    var css = '.yue-tts-active { background: ' + rgba(p.accent, p.isDark ? 56 : 34) + ' !important; border-radius: 8px; box-shadow: 0 0 0 4px ' + rgba(p.accent, p.isDark ? 56 : 34) + ' !important; transition: background 0.25s ease; }'
+      + ' ::highlight(yue-tts-word) { background-color: ' + rgba(p.accent, p.isDark ? 150 : 110) + '; color: inherit; }';
     if (highlightStyle && 'textContent' in highlightStyle) highlightStyle.textContent = css;
     else GM_addStyle(css);
   }
@@ -890,9 +854,11 @@
   function fmtRate(r) { return r.toFixed(2).replace(/0$/, '').replace(/\.$/, '.0') + 'x'; }
 
   function engineLabel() {
-    if (azureActive()) return 'Microsoft · ' + getAzureVoice().name;
-    if (getEngine() === 'azure' && state.azureBlocked) return 'Giọng của máy (Azure đang lỗi)';
-    return 'Giọng của máy';
+    if (!edgeActive()) return 'Giọng của máy';
+    var pref = getEdgeVoicePref();
+    if (pref !== 'auto') return 'Microsoft · ' + voiceShort(pref);
+    var chunk = state.playing ? state.chunks[state.index] : null;
+    return 'Microsoft · ' + (chunk ? voiceShort(edgeVoiceFor(chunk.text)) : 'tự chọn giọng');
   }
 
   // ── Player bar ──────────────────────────────────────────────────────────
@@ -926,7 +892,27 @@
     top.appendChild(iconBtn('ghost', 'close', 'Dừng đọc', stopReading));
     p.appendChild(top);
 
-    if (state.notice) p.appendChild(el('div', 'p-notice', state.notice));
+    if (state.notice) {
+      var nt = el('div', 'p-notice', state.notice);
+      if (state.edgeError) {
+        var acts = el('div', 'btns');
+        acts.style.marginTop = '8px';
+        var retry = el('button', 'btn', 'Thử lại');
+        retry.type = 'button';
+        retry.addEventListener('click', function () { speakAt(state.index); });
+        acts.appendChild(retry);
+        var dev = el('button', 'btn', 'Đọc bằng giọng máy');
+        dev.type = 'button';
+        dev.addEventListener('click', function () {
+          GM_setValue('voice_engine', 'android');
+          state.notice = '';
+          speakAt(state.index);
+        });
+        acts.appendChild(dev);
+        nt.appendChild(acts);
+      }
+      p.appendChild(nt);
+    }
 
     var ctl = el('div', 'p-ctl');
     ctl.appendChild(iconBtn('', 'back', 'Đoạn trước', function () { if (state.index > 0) speakAt(state.index - 1); }));
@@ -953,7 +939,7 @@
 
   // ── Settings sheet ──────────────────────────────────────────────────────
 
-  var sheetState = { showGuide: false, keyEditing: false, keyStatus: null, engineInfo: null, voices: null };
+  var sheetState = { engineInfo: null, voices: null, edgeLang: '', edgeQuery: '', edgeLoading: false, edgeFailed: false };
 
   function renderSettings() {
     if (!ui.scroll) return;
@@ -974,21 +960,25 @@
     // Engine choice
     col.appendChild(el('div', 'sec', 'Giọng đọc'));
     var grid = el('div', 'grid');
-    grid.appendChild(tile('Giọng của máy', 'Miễn phí · không cần mạng', getEngine() === 'android', function () {
-      GM_setValue('voice_engine', 'android');
+    grid.appendChild(tile('Microsoft Edge', edgeSupported() ? 'Miễn phí · cần mạng' : 'Cần cập nhật Yue', edgeActive(), function () {
+      if (!edgeSupported()) {
+        toast('Hãy cập nhật Yue lên bản mới để dùng giọng Microsoft Edge.');
+        return;
+      }
+      GM_setValue('voice_engine', 'edge');
       renderSettings();
+      renderPlayer();
       restartCurrent();
     }));
-    grid.appendChild(tile('Microsoft', 'Hoài My, Nam Minh · cần key', getEngine() === 'azure', function () {
-      GM_setValue('voice_engine', 'azure');
-      state.azureBlocked = '';
-      if (!getAzureKey()) sheetState.showGuide = true;
+    grid.appendChild(tile('Giọng của máy', 'Miễn phí · không cần mạng', !edgeActive(), function () {
+      GM_setValue('voice_engine', 'android');
       renderSettings();
+      renderPlayer();
       restartCurrent();
     }));
     col.appendChild(grid);
 
-    if (getEngine() === 'azure') renderAzureBox(col);
+    if (edgeActive()) renderEdgeBox(col);
     else renderAndroidBox(col);
 
     var testBtn = el('button', 'btn primary', 'Nghe thử');
@@ -1104,158 +1094,139 @@
     }
   }
 
-  function renderAzureBox(col) {
-    var box = el('div', 'box stack');
+  var EDGE_LANGS = [
+    { value: 'vi', label: 'Tiếng Việt' },
+    { value: 'zh', label: 'Tiếng Trung' },
+    { value: 'en', label: 'Tiếng Anh' },
+    { value: 'ja', label: 'Tiếng Nhật' },
+    { value: 'ko', label: 'Tiếng Hàn' },
+    { value: 'fav', label: 'Giọng yêu thích' },
+    { value: 'all', label: 'Tất cả ngôn ngữ' }
+  ];
 
-    if (state.azureBlocked) box.appendChild(el('div', 'note err', state.azureBlocked + '. Yue đang đọc bằng giọng của máy.'));
+  function genderLabel(g) {
+    g = String(g || '').toLowerCase();
+    return g === 'female' ? 'Nữ' : (g === 'male' ? 'Nam' : '');
+  }
 
-    box.appendChild(el('div', 'field-label', 'Giọng Microsoft'));
-    var vgrid = el('div', 'grid');
-    vgrid.style.marginBottom = '0';
-    AZURE_VOICES.forEach(function (v) {
-      vgrid.appendChild(tile(v.name, v.sub, getAzureVoice().id === v.id, function () {
-        GM_setValue('azure_voice', v.id);
-        renderSettings();
-        renderPlayer();
-        restartCurrent();
-      }));
-    });
-    box.appendChild(vgrid);
-
-    box.appendChild(el('div', 'field-label', 'Key (KEY 1)'));
-    // A saved key is never written back into the page DOM; it can only be replaced or removed.
-    var hasKey = !!getAzureKey();
-    var keyField = el('div', 'field');
-    var keyInput = null;
-    if (hasKey && !sheetState.keyEditing) {
-      keyField.appendChild(el('span', 'field-text', 'Đã lưu key'));
-      var replaceBtn = el('button', 'btn link', 'Thay key');
-      replaceBtn.type = 'button';
-      replaceBtn.addEventListener('click', function () {
-        sheetState.keyEditing = true;
-        renderSettings();
-      });
-      keyField.appendChild(replaceBtn);
-      var removeBtn = el('button', 'btn link', 'Xóa key');
-      removeBtn.type = 'button';
-      removeBtn.addEventListener('click', function () {
-        saveAzureKey('');
-        renderSettings();
-      });
-      keyField.appendChild(removeBtn);
-    } else {
-      keyInput = el('input');
-      keyInput.type = 'password';
-      keyInput.autocomplete = 'off';
-      keyInput.spellcheck = false;
-      keyInput.placeholder = 'Dán key Azure Speech';
-      keyInput.addEventListener('change', function () {
-        if (!keyInput.value) return;
-        saveAzureKey(keyInput.value);
-        renderSettings();
-      });
-      keyField.appendChild(keyInput);
-      if (hasKey) {
-        var cancelBtn = el('button', 'btn link', 'Hủy');
-        cancelBtn.type = 'button';
-        cancelBtn.addEventListener('click', function () {
-          sheetState.keyEditing = false;
-          renderSettings();
-        });
-        keyField.appendChild(cancelBtn);
+  function loadEdgeVoices() {
+    if (sheetState.edgeLoading || edgeVoiceList) return;
+    sheetState.edgeLoading = true;
+    GM_tts.getEdgeVoices(function (list) {
+      sheetState.edgeLoading = false;
+      if (Array.isArray(list) && list.length) {
+        edgeVoiceList = list.filter(function (v) { return v && /^[A-Za-z0-9_-]{3,80}$/.test(String(v.name)); });
+        sheetState.edgeFailed = false;
+      } else {
+        sheetState.edgeFailed = true;
       }
-    }
-    box.appendChild(keyField);
-
-    box.appendChild(el('div', 'field-label', 'Vùng (Location/Region)'));
-    var region = makeSelect(AZURE_REGIONS.map(function (r) { return { value: r.id, label: r.name }; }), getAzureRegion(), function (v) {
-      GM_setValue('azure_region', v);
-      state.azureBlocked = '';
-      sheetState.keyStatus = null;
-      clearAzureCache();
       renderSettings();
     });
-    box.appendChild(region.wrap);
-
-    if (sheetState.keyStatus) box.appendChild(el('div', 'note ' + (sheetState.keyStatus.ok ? 'ok' : 'err'), sheetState.keyStatus.text));
-
-    var btns = el('div', 'btns');
-    var check = el('button', 'btn', 'Kiểm tra key');
-    check.type = 'button';
-    check.addEventListener('click', function () {
-      if (keyInput && keyInput.value) saveAzureKey(keyInput.value);
-      checkAzureKey(check);
-    });
-    btns.appendChild(check);
-    var guideBtn = el('button', 'btn', sheetState.showGuide ? 'Ẩn hướng dẫn' : 'Cách lấy key');
-    guideBtn.type = 'button';
-    guideBtn.addEventListener('click', function () {
-      sheetState.showGuide = !sheetState.showGuide;
-      renderSettings();
-    });
-    btns.appendChild(guideBtn);
-    box.appendChild(btns);
-
-    if (sheetState.showGuide) {
-      var steps = el('ol', 'steps');
-      [
-        ['Mở ', 'Azure Portal', ' và đăng nhập bằng tài khoản Microsoft (Outlook, Hotmail…). Lần đầu Azure có thể hỏi thẻ để xác minh, gói miễn phí không trừ tiền.'],
-        ['Tạo tài nguyên ', 'Speech', ' (Dịch vụ giọng nói). Ở mục Pricing tier chọn ', 'Free F0', ', vùng chọn ', 'Southeast Asia', '.'],
-        ['Tạo xong, mở ', 'Keys and Endpoint', ', sao chép ', 'KEY 1', ' và xem ', 'Location/Region', '.'],
-        ['Dán key vào ô trên, chọn đúng vùng rồi bấm ', 'Kiểm tra key', '.']
-      ].forEach(function (parts) {
-        var li = el('li');
-        parts.forEach(function (t, i) { li.appendChild(i % 2 ? el('b', '', t) : document.createTextNode(t)); });
-        steps.appendChild(li);
-      });
-      box.appendChild(steps);
-      var portal = el('button', 'btn', 'Mở Azure Portal');
-      portal.type = 'button';
-      portal.addEventListener('click', function () {
-        if (typeof GM_openInTab === 'function') GM_openInTab(AZURE_PORTAL_URL, { active: true });
-        else window.open(AZURE_PORTAL_URL, '_blank');
-      });
-      box.appendChild(portal);
-    }
-
-    box.appendChild(el('div', 'note', 'Gói Free F0 miễn phí khoảng 0,5 triệu ký tự mỗi tháng. Key chỉ lưu trên máy này và chỉ gửi tới Microsoft. Khi Azure lỗi hoặc hết hạn mức, Yue tự đọc tiếp bằng giọng của máy.'));
-    col.appendChild(box);
   }
 
-  function checkAzureKey(btn) {
-    var key = getAzureKey();
-    if (!key) {
-      sheetState.keyStatus = { ok: false, text: 'Hãy dán key trước.' };
-      renderSettings();
-      return;
+  function renderEdgeVoices(holder) {
+    while (holder.firstChild) holder.removeChild(holder.firstChild);
+    var pref = getEdgeVoicePref();
+    var favs = getEdgeFavs();
+    var lang = sheetState.edgeLang;
+    var q = String(sheetState.edgeQuery || '').trim().toLowerCase();
+    var grid = el('div', 'grid');
+    grid.style.marginBottom = '0';
+
+    if (!q && lang !== 'fav') {
+      grid.appendChild(tile('Tự động', 'Theo ngôn ngữ của đoạn đang đọc', pref === 'auto', function () { pickEdgeVoice('auto'); }));
     }
-    btn.textContent = 'Đang kiểm tra...';
-    btn.disabled = true;
-    GM_xmlhttpRequest({
-      method: 'GET',
-      url: 'https://' + getAzureRegion() + '.tts.speech.microsoft.com/cognitiveservices/voices/list',
-      headers: { 'Ocp-Apim-Subscription-Key': key },
-      timeout: 15000,
-      onload: function (res) {
-        if (res.status >= 200 && res.status < 300) {
-          var vi = 0;
-          try {
-            var list = JSON.parse(res.responseText);
-            for (var i = 0; i < list.length; i++) if (String(list[i].Locale || '').indexOf('vi-') === 0) vi++;
-          } catch (_) {}
-          state.azureBlocked = '';
-          sheetState.keyStatus = { ok: true, text: 'Key hợp lệ' + (vi ? ', có ' + vi + ' giọng tiếng Việt.' : '.') };
-        } else {
-          sheetState.keyStatus = { ok: false, text: azureErrorText(res.status) + '.' };
-        }
+    var list = edgeVoiceList || Object.keys(EDGE_AUTO_VOICES).map(function (k) {
+      var id = EDGE_AUTO_VOICES[k];
+      return { name: id, lang: id.slice(0, 5), gender: '' };
+    });
+    var shown = 0;
+    for (var i = 0; i < list.length && shown < 40; i++) {
+      var v = list[i];
+      var vlang = String(v.lang || '').toLowerCase();
+      if (lang === 'fav' && favs.indexOf(v.name) < 0) continue;
+      if (lang !== 'fav' && lang !== 'all' && vlang.indexOf(lang + '-') !== 0) continue;
+      var name = voiceShort(v.name);
+      if (q && (name + ' ' + v.name + ' ' + (v.label || '')).toLowerCase().indexOf(q) < 0) continue;
+      var sub = [v.lang, genderLabel(v.gender)].filter(Boolean).join(' · ') + (favs.indexOf(v.name) >= 0 ? ' · ★' : '');
+      grid.appendChild(tile(name, sub, pref === v.name, (function (id) { return function () { pickEdgeVoice(id); }; })(v.name)));
+      shown++;
+    }
+    holder.appendChild(grid);
+    if (!shown) {
+      holder.appendChild(el('div', 'note', lang === 'fav' ? 'Chưa có giọng yêu thích. Chọn một giọng rồi bật "Thêm vào yêu thích".' : 'Không có giọng phù hợp.'));
+    }
+  }
+
+  function pickEdgeVoice(id) {
+    GM_setValue('edge_voice', id);
+    renderSettings();
+    renderPlayer();
+    restartCurrent();
+  }
+
+  function renderEdgeBox(col) {
+    var box = el('div', 'box stack');
+    if (!sheetState.edgeLang) {
+      var pref = getEdgeVoicePref();
+      sheetState.edgeLang = pref !== 'auto' ? pref.slice(0, 2).toLowerCase() : textLang(document.title + ' ' + ((readable && readable.el && readable.el.innerText) || '').slice(0, 400));
+      if (!EDGE_LANGS.some(function (l) { return l.value === sheetState.edgeLang; })) sheetState.edgeLang = 'all';
+    }
+
+    box.appendChild(el('div', 'field-label', 'Ngôn ngữ giọng'));
+    var langSel = makeSelect(EDGE_LANGS, sheetState.edgeLang, function (v) {
+      sheetState.edgeLang = v;
+      renderEdgeVoices(holder);
+    });
+    box.appendChild(langSel.wrap);
+
+    var search = el('div', 'field');
+    var input = el('input');
+    input.type = 'search';
+    input.placeholder = 'Tìm giọng (ví dụ: Hoài My, Xiaoxiao)';
+    input.value = sheetState.edgeQuery || '';
+    input.addEventListener('input', function () {
+      sheetState.edgeQuery = input.value;
+      renderEdgeVoices(holder);
+    });
+    search.appendChild(input);
+    box.appendChild(search);
+
+    var holder = el('div');
+    box.appendChild(holder);
+    renderEdgeVoices(holder);
+
+    if (sheetState.edgeLoading) box.appendChild(el('div', 'note', 'Đang tải danh sách giọng từ Microsoft...'));
+    else if (sheetState.edgeFailed) box.appendChild(el('div', 'note err', 'Không tải được danh sách giọng. Hãy kiểm tra mạng rồi mở lại cài đặt.'));
+
+    var cur = getEdgeVoicePref();
+    if (cur !== 'auto') {
+      var favs = getEdgeFavs();
+      switchRow(box, 'Thêm ' + voiceShort(cur) + ' vào yêu thích', favs.indexOf(cur) >= 0, function (on) {
+        var list = getEdgeFavs().filter(function (x) { return x !== cur; });
+        if (on) list.unshift(cur);
+        setEdgeFavs(list);
         renderSettings();
-      },
-      onerror: function () { sheetState.keyStatus = { ok: false, text: azureErrorText(0) + '.' }; renderSettings(); },
-      ontimeout: function () { sheetState.keyStatus = { ok: false, text: 'Azure phản hồi quá lâu.' }; renderSettings(); }
+      });
+    }
+    switchRow(box, 'Tô sáng từng từ đang đọc', getWordHighlight(), function (v) {
+      GM_setValue('highlight_word', v);
+      if (!v) clearWord();
     });
+    switchRow(box, 'Lỗi mạng thì đọc tạm bằng giọng máy', getEdgeFallback(), function (v) { GM_setValue('edge_fallback_device', v); });
+    box.appendChild(el('div', 'note', 'Giọng Microsoft Edge là dịch vụ trực tuyến miễn phí nhưng không chính thức: cần Internet, có lúc chậm hoặc ngừng hoạt động. Yue chỉ gửi đoạn văn đang đọc tới Microsoft, không lưu lại nội dung.'));
+    col.appendChild(box);
+
+    if (!edgeVoiceList) loadEdgeVoices();
   }
 
-  var PREVIEW_TEXT = 'Xin chào, đây là giọng đọc của trình duyệt Yue. Chúc bạn nghe truyện vui vẻ.';
+  var PREVIEW_TEXTS = {
+    vi: 'Xin chào, đây là giọng đọc của trình duyệt Yue. Chúc bạn nghe truyện vui vẻ.',
+    zh: '你好，这是 Yue 浏览器的朗读声音，祝你听书愉快。',
+    ja: 'こんにちは、Yue ブラウザの読み上げ音声です。',
+    ko: '안녕하세요, Yue 브라우저의 읽기 음성입니다.',
+    en: 'Hello, this is the Yue browser reading voice. Enjoy your stories.'
+  };
 
   function previewVoice(btn) {
     var label = 'Nghe thử';
@@ -1263,29 +1234,17 @@
     function done() { btn.textContent = label; }
     if (state.playing && !state.paused) togglePause();
     GM_tts.stop();
-    stopAudio();
-    if (getEngine() === 'azure' && getAzureKey()) {
-      azureSynthesize(PREVIEW_TEXT, function (url) {
-        if (!state.audio) state.audio = new Audio();
-        var a = state.audio;
-        a.onended = function () { done(); try { URL.revokeObjectURL(url); } catch (_) {} };
-        a.onerror = done;
-        a.src = url;
-        state.audioIdx = -2;
-        var p = a.play();
-        if (p && p.catch) p.catch(done);
-      }, function (err) {
-        sheetState.keyStatus = { ok: false, text: err.text + '.' };
-        renderSettings();
-      });
+    if (edgeActive()) {
+      var pref = getEdgeVoicePref();
+      var lang = pref === 'auto' ? (sheetState.edgeLang || 'vi') : pref.slice(0, 2).toLowerCase();
+      var text = PREVIEW_TEXTS[lang] || PREVIEW_TEXTS.en;
+      var o = edgeOpts(pref === 'auto' ? edgeVoiceFor(text) : pref);
+      o.onDone = done;
+      o.onError = function (err) { btn.textContent = edgeErrorText(err); setTimeout(done, 4000); };
+      GM_tts.speak(text, o);
       return;
     }
-    if (getEngine() === 'azure') {
-      sheetState.keyStatus = { ok: false, text: 'Hãy dán key Azure trước khi nghe thử.' };
-      renderSettings();
-      return;
-    }
-    speakAndroid(PREVIEW_TEXT, {
+    speakAndroid(PREVIEW_TEXTS.vi, {
       onDone: done,
       onError: function () { btn.textContent = 'Không đọc được, hãy kiểm tra bộ đọc'; },
       onMissingVoice: function () { btn.textContent = 'Máy chưa có giọng tiếng Việt'; }
@@ -1296,7 +1255,9 @@
     if (ui.scrim || !ensureHost()) return;
     sheetState.engineInfo = null;
     sheetState.voices = null;
-    sheetState.keyStatus = null;
+    sheetState.edgeLang = '';
+    sheetState.edgeQuery = '';
+    sheetState.edgeFailed = false;
     var scrim = el('div', 'scrim');
     var sheet = el('div', 'sheet');
     sheet.setAttribute('role', 'dialog');
@@ -1358,8 +1319,8 @@
   GM_registerMenuCommand('Cài đặt giọng & Tùy chỉnh', openSettings);
   GM_registerMenuCommand('Dừng đọc', stopReading);
 
-  // Retired Gemini engine: wipe its stored key and options.
-  ['tts_engine', 'gemini_api_key', 'gemini_model', 'gemini_voice'].forEach(function (k) {
+  // Retired Gemini and Azure engines: wipe their stored keys and options.
+  ['tts_engine', 'gemini_api_key', 'gemini_model', 'gemini_voice', 'azure_key', 'azure_region', 'azure_voice'].forEach(function (k) {
     if (GM_getValue(k, undefined) !== undefined) GM_deleteValue(k);
   });
 
@@ -1367,8 +1328,9 @@
   getEngine();
   getRate();
   getPitch();
-  getAzureRegion();
-  getAzureVoice();
+  getEdgeVoicePref();
+  getEdgeFallback();
+  getWordHighlight();
   getAutoNext();
   getHighlight();
   getShowFab();
@@ -1381,8 +1343,6 @@
 
   window.addEventListener('pagehide', function () {
     GM_tts.stop();
-    stopAudio();
-    clearAzureCache();
   });
 
   try {

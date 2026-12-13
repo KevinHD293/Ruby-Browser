@@ -17,6 +17,9 @@ Yue Browser uses the following open-source libraries and community filter lists.
 - **aes** / **cbc** — MIT / Apache License 2.0
 - **jni** — MIT / Apache License 2.0
 - **arc-swap** / **once_cell** / **socket2** / **libc** — MIT / Apache License 2.0
+- **ring** / **getrandom** / **serde_json** — Apache License 2.0 / MIT / ISC
+- **nanomp3** (`nanomp3-core`, MP3 decoding for Edge voices) — MIT / Apache License 2.0
+- **edge-tts-rust** (Initsnow) — MIT. Yue's Edge voice engine (`rust/yue-core/src/edge_tts`) is an independent implementation that follows its protocol notes and Sec-MS-GEC token algorithm.
 
 ## Community Adblock Filter Lists (Default Subscriptions & Built-in Shields)
 - **Brave Adblock Lists** (Specific, Android Specific, Unbreak) — Brave Software (MPL-2.0)
