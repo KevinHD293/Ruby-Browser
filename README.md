@@ -141,7 +141,7 @@ python3 -B scripts/verify_yue_apk.py
 
 ## Nhật ký thay đổi — `v1.0.8`
 
-Xem video toàn màn hình thật sự: tự xoay theo video, phủ kín cả vùng camera và thanh trạng thái, thêm bộ điều khiển nhanh như các trình duyệt xem video quen thuộc.
+Xem video toàn màn hình thật sự với bộ điều khiển nhanh, tải file lớn ổn định hơn, và thông báo nhanh mang giao diện riêng của Yue.
 
 - **Toàn màn hình thật sự:**
   - Video ngang tự xoay ngang, video dọc giữ dọc, kể cả khi đang khóa xoay màn hình. Thoát ra là trở lại hướng cũ.
@@ -153,8 +153,16 @@ Xem video toàn màn hình thật sự: tự xoay theo video, phủ kín cả v�
   - **Nhấn giữ** để xem nhanh 2x, thả tay trở về tốc độ cũ.
   - **Chụm hai ngón** để phóng video lấp đầy màn hình, chụm vào để trở về vừa khung.
   - Vẫn giữ vuốt chỉnh độ sáng, âm lượng và tua như trước.
+- **Tải xuống ổn định hơn với file lớn:**
+  - Mạng chập chờn hay rớt kết nối giữa chừng, Yue tự kết nối lại và tải tiếp, không phải tải lại từ đầu.
+  - Bấm **Thử lại** sẽ tải tiếp từ chỗ đang dở.
+  - Kiểm tra đủ bộ nhớ trống trước khi tải.
+- **Thông báo nhanh kiểu Yue** trên toàn ứng dụng: thẻ bo tròn theo màu giao diện, có biểu tượng thành công, lỗi, tải xuống.
+  - Tải xuống báo **Đang tải**, **Đã tải xong** kèm nút **Mở**, hoặc **Tải không thành công** kèm nút **Xem**.
 - **Sửa lỗi:**
   - Xoay máy khi đang xem toàn màn hình làm trang tải lại sang chế độ máy tính và thoát video.
+  - Lướt web trên điện thoại mà xoay ngang thì trang tự tải lại sang bản máy tính. Giờ chỉ máy tính bảng và máy gập khi mở ra mới tự dùng bản máy tính.
+  - Tải video lớn (trên 200 MB, ví dụ từ Xiaohongshu) bị báo lỗi giữa chừng.
   - Độ sáng chỉnh trong lúc xem video không trở lại bình thường sau khi thoát toàn màn hình.
 
 ---
