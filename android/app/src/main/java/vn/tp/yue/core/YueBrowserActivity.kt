@@ -166,6 +166,24 @@ open class YueBrowserActivity : Activity() {
     private val xhrBridge by lazy { YueSameOriginXhrBridge(this, isIncognito) }
     private var pipVideoW = 16
     private var pipVideoH = 9
+    private var fsAutoRotateCache = true
+    private var fsSavedOrientation: Int? = null
+    private var fsSavedCutoutMode: Int? = null
+    private var fsOrientationFromVideo = false
+    private var fsDecorEdgeToEdge = false
+    private val resetChildInsets = Runnable {
+        if (Build.VERSION.SDK_INT >= 30 && !fsDecorEdgeToEdge && activeCustomView == null) {
+            for (i in 0 until rootStack.childCount) {
+                rootStack.getChildAt(i).dispatchApplyWindowInsets(android.view.WindowInsets.CONSUMED)
+            }
+        }
+    }
+    /** The user pressed the rotate button: the video's shape no longer decides. */
+    private var fsOrientationManual = false
+    private val fsOrientationFallback = Runnable {
+        // The page never reported the video size: use the last known one (16:9 by default).
+        if (activeCustomView != null && !fsOrientationFromVideo) applyFullscreenOrientation(pipVideoW, pipVideoH)
+    }
     private var pipEnteringFromFullscreen = false
     private var lastPipParamsKey = ""
     private var launchingInternalActivity = false
@@ -300,6 +318,7 @@ open class YueBrowserActivity : Activity() {
         volumeKeyScrollCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_VOLUME_KEY_SCROLL, false)
         textZoomCache = YuePrefsClient.getInt(this, YuePrefsClient.KEY_TEXT_ZOOM, 100).coerceIn(50, 200)
         videoGesturesCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_VIDEO_GESTURES, true)
+        fsAutoRotateCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_FS_AUTO_ROTATE, true)
         dynamicTabColorCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_DYNAMIC_TAB_COLOR, true)
         activeLanguageCode = YueLocaleHelper.activeLanguageCode(this)
         basePalette = YueTheme.resolve(this, isIncognito)
@@ -334,6 +353,17 @@ open class YueBrowserActivity : Activity() {
                         }
                         updateBrowserPipParams(playing)
                         refreshToolbarOnly()
+                    }
+                }
+
+                override fun onFullscreenVideoSize(tab: TabManager.BrowserTab, videoW: Int, videoH: Int) {
+                    runOnUiThread {
+                        if (activeCustomView != null && tab.id == tabManager.activeTab()?.id) {
+                            pipVideoW = videoW
+                            pipVideoH = videoH
+                            fsOrientationFromVideo = true
+                            applyFullscreenOrientation(videoW, videoH)
+                        }
                     }
                 }
 
@@ -700,9 +730,17 @@ open class YueBrowserActivity : Activity() {
 
         mainColumn.addView(browserFrame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        fullscreenVideoContainer = YueVideoGestureOverlay(this) { deltaSec ->
-            bgMediaController.sendControl(tabManager.activeTab()?.webView, "SEEK_BY", deltaSec.toString())
-        }.apply {
+        fullscreenVideoContainer = YueVideoGestureOverlay(this, object : YueVideoGestureOverlay.Host {
+            private fun ctl(cmd: String, arg: String) = bgMediaController.sendControl(tabManager.activeTab()?.webView, cmd, arg)
+            override fun onSeekBySeconds(seconds: Int) = ctl("SEEK_BY", seconds.toString())
+            override fun onToggleRotation() = toggleFullscreenRotation()
+            override fun onPip() { enterVideoPipNow(fromAuto = false) }
+            override fun hasDownloads(): Boolean = tabManager.activeTab()?.let { getActiveTabMediaCount(it) > 0 } == true
+            override fun onDownload() = onOpenMediaSniffer()
+            override fun onSetRate(rate: Float) = ctl("SET_RATE", rate.toString())
+            override fun onHoldFastPlay(active: Boolean) = ctl("HOLD_RATE", active.toString())
+            override fun onSetFill(fill: Boolean) = ctl("SET_FIT", fill.toString())
+        }).apply {
             gesturesEnabled = videoGesturesCache
             setBackgroundColor(Color.BLACK)
             visibility = View.GONE
@@ -1884,10 +1922,7 @@ open class YueBrowserActivity : Activity() {
                 activeCustomView = view
                 activeCustomCallback = callback
                 rememberScrollForFullscreen()
-                fullscreenVideoContainer.removeAllViews()
-                fullscreenVideoContainer.addView(view, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
-                ))
+                fullscreenVideoContainer.showVideo(view)
                 fullscreenVideoContainer.visibility = View.VISIBLE
                 // CRITICAL: NEVER set mainColumn.visibility = View.GONE during fullscreen!
                 // Hiding the WebView underneath tears down its GPU surface and causes black screens on exit/PiP.
@@ -1898,7 +1933,7 @@ open class YueBrowserActivity : Activity() {
                 val cb = activeCustomCallback
                 activeCustomCallback = null
                 activeCustomView = null
-                fullscreenVideoContainer.removeAllViews()
+                fullscreenVideoContainer.clearVideo()
                 fullscreenVideoContainer.visibility = View.GONE
                 mainColumn.visibility = View.VISIBLE
                 try { cb?.onCustomViewHidden() } catch (_: RuntimeException) {}
@@ -2671,7 +2706,11 @@ open class YueBrowserActivity : Activity() {
             val active = tabManager.activeTab()
             if (active != null && active.isNtp) {
                 refreshUi()
-            } else if (active != null && active.manualDesktopOverride == null && active.url.startsWith("http")) {
+            } else if (active != null && active.manualDesktopOverride == null && active.url.startsWith("http") &&
+                // Rotating for a fullscreen video (or PiP) must not reload the page into desktop mode:
+                // the reload would end the fullscreen video.
+                activeCustomView == null && !isInPictureInPictureMode
+            ) {
                 val host = YueNative.nativeExtractHost(active.url)
                 val site = if (host.isNotEmpty()) YuePrefsClient.getSiteSetting(this, host) else YuePrefsClient.SiteSetting()
                 val nextDesktop = resolveDesktopMode(site.rememberDesktop, null)
@@ -2937,6 +2976,7 @@ open class YueBrowserActivity : Activity() {
         volumeKeyScrollCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_VOLUME_KEY_SCROLL, false)
         textZoomCache = YuePrefsClient.getInt(this, YuePrefsClient.KEY_TEXT_ZOOM, 100).coerceIn(50, 200)
         videoGesturesCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_VIDEO_GESTURES, true)
+        fsAutoRotateCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_FS_AUTO_ROTATE, true)
         dynamicTabColorCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_DYNAMIC_TAB_COLOR, true)
         fullscreenVideoContainer.gesturesEnabled = videoGesturesCache
         applyKeepScreenOn()
@@ -3760,6 +3800,103 @@ open class YueBrowserActivity : Activity() {
         }
     }
 
+    /** Rotation is only forced on phones in a single window; tablets and split screen keep theirs. */
+    private fun canForceFullscreenOrientation(): Boolean =
+        !(Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode) && !isInPictureInPictureMode &&
+            resources.configuration.smallestScreenWidthDp < 600
+
+    private fun enterFullscreenWindow() {
+        // Draw into the camera cutout too (Android 15+ already does this for edge-to-edge apps).
+        if (Build.VERSION.SDK_INT >= 28 && fsSavedCutoutMode == null) {
+            val lp = window.attributes
+            fsSavedCutoutMode = lp.layoutInDisplayCutoutMode
+            lp.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            } else {
+                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            window.attributes = lp
+        }
+        // Android 11-14: the window still fits the status bar / cutout area even with the bars
+        // hidden, leaving a blank strip. Draw edge to edge while the video is fullscreen
+        // (Android 15+ is always edge to edge for this app; below 11 the LAYOUT_* flags do it).
+        if (Build.VERSION.SDK_INT in 30..34 && !fsDecorEdgeToEdge) {
+            window.setDecorFitsSystemWindows(false)
+            fsDecorEdgeToEdge = true
+        }
+        fsOrientationFromVideo = false
+        fsOrientationManual = false
+        if (fsAutoRotateCache && canForceFullscreenOrientation()) {
+            if (fsSavedOrientation == null) fsSavedOrientation = requestedOrientation
+            bgMediaController.sendControl(tabManager.activeTab()?.webView, "FS_INFO")
+            rootStack.removeCallbacks(fsOrientationFallback)
+            rootStack.postDelayed(fsOrientationFallback, 1500L)
+        }
+    }
+
+    private fun exitFullscreenWindow() {
+        rootStack.removeCallbacks(fsOrientationFallback)
+        if (fsDecorEdgeToEdge) {
+            fsDecorEdgeToEdge = false
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(true)
+                // With the decor fitting again it consumes the insets, so the views below never
+                // hear that the fullscreen-time padding (e.g. a landscape cutout) is gone.
+                // Hand them empty insets once the rotation back has settled.
+                rootStack.post(resetChildInsets)
+                rootStack.postDelayed(resetChildInsets, 600L)
+            }
+        }
+        fsOrientationFromVideo = false
+        fsOrientationManual = false
+        fsSavedOrientation?.let { saved ->
+            fsSavedOrientation = null
+            if (requestedOrientation != saved) requestedOrientation = saved
+        }
+        val lp = window.attributes
+        var changed = false
+        fsSavedCutoutMode?.let { saved ->
+            fsSavedCutoutMode = null
+            if (Build.VERSION.SDK_INT >= 28) {
+                lp.layoutInDisplayCutoutMode = saved
+                changed = true
+            }
+        }
+        // A brightness swipe in fullscreen must not stick to the whole browser.
+        if (lp.screenBrightness != android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+            lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            changed = true
+        }
+        if (changed) window.attributes = lp
+    }
+
+    /** Rotate button in the fullscreen controls: flip between landscape and portrait. */
+    private fun toggleFullscreenRotation() {
+        if (activeCustomView == null || (Build.VERSION.SDK_INT >= 24 && isInMultiWindowMode)) return
+        rootStack.removeCallbacks(fsOrientationFallback)
+        if (fsSavedOrientation == null) fsSavedOrientation = requestedOrientation
+        fsOrientationManual = true
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        requestedOrientation = if (landscape) {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+
+    /** Landscape video → landscape, portrait video → portrait, square → leave the screen as it is. */
+    private fun applyFullscreenOrientation(videoW: Int, videoH: Int) {
+        if (activeCustomView == null || fsOrientationManual || !fsAutoRotateCache || !canForceFullscreenOrientation()) return
+        rootStack.removeCallbacks(fsOrientationFallback)
+        if (fsSavedOrientation == null) fsSavedOrientation = requestedOrientation
+        val target = when {
+            videoW * 100 >= videoH * 105 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            videoH * 100 >= videoW * 105 -> android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> return
+        }
+        if (requestedOrientation != target) requestedOrientation = target
+    }
+
     @Suppress("DEPRECATION")
     private fun applyImmersiveFullscreenBars(fullscreen: Boolean) {
         val decor = window?.decorView ?: return
@@ -3775,12 +3912,18 @@ open class YueBrowserActivity : Activity() {
                 }
             }
         } else {
-            decor.systemUiVisibility = if (fullscreen) {
-                View.SYSTEM_UI_FLAG_FULLSCREEN or
+            if (fullscreen) {
+                // LAYOUT_* keep the page from jumping while the bars slide in and out.
+                decor.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
                     View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
             } else {
-                View.SYSTEM_UI_FLAG_VISIBLE
+                decor.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                // VISIBLE also cleared the light status/navigation bar flags.
+                YueTheme.applySystemBars(this, palette)
             }
         }
     }
@@ -3832,6 +3975,7 @@ open class YueBrowserActivity : Activity() {
         if (!isInPictureInPictureMode) {
             applyImmersiveFullscreenBars(fullscreen)
         }
+        if (fullscreen) enterFullscreenWindow() else exitFullscreenWindow()
         if (!fullscreen && (isInPictureInPictureMode || pipEnteringFromFullscreen)) {
             mainColumn.visibility = View.VISIBLE
             applyPipChromeVisibility(inPip = true)

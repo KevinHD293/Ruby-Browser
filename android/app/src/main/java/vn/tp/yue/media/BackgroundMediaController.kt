@@ -28,6 +28,8 @@ class BackgroundMediaController(
         fun onTranslateMessage(tab: TabManager.BrowserTab, type: String, payload: JSONObject)
         fun onCredentialSubmitted(tab: TabManager.BrowserTab, host: String, username: String, password: String)
         fun onAutofillFocus(tab: TabManager.BrowserTab, host: String, hasPwd: Boolean)
+        /** Size of the video that is fullscreen in [tab] (any frame). */
+        fun onFullscreenVideoSize(tab: TabManager.BrowserTab, videoW: Int, videoH: Int) {}
     }
 
     data class TopPageMediaMeta(
@@ -253,6 +255,11 @@ class BackgroundMediaController(
                 } else if (!playing && latestMedia?.tabId == tab.id && MediaPlaybackService.isSessionActiveInProcess()) {
                     MediaPlaybackService.updateOrStart(context, title, artist, pageHost, artworkUrl, false, dur, pos, isIncognito = isIncognito, forcePositionPush = forceSeek)
                 }
+            }
+            "FS_VIDEO" -> {
+                val w = obj.optInt("w", 0)
+                val h = obj.optInt("h", 0)
+                if (w in 1..16384 && h in 1..16384) callbacks.onFullscreenVideoSize(tab, w, h)
             }
             "SNIFF_MEDIA" -> {
                 val url = obj.optString("url", "")
