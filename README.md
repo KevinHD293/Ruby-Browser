@@ -141,62 +141,23 @@ python3 -B scripts/verify_yue_apk.py
 
 ## Nhật ký thay đổi — `v1.0.8`
 
-Xem video toàn màn hình thật sự, trình tải xuống mạnh hơn hẳn, dấu trang có thư mục và đọc offline, DNS bảo mật và chặn quảng cáo được nâng cấp.
+Xem video toàn màn hình thật sự, trình tải xuống bền bỉ hơn, dấu trang có thư mục và đọc offline, cùng DNS bảo mật và Shields được nâng cấp.
 
-- **Toàn màn hình thật sự:**
-  - Video ngang tự xoay ngang, video dọc giữ dọc, kể cả khi đang khóa xoay màn hình. Thoát ra là trở lại hướng cũ.
-  - Video phủ kín cả vùng tai thỏ / camera đục lỗ và thanh trạng thái (Android 9 đến 14), không còn dải trắng hay viền thừa.
-  - Có thể tắt tự xoay trong **Cài đặt → Cử chỉ → Tự xoay khi xem video toàn màn hình**. Máy tính bảng và chế độ chia đôi màn hình không bị ép xoay.
-- **Bộ điều khiển trên video** (chạm vào video để hiện, tự ẩn sau 3 giây):
-  - **Tốc độ** 0.5x đến 2x, **Xoay màn hình**, **Hình trong hình (PiP)**, **Tải video** (khi trang có video tải được).
-  - **Khóa màn hình** để không chạm nhầm khi xem.
-  - **Nhấn giữ** để xem nhanh 2x, thả tay trở về tốc độ cũ.
-  - **Chụm hai ngón** để phóng video lấp đầy màn hình, chụm vào để trở về vừa khung.
-  - Vẫn giữ vuốt chỉnh độ sáng, âm lượng và tua như trước.
-- **Tải xuống mạnh và bền hơn:**
-  - Mất mạng giữa chừng thì tải xuống chuyển sang **Đang chờ mạng** và tự tải tiếp khi có mạng lại, kể cả khi đã thoát Yue. Bật **Chỉ tải qua Wi‑Fi** thì chuyển sang dữ liệu di động sẽ tạm dừng và chờ Wi‑Fi.
-  - Link hết hạn (video mạng xã hội): bấm **Lấy link mới**, Yue mở lại trang, tìm đúng file và tải tiếp từ chỗ dở.
-  - Android 11 trở lên ghi thẳng vào thư mục Tải xuống, không cần chép lại khi xong: file lớn xong nhanh hơn và không tốn gấp đôi bộ nhớ.
-  - Tự chia nhỏ phần tải chậm cho các luồng đã xong việc, file lớn nhanh hơn rõ.
-  - Video HLS (m3u8) **tạm dừng và tải tiếp** được, không phải tải lại từ đầu; thêm nút Tạm dừng trên thông báo.
-  - Video tách hình và tiếng (DASH, ví dụ Bilibili) được tải và **ghép thành một file MP4**.
-  - Âm thanh trong video HLS ghép sang MP4 được sửa đúng nhịp, không còn lệch hay rè.
-  - Cài đặt mới: **Số file tải cùng lúc** (1 đến 5) và **Giới hạn tốc độ khi dùng dữ liệu di động**.
-  - Bấm **Thử lại** sẽ tải tiếp từ chỗ đang dở; kiểm tra đủ bộ nhớ trống trước khi tải.
-- **Bắt video trên trang (Media):**
-  - Mỗi video có **ảnh bìa**, thời lượng, độ phân giải và dung lượng; các bản chất lượng khác nhau của cùng video được gộp lại, bấm tải để chọn chất lượng.
-  - Tên file lấy theo tiêu đề trang thay cho tên link khó đọc.
-  - Danh sách tải xuống và thông báo hiện ảnh thu nhỏ của video, ảnh (cửa sổ ẩn danh không lưu ảnh thu nhỏ).
-  - Áp dụng quy tắc bắt media theo từng trang từ Yue Hub (kèm bộ mặc định sẵn trong máy), tự loại bỏ clip quảng cáo khỏi danh sách và gửi đúng `Referer` khi tải.
-- **Dấu trang:**
-  - **Thư mục**: tạo, đổi tên, xóa (dấu trang bên trong được giữ lại), chuyển dấu trang giữa các thư mục.
-  - **Yêu thích**: hiện thành thanh ngay trên trang tab mới.
-  - **Đọc sau**: nhấn giữ nút Đọc trong menu để lưu bài, đọc được cả khi không có mạng.
-  - **Kéo để sắp xếp** thứ tự, có biểu tượng trang web cho từng dấu trang và phím tắt.
-  - Nhấn giữ nút Dấu trang trong menu để chọn thư mục, thêm vào Yêu thích hoặc Đọc sau.
-  - Nhập và xuất file HTML **giữ nguyên thư mục**; thanh dấu trang của Chrome, Firefox, Edge thành mục Yêu thích.
-- **DNS bảo mật:**
-  - Máy chủ tùy chỉnh nhận cả `tls://` (DNS-over-TLS) bên cạnh `https://`, dùng được NextDNS, ControlD.
-  - **Máy chủ dự phòng**: máy chủ đã chọn không trả lời thì tra bằng Cloudflare (hoặc Quad9), có thể tắt để giữ bộ lọc gia đình chặt.
-  - **Đo tốc độ** tất cả máy chủ cùng lúc, hiện số ms trên từng dòng.
-  - **Nhật ký truy vấn** (tùy chọn): xem 300 lượt tra cứu gần nhất, tên nào bị chặn. Chỉ giữ trong bộ nhớ, không ghi ra máy.
-- **Chặn quảng cáo (Shields):**
-  - Thêm bộ lọc **AdGuard Base + EasyList** (bật sẵn) và các bộ tùy chọn: URL Tracking, Annoyances, Social Media, Cookie Notices.
-  - **Bóc tracker ẩn** (CNAME): khi bật DNS bảo mật, tracker giấu sau địa chỉ của chính trang web cũng bị chặn.
-  - **Thống kê**: số mục chặn mỗi ngày trong 7 ngày, tên miền bị chặn nhiều nhất, trang bị chặn nhiều nhất.
-  - Chạm biểu tượng ổ khóa trên thanh địa chỉ để xem **số mục đã chặn trên trang**, bật tắt chặn cho trang và **ẩn một phần tử**.
-  - Bật một bộ lọc mới là được tải về ngay; bộ lọc lớn không còn bị cắt ngắn khi tải.
-  - Thêm danh sách **Yue Hotfix** cập nhật nhanh từ Yue Hub; các bộ lọc tải lỗi sẽ tự thử lại tối đa mỗi 6 giờ thay vì mỗi lần mở ứng dụng.
-- **Thông báo nhanh kiểu Yue** trên toàn ứng dụng: thẻ bo tròn theo màu giao diện, có biểu tượng thành công, lỗi, tải xuống.
-  - Tải xuống báo **Đang tải**, **Đã tải xong** kèm nút **Mở**, hoặc **Tải không thành công** kèm nút **Xem**.
-- **Tối ưu dung lượng:** Biểu tượng ứng dụng (API 24–25) dùng WebP không mất dữ liệu, giữ nguyên độ nét và giảm dung lượng APK (~6.04 MB).
-- **Sửa lỗi:**
-  - Xoay máy khi đang xem toàn màn hình làm trang tải lại sang chế độ máy tính và thoát video.
-  - Lướt web trên điện thoại mà xoay ngang thì trang tự tải lại sang bản máy tính. Giờ chỉ máy tính bảng và máy gập khi mở ra mới tự dùng bản máy tính.
-  - Tải video lớn (trên 200 MB, ví dụ từ Xiaohongshu) bị báo lỗi giữa chừng.
-  - Độ sáng chỉnh trong lúc xem video không trở lại bình thường sau khi thoát toàn màn hình.
-  - Tải video HLS bị đóng ứng dụng ở bản phát hành.
-  - Tải xuống bị kẹt ở trạng thái "đang tải" sau khi ứng dụng bị đóng đột ngột.
+- **Video toàn màn hình & Bộ điều khiển mới:**
+  - Tự xoay theo chiều video (ngang/dọc), phủ kín tai thỏ/camera đục lỗ (Android 9–14) và tự trả lại hướng cũ khi thoát (có thể tắt trong *Cài đặt → Cử chỉ*).
+  - Thanh điều khiển mới: tốc độ 0.5x–2x, nhấn giữ tua nhanh 2x, chụm hai ngón phóng to/thu vừa khung, khóa màn hình, xoay, PiP, tải video và giữ nguyên vuốt chỉnh sáng/âm lượng/tua.
+- **Trình tải xuống & Bắt media:**
+  - Tự tạm dừng chờ mạng/Wi‑Fi và tải tiếp khi có mạng lại; hỗ trợ **Lấy link mới** khi link hết hạn, ghi thẳng vào thư mục `Download` trên Android 11+, chia lại phần tải chậm, giới hạn số file tải cùng lúc (1–5) và tốc độ trên dữ liệu di động.
+  - Hỗ trợ tạm dừng/tiếp tục video HLS (`m3u8`), sửa lệch âm thanh HLS khi ghép MP4, và tự tải + ghép video/audio DASH (ví dụ Bilibili) thành một file MP4.
+  - Gộp các độ phân giải của cùng video kèm ảnh bìa, thời lượng, dung lượng, đặt tên theo tiêu đề trang và lọc bỏ clip quảng cáo theo quy tắc từ Yue Hub.
+- **Dấu trang & Đọc sau:**
+  - Hỗ trợ **Thư mục** (giữ nguyên khi nhập/xuất HTML), thanh **Yêu thích** trên tab mới, kéo để sắp xếp, biểu tượng trang web và lưu bài **Đọc sau offline** (nhấn giữ nút Đọc).
+- **DNS bảo mật & Chặn quảng cáo (Shields):**
+  - DNS hỗ trợ thêm `tls://` (DoT), máy chủ dự phòng, đo tốc độ hàng loạt và nhật ký 300 truy vấn gần nhất trong bộ nhớ.
+  - Bổ sung bộ lọc **AdGuard Base + EasyList**, **Yue Hotfix** từ Yue Hub, bóc tracker ẩn (CNAME), thống kê chặn 7 ngày và xem nhanh/ẩn phần tử từ biểu tượng ổ khóa.
+- **Giao diện & Tối ưu:**
+  - Thêm thông báo nhanh **YueToast** đồng bộ giao diện toàn ứng dụng; chuyển icon launcher (API 24–25) sang WebP không mất dữ liệu (~6.04 MB APK).
+- **Sửa lỗi:** Khắc phục tự chuyển chế độ máy tính khi xoay ngang trên điện thoại, lỗi độ sáng sau khi thoát toàn màn hình, lỗi tải file lớn (> 200 MB), crash khi tải HLS ở bản release và trạng thái tải bị kẹt khi đóng app đột ngột.
 
 ---
 
