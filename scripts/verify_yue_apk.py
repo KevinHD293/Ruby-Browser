@@ -3,7 +3,7 @@
 Strict 10-Gate Verification Suite for Yue Browser (vn.tp.yue):
 1. APK Signature Scheme v2/v3 verified
 2. Package identity, VERSION sync, minSdk=24, targetSdk=35
-3. Strict APK Size Ceiling: arm64-v8a <= 6.00 MB
+3. Strict APK Size Ceiling: arm64-v8a <= 6.10 MB
 4. 16 KB ELF Page Alignment on libyue_core.so (readelf -W -l >= 0x4000)
 5. Hardened AndroidManifest (allowBackup=false, mediaPlayback FGS, :incognito, NO REQUEST_INSTALL_PACKAGES, 0 Firebase/AD_ID)
 6. Unified Tich Phong launcher icons across 5 densities + roundIcon + adaptive v26 + <monochrome>
@@ -65,10 +65,10 @@ def main():
     assert "application-label:'Yue'" in badging, badging[:400]
     print(f"[Gate 2/10 PASS] Identity synced: vn.tp.yue v{version} (code={expected_vcode}, minSdk=24, targetSdk=35)")
 
-    # Gate 3: Strict <= 6.00 MB APK size ceiling!
+    # Gate 3: Strict <= 6.10 MB APK size ceiling (raised in 1.0.8 for bookmarks, DNS and Shields work)
     size_mb = os.path.getsize(apk) / (1024 * 1024)
-    assert 0.50 < size_mb <= 6.00, f"APK exceeded 6.00 MB ceiling: {size_mb:.2f} MB"
-    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 6.00 MB)")
+    assert 0.50 < size_mb <= 6.10, f"APK exceeded 6.10 MB ceiling: {size_mb:.2f} MB"
+    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 6.10 MB)")
 
     # Gate 4: 16 KB ELF alignment check on libyue_core.so
     so_path = os.path.join(ROOT, "android", "app", "src", "main", "jniLibs", "arm64-v8a", "libyue_core.so")
@@ -110,8 +110,11 @@ def main():
         shields_kb = z.getinfo("assets/shields.dat").file_size / 1024.0
         assert shields_kb > 100, f"shields.dat unexpectedly small: {shields_kb:.1f} KiB"
     for dens in ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"):
-        sq = os.path.join(ROOT, f"android/app/src/main/res/mipmap-{dens}/ic_launcher.png")
-        rd = os.path.join(ROOT, f"android/app/src/main/res/mipmap-{dens}/ic_launcher_round.png")
+        # Launcher icons are lossless WebP since 1.0.8 (PNG still accepted).
+        base = os.path.join(ROOT, f"android/app/src/main/res/mipmap-{dens}")
+        ext = "webp" if os.path.isfile(os.path.join(base, "ic_launcher.webp")) else "png"
+        sq = os.path.join(base, f"ic_launcher.{ext}")
+        rd = os.path.join(base, f"ic_launcher_round.{ext}")
         assert os.path.isfile(sq) and os.path.isfile(rd), f"Missing mipmap-{dens}"
         assert open(sq, "rb").read() != open(rd, "rb").read(), f"round icon must differ from square at {dens}"
     mono = os.path.join(ROOT, "android/app/src/main/res/drawable/ic_launcher_monochrome.xml")
