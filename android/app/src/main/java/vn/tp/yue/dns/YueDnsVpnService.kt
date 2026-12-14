@@ -67,6 +67,7 @@ class YueDnsVpnService : VpnService() {
             }
 
         tunPfd = pfd
+        applyNativeOptions(this)
         val started = YueNative.nativeDnsStartTunnel(pfd.fd, provider, customUrl, this)
         if (!started) {
             teardown()
@@ -301,6 +302,15 @@ class YueDnsVpnService : VpnService() {
                 lp.privateDnsServerName
             } else {
                 null
+            }
+        }
+
+        fun applyNativeOptions(ctx: Context) {
+            runCatching {
+                YueNative.nativeDnsSetOptions(
+                    YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_DNS_FALLBACK, true),
+                    YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_DNS_QUERY_LOG, false)
+                )
             }
         }
 

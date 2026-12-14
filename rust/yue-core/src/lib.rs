@@ -390,10 +390,36 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsGetStats<'a>
     mut env: JNIEnv<'a>,
     _class: JClass<'a>,
 ) -> JString<'a> {
-    safe_string(&mut env, "0\t0", |_| {
-        let (ok, fail) = dns_vpn::get_stats();
-        format!("{ok}\t{fail}")
+    safe_string(&mut env, "0\t0\t0", |_| {
+        let (ok, fail, fallback) = dns_vpn::get_stats();
+        format!("{ok}\t{fail}\t{fallback}")
     })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsSetOptions<'a>(
+    _env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    fallback: jboolean,
+    log: jboolean,
+) {
+    let _ = catch_unwind(|| dns_vpn::set_options(fallback != 0, log != 0));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsQueryLog<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |_| dns_vpn::query_log())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsClearLog<'a>(
+    _env: JNIEnv<'a>,
+    _class: JClass<'a>,
+) {
+    let _ = catch_unwind(dns_vpn::clear_log);
 }
 
 #[no_mangle]

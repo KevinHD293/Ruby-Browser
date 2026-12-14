@@ -48,8 +48,16 @@ class YueSecureDnsActivity : Activity() {
         "custom" to "Custom"
     )
 
+    /** Latest speed test per provider key: ms, or -1 when it did not answer. */
+    private val latency = HashMap<String, Long>()
+    private var rebuildProvidersRef: (() -> Unit)? = null
+
     private fun isValidCustomDohUrl(raw: String): Boolean {
         val u = raw.trim()
+        if (u.startsWith("tls://")) {
+            val host = u.removePrefix("tls://").substringBefore('/').substringBefore('?')
+            return host.isNotBlank() && !YueNative.nativeIsLoopbackOrPrivate("https://$host/")
+        }
         if (!u.startsWith("https://") || YueNative.nativeIsLoopbackOrPrivate(u)) return false
         return try {
             val parsed = java.net.URI(u)
@@ -200,6 +208,18 @@ class YueSecureDnsActivity : Activity() {
                         ),
                         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                     )
+                    latency[key]?.let { ms ->
+                        addView(YueTheme.text(
+                            this@YueSecureDnsActivity,
+                            if (ms >= 0) getString(R.string.dns_latency_ms, ms) else getString(R.string.dns_latency_fail),
+                            12.5f,
+                            when {
+                                ms < 0 -> palette.danger
+                                ms <= 80 -> palette.accent
+                                else -> palette.textSecondary
+                            }
+                        ).apply { setPadding(0, 0, YueTheme.dp(this@YueSecureDnsActivity, 8f), 0) })
+                    }
                     if (selected) {
                         addView(YueIcons.iconView(this@YueSecureDnsActivity, YueIcons.CHECK, palette.accent, 19f, 24f))
                     }
@@ -221,12 +241,13 @@ class YueSecureDnsActivity : Activity() {
             }
         }
         rebuildProviders()
+        rebuildProvidersRef = rebuildProviders
         body.addView(providersCard)
 
         customUrlEt = YueDialogs.styledEditText(
             ctx = this,
             palette = palette,
-            hint = getString(R.string.dns_custom_url),
+            hint = getString(R.string.dns_custom_hint),
             initialValue = YuePrefsClient.getString(this@YueSecureDnsActivity, YuePrefsClient.KEY_DNS_CUSTOM_URL, "https://doh.familyshield.opendns.com/dns-query"),
             singleLine = true,
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -258,8 +279,127 @@ class YueSecureDnsActivity : Activity() {
             topMargin = YueTheme.dp(this@YueSecureDnsActivity, 12f)
         })
 
+        body.addView(buildOptionsCard(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = YueTheme.dp(this@YueSecureDnsActivity, 14f)
+        })
+
         root.addView(YueTheme.createScrollView(this, body, maxWidthDp = 680f), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+    }
+
+    private fun buildOptionsCard(): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = YueTheme.rounded(YueTheme.settingsCard(palette), 20f, this@YueSecureDnsActivity)
+            clipToOutline = true
+        }
+        fun divider() = View(this).apply {
+            setBackgroundColor(palette.divider)
+            alpha = 0.5f
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                marginStart = YueTheme.dp(this@YueSecureDnsActivity, 16f)
+                marginEnd = YueTheme.dp(this@YueSecureDnsActivity, 16f)
+            }
+        }
+        fun row(title: String, desc: String, trailing: View?, onClick: () -> Unit): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = YueTheme.ripple(this@YueSecureDnsActivity, android.graphics.Color.TRANSPARENT, 0f, palette.isDark)
+            setPadding(YueTheme.dp(this@YueSecureDnsActivity, 16f), YueTheme.dp(this@YueSecureDnsActivity, 13f),
+                YueTheme.dp(this@YueSecureDnsActivity, 14f), YueTheme.dp(this@YueSecureDnsActivity, 13f))
+            addView(LinearLayout(this@YueSecureDnsActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(YueTheme.text(this@YueSecureDnsActivity, title, 14.5f, palette.textPrimary, medium = true))
+                addView(YueTheme.text(this@YueSecureDnsActivity, desc, 12f, palette.textSecondary).apply {
+                    setPadding(0, YueTheme.dp(this@YueSecureDnsActivity, 2f), 0, 0)
+                })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (trailing != null) addView(trailing)
+            setOnClickListener { onClick() }
+        }
+        fun optionSwitch(key: String, def: Boolean): Switch = Switch(this).apply {
+            isChecked = YuePrefsClient.getBool(this@YueSecureDnsActivity, key, def)
+            YueTheme.tintSwitch(this, palette)
+            setOnCheckedChangeListener { _, checked ->
+                YuePrefsClient.putBool(this@YueSecureDnsActivity, key, checked)
+                YueDnsVpnService.applyNativeOptions(this@YueSecureDnsActivity)
+                // The backup resolver is picked when the tunnel starts.
+                if (key == YuePrefsClient.KEY_DNS_FALLBACK && enableSwitch.isChecked) {
+                    YueDnsVpnService.ensureStartedIfForeground(this@YueSecureDnsActivity)
+                }
+            }
+        }
+        val fbSwitch = optionSwitch(YuePrefsClient.KEY_DNS_FALLBACK, true)
+        card.addView(row(getString(R.string.dns_fallback_title), getString(R.string.dns_fallback_desc), fbSwitch) { fbSwitch.toggle() })
+        card.addView(divider())
+        val logSwitch = optionSwitch(YuePrefsClient.KEY_DNS_QUERY_LOG, false)
+        card.addView(row(getString(R.string.dns_log_title), getString(R.string.dns_log_desc), logSwitch) { logSwitch.toggle() })
+        card.addView(divider())
+        card.addView(row(getString(R.string.dns_log_view), getString(R.string.dns_log_view_desc),
+            YueIcons.iconView(this, YueIcons.CHEVRON_RIGHT, palette.textSecondary, 18f, 24f)) { showQueryLog() })
+        return card
+    }
+
+    private fun showQueryLog() {
+        val raw = runCatching { YueNative.nativeDnsQueryLog() }.getOrDefault("")
+        val lines = raw.lineSequence().filter { it.isNotBlank() }.toList()
+        val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (lines.isEmpty()) {
+            val enabled = YuePrefsClient.getBool(this, YuePrefsClient.KEY_DNS_QUERY_LOG, false)
+            col.addView(YueTheme.text(this, getString(if (enabled) R.string.dns_log_empty else R.string.dns_log_off), 13f, palette.textSecondary).apply {
+                setPadding(0, YueTheme.dp(this@YueSecureDnsActivity, 6f), 0, YueTheme.dp(this@YueSecureDnsActivity, 6f))
+            })
+        }
+        for (line in lines) {
+            val p = line.split('\t')
+            if (p.size < 5) continue
+            val status = p[3]
+            val (label, color) = when (status) {
+                "blocked" -> getString(R.string.dns_log_blocked) to palette.danger
+                "nx" -> getString(R.string.dns_log_nx) to palette.textSecondary
+                "err" -> getString(R.string.dns_log_err) to palette.danger
+                else -> "${p[4]} ms" to palette.accent
+            }
+            col.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, YueTheme.dp(this@YueSecureDnsActivity, 5f), 0, YueTheme.dp(this@YueSecureDnsActivity, 5f))
+                addView(LinearLayout(this@YueSecureDnsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(YueTheme.text(this@YueSecureDnsActivity, p[1].ifEmpty { "?" }, 13f, palette.textPrimary).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    })
+                    val t = p[0].toLongOrNull()?.let { fmt.format(java.util.Date(it)) } ?: ""
+                    addView(YueTheme.text(this@YueSecureDnsActivity, "$t · ${p[2]}", 11f, palette.textSecondary))
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(YueTheme.text(this@YueSecureDnsActivity, label, 12f, color, medium = status != "ok"))
+            })
+        }
+        val scroll = android.widget.ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+        val maxH = (resources.displayMetrics.heightPixels * 0.55f).toInt()
+        val frame = object : android.widget.FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+            }
+        }.apply { addView(scroll) }
+        YueDialogs.showStyledDialog(
+            ctx = this,
+            palette = palette,
+            title = getString(R.string.dns_log_title),
+            subtitle = getString(R.string.dns_log_count, lines.size),
+            iconPath = YueIcons.DNS,
+            asBottomSheet = true,
+            body = frame,
+            actions = listOf(
+                YueDialogs.DialogAction(getString(R.string.dns_log_clear)) { runCatching { YueNative.nativeDnsClearLog() } },
+                YueDialogs.DialogAction(getString(R.string.done), YueDialogs.ActionRole.PRIMARY)
+            )
+        )
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -381,9 +521,11 @@ class YueSecureDnsActivity : Activity() {
         val stats = try { YueNative.nativeDnsGetStats().split('\t') } catch (_: Throwable) { listOf("0", "0") }
         val ok = stats.getOrNull(0) ?: "0"
         val fail = stats.getOrNull(1) ?: "0"
+        val viaBackup = stats.getOrNull(2)?.toLongOrNull() ?: 0L
         statusTv.text = when {
             !enabled -> getString(R.string.dns_status_off)
-            running -> getString(R.string.dns_status_running, ok, fail)
+            running -> getString(R.string.dns_status_running, ok, fail) +
+                (if (viaBackup > 0) " " + getString(R.string.dns_status_fallback, viaBackup.toString()) else "")
             else -> getString(R.string.dns_status_failed)
         }
         statusTv.setTextColor(if (enabled && !running) palette.danger else palette.textSecondary)
@@ -399,22 +541,43 @@ class YueSecureDnsActivity : Activity() {
         }
     }
 
+    /** Times every provider at once (custom only when its URL is valid) and shows the result on each row. */
     private fun runProviderTest() {
         val provider = YuePrefsClient.getString(this, YuePrefsClient.KEY_DNS_PROVIDER, "auto")
         val custom = customUrlEt.text?.toString()?.trim() ?: ""
+        val keys = providers.map { it.first }.filter { it != "custom" || isValidCustomDohUrl(custom) }
         YueToast.show(this, getString(R.string.dns_testing))
-        Thread {
-            val res = try { YueNative.nativeDnsTestProvider(provider, custom) } catch (_: Throwable) { "ERR" }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                val msg = if (res.startsWith("OK\t")) {
-                    getString(R.string.dns_test_ok, res.substringAfter('\t'))
-                } else {
-                    getString(R.string.dns_test_fail)
+        latency.clear()
+        val left = java.util.concurrent.atomic.AtomicInteger(keys.size)
+        for (key in keys) {
+            Thread {
+                // Two tries, keep the faster, so one slow handshake does not decide the result.
+                fun once(): Long {
+                    val res = try { YueNative.nativeDnsTestProvider(key, custom) } catch (_: Throwable) { "ERR" }
+                    return if (res.startsWith("OK\t")) res.substringAfter('\t').toLongOrNull() ?: -1L else -1L
                 }
-                YueToast.show(this, msg, long = true)
-            }
-        }.start()
+                val a = once()
+                val b = if (a >= 0) once() else -1L
+                val ms = listOf(a, b).filter { it >= 0 }.minOrNull() ?: -1L
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    latency[key] = ms
+                    rebuildProvidersRef?.invoke()
+                    if (left.decrementAndGet() == 0) {
+                        val mine = latency[provider] ?: -1L
+                        val fastest = latency.filter { it.value >= 0 }.minByOrNull { it.value }
+                        val label = providers.firstOrNull { it.first == fastest?.key }?.second.orEmpty()
+                        val msg = when {
+                            fastest == null -> getString(R.string.dns_test_fail)
+                            mine >= 0 -> getString(R.string.dns_test_ok, mine.toString()) +
+                                (if (fastest.key != provider) " · " + getString(R.string.dns_fastest, label, fastest.value) else "")
+                            else -> getString(R.string.dns_test_fail) + " · " + getString(R.string.dns_fastest, label, fastest.value)
+                        }
+                        YueToast.show(this, msg, long = true)
+                    }
+                }
+            }.start()
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

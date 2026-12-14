@@ -325,8 +325,8 @@
     <string name="search_no_results">No matching results</string>
     <string name="ext_app_not_found">No matching app installed on this device</string>
     <string name="open_in_external_app">Open in installed app</string>
-    <string name="dns_test">Test connection</string>
-    <string name="dns_testing">Testing Secure DNS provider…</string>
+    <string name="dns_test">Test speed of all servers</string>
+    <string name="dns_testing">Testing every DNS server…</string>
     <string name="dns_test_ok">Provider reachable · %1$s ms</string>
     <string name="dns_test_fail">Provider unreachable. Try another DNS provider</string>
     <string name="dns_status_off">Status: Off</string>
@@ -874,4 +874,22 @@
     <string name="bm_save_options">Save bookmark</string>
     <string name="bm_offline_badge">Offline</string>
     <string name="bm_drag_hint">Drag the handle to change the order</string>
+    <string name="dns_custom_hint">https://… (DoH) or tls://… (DoT), e.g. NextDNS, ControlD</string>
+    <string name="dns_latency_ms">%1$d ms</string>
+    <string name="dns_latency_fail">No reply</string>
+    <string name="dns_fastest">fastest: %1$s %2$d ms</string>
+    <string name="dns_fallback_title">Backup provider</string>
+    <string name="dns_fallback_desc">If the chosen server does not answer, look the name up with Cloudflare (Quad9 when Cloudflare is chosen). Turn off to keep family filters strict.</string>
+    <string name="dns_log_title">Query log</string>
+    <string name="dns_log_desc">Keep the last 300 lookups in memory to see what is resolved or blocked. Never written to storage; cleared when DNS stops.</string>
+    <string name="dns_log_view">View query log</string>
+    <string name="dns_log_view_desc">Newest lookups first</string>
+    <string name="dns_log_empty">No lookups yet. Browse a little and open this again.</string>
+    <string name="dns_log_off">The query log is off. Turn it on above to record lookups.</string>
+    <string name="dns_log_blocked">Blocked</string>
+    <string name="dns_log_nx">No such name</string>
+    <string name="dns_log_err">Failed</string>
+    <string name="dns_log_count">%1$d lookups</string>
+    <string name="dns_log_clear">Clear</string>
+    <string name="dns_status_fallback">· %1$s via backup</string>
 </resources>

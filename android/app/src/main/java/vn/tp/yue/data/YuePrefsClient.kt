@@ -28,6 +28,8 @@ object YuePrefsClient {
     const val KEY_DNS_ENABLED = "dns_enabled"
     const val KEY_DNS_PROVIDER = "dns_provider"          // "auto", "cloudflare", "google", "adguard", "quad9", "opendns", "cleanbrowsing", "custom"
     const val KEY_DNS_CUSTOM_URL = "dns_custom_url"
+    const val KEY_DNS_FALLBACK = "dns_fallback"
+    const val KEY_DNS_QUERY_LOG = "dns_query_log"
     const val KEY_NTP_WALLPAPER = "ntp_wallpaper"
     const val KEY_NTP_SHOW_LOGO = "ntp_show_logo"
     const val KEY_NTP_SHOW_SEARCH = "ntp_show_search"

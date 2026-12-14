@@ -3,7 +3,8 @@ pub mod packet;
 
 use once_cell::sync::Lazy;
 use std::os::unix::io::RawFd;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -18,11 +19,105 @@ static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 static QUERIES_OK: AtomicU64 = AtomicU64::new(0);
 static QUERIES_FAIL: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_TUNNEL: Lazy<Mutex<Option<ActiveTunnel>>> = Lazy::new(|| Mutex::new(None));
+static FALLBACK_ENABLED: AtomicBool = AtomicBool::new(true);
+static LOG_ENABLED: AtomicBool = AtomicBool::new(false);
+const LOG_CAP: usize = 300;
+/// Recent lookups, memory only, filled only while the user has the log turned on.
+static QUERY_LOG: Lazy<Mutex<VecDeque<String>>> = Lazy::new(|| Mutex::new(VecDeque::with_capacity(LOG_CAP)));
 
-pub fn get_stats() -> (u64, u64) {
+pub fn set_options(fallback: bool, log: bool) {
+    FALLBACK_ENABLED.store(fallback, Ordering::Relaxed);
+    LOG_ENABLED.store(log, Ordering::Relaxed);
+    if !log {
+        clear_log();
+    }
+}
+
+pub fn clear_log() {
+    if let Ok(mut l) = QUERY_LOG.lock() {
+        l.clear();
+    }
+}
+
+/// Newest first, one line each: `unix_ms \t name \t type \t status \t ms`.
+pub fn query_log() -> String {
+    QUERY_LOG
+        .lock()
+        .map(|l| l.iter().rev().cloned().collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default()
+}
+
+fn record_query(query: &[u8], status: &str, ms: u64) {
+    if !LOG_ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let name = packet::extract_qname_lower(query).unwrap_or_default();
+    let qtype = match query_type(query) {
+        Some(1) => "A".to_string(),
+        Some(28) => "AAAA".to_string(),
+        Some(5) => "CNAME".to_string(),
+        Some(65) => "HTTPS".to_string(),
+        Some(64) => "SVCB".to_string(),
+        Some(12) => "PTR".to_string(),
+        Some(16) => "TXT".to_string(),
+        Some(15) => "MX".to_string(),
+        Some(t) => t.to_string(),
+        None => "?".to_string(),
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let line = format!("{now_ms}\t{name}\t{qtype}\t{status}\t{ms}");
+    if let Ok(mut l) = QUERY_LOG.lock() {
+        if l.len() >= LOG_CAP {
+            l.pop_front();
+        }
+        l.push_back(line);
+    }
+}
+
+/// QTYPE of the first question (after the 12-byte header and the name).
+fn query_type(query: &[u8]) -> Option<u16> {
+    let mut i = 12usize;
+    loop {
+        let len = *query.get(i)? as usize;
+        if len == 0 {
+            i += 1;
+            break;
+        }
+        if len & 0xC0 != 0 {
+            i += 2;
+            break;
+        }
+        i += 1 + len;
+    }
+    Some(u16::from_be_bytes([*query.get(i)?, *query.get(i + 1)?]))
+}
+
+/// "ok", "blocked" (filtering resolver answered 0.0.0.0 / ::), "nx" (no such name) or "err".
+fn classify_answer(resp: &[u8]) -> &'static str {
+    if resp.len() < 12 {
+        return "err";
+    }
+    match resp[3] & 0x0f {
+        0 => {}
+        3 => return "nx",
+        _ => return "err",
+    }
+    if doh::extract_first_ipv4(resp).map(|ip| ip.is_unspecified()).unwrap_or(false)
+        || doh::extract_first_ipv6(resp).map(|ip| ip.is_unspecified()).unwrap_or(false)
+    {
+        return "blocked";
+    }
+    "ok"
+}
+
+pub fn get_stats() -> (u64, u64, u64) {
     (
         QUERIES_OK.load(Ordering::Relaxed),
         QUERIES_FAIL.load(Ordering::Relaxed),
+        doh::FALLBACK_USED.load(Ordering::Relaxed),
     )
 }
 
@@ -102,7 +197,10 @@ where
     };
     QUERIES_OK.store(0, Ordering::Relaxed);
     QUERIES_FAIL.store(0, Ordering::Relaxed);
-    let resolver = Arc::new(doh::DohResolver::new(ep));
+    doh::FALLBACK_USED.store(0, Ordering::Relaxed);
+    clear_log();
+    let fallback = if FALLBACK_ENABLED.load(Ordering::Relaxed) { Some(doh::fallback_for(&ep)) } else { None };
+    let resolver = Arc::new(doh::DohResolver::with_fallback(ep, fallback));
     let session_id = SESSION_SEQ.fetch_add(1, Ordering::SeqCst);
 
     if let Ok(mut guard) = ACTIVE_TUNNEL.lock() {
@@ -256,14 +354,18 @@ fn run_poll_loop<F>(
             .name("yue-doh-q".into())
             .spawn(move || {
                 let _guard = guard_counter;
+                let t0 = std::time::Instant::now();
                 let resolved = res_cl.resolve(&query.payload, &*prot_cl);
+                let ms = t0.elapsed().as_millis() as u64;
                 let dns_resp = match resolved {
                     Some(bytes) => {
                         QUERIES_OK.fetch_add(1, Ordering::Relaxed);
+                        record_query(&query.payload, classify_answer(&bytes), ms);
                         Some(bytes)
                     }
                     None => {
                         QUERIES_FAIL.fetch_add(1, Ordering::Relaxed);
+                        record_query(&query.payload, "err", ms);
                         packet::build_servfail_reply(&query.payload)
                     }
                 };
@@ -302,5 +404,30 @@ fn write_tun_packet(tun_fd: RawFd, session_id: u64, wlock: &Mutex<()>, pkt: &[u8
                 libc::write(tun_fd, pkt.as_ptr() as *const libc::c_void, pkt.len());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn qtype_and_classify() {
+        let q: [u8; 29] = [
+            0x42, 0x24, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0,
+            0x00, 0x1c, 0x00, 0x01,
+        ];
+        assert_eq!(query_type(&q), Some(28));
+        let mut nx = q.to_vec();
+        nx[2] = 0x81;
+        nx[3] = 0x83;
+        assert_eq!(classify_answer(&nx), "nx");
+        set_options(true, true);
+        record_query(&q, "ok", 12);
+        let log = query_log();
+        assert!(log.contains("\texample.com\tAAAA\tok\t12"), "{log}");
+        set_options(true, false);
+        assert!(query_log().is_empty());
     }
 }

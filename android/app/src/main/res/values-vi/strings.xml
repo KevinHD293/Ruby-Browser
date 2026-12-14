@@ -325,8 +325,8 @@
     <string name="search_no_results">Không tìm thấy kết quả phù hợp</string>
     <string name="ext_app_not_found">Không tìm thấy ứng dụng phù hợp trên máy</string>
     <string name="open_in_external_app">Mở bằng ứng dụng trên máy</string>
-    <string name="dns_test">Kiểm tra kết nối</string>
-    <string name="dns_testing">Đang kiểm tra máy chủ DNS bảo mật…</string>
+    <string name="dns_test">Đo tốc độ tất cả máy chủ</string>
+    <string name="dns_testing">Đang đo từng máy chủ DNS…</string>
     <string name="dns_test_ok">Máy chủ phản hồi tốt · %1$s ms</string>
     <string name="dns_test_fail">Không kết nối được máy chủ. Hãy thử nhà cung cấp DNS khác</string>
     <string name="dns_status_off">Trạng thái: Đang tắt</string>
@@ -874,4 +874,22 @@
     <string name="bm_save_options">Lưu dấu trang</string>
     <string name="bm_offline_badge">Offline</string>
     <string name="bm_drag_hint">Kéo tay nắm để đổi thứ tự</string>
+    <string name="dns_custom_hint">https://… (DoH) hoặc tls://… (DoT), vd. NextDNS, ControlD</string>
+    <string name="dns_latency_ms">%1$d ms</string>
+    <string name="dns_latency_fail">Không phản hồi</string>
+    <string name="dns_fastest">nhanh nhất: %1$s %2$d ms</string>
+    <string name="dns_fallback_title">Máy chủ dự phòng</string>
+    <string name="dns_fallback_desc">Nếu máy chủ đã chọn không trả lời, tra tên bằng Cloudflare (Quad9 khi đang dùng Cloudflare). Tắt đi để bộ lọc gia đình luôn chặt.</string>
+    <string name="dns_log_title">Nhật ký truy vấn</string>
+    <string name="dns_log_desc">Giữ 300 lượt tra cứu gần nhất trong bộ nhớ để xem tên nào được phân giải hay bị chặn. Không bao giờ ghi ra bộ nhớ máy; xoá khi DNS dừng.</string>
+    <string name="dns_log_view">Xem nhật ký truy vấn</string>
+    <string name="dns_log_view_desc">Lượt tra cứu mới nhất ở trên</string>
+    <string name="dns_log_empty">Chưa có lượt tra cứu nào. Duyệt web một chút rồi mở lại.</string>
+    <string name="dns_log_off">Nhật ký truy vấn đang tắt. Bật ở trên để ghi lại các lượt tra cứu.</string>
+    <string name="dns_log_blocked">Bị chặn</string>
+    <string name="dns_log_nx">Không tồn tại</string>
+    <string name="dns_log_err">Lỗi</string>
+    <string name="dns_log_count">%1$d lượt tra cứu</string>
+    <string name="dns_log_clear">Xoá</string>
+    <string name="dns_status_fallback">· %1$s qua dự phòng</string>
 </resources>
