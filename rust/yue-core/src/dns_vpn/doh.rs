@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 
 use crate::dns_vpn::packet;
 
+/// Lookups answered by the fallback resolver since the tunnel started.
+pub static FALLBACK_USED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub static SHARED_TLS_CONFIG: Lazy<Arc<ClientConfig>> = Lazy::new(|| {
     let mut root_store = RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -27,6 +30,8 @@ pub struct DohEndpoint {
     pub path: String,
     pub bootstrap_ips: Vec<IpAddr>,
     pub allow_dot_853: bool,
+    /// `tls://` custom endpoint: plain DNS-over-TLS on `port`, no HTTP.
+    pub dot_only: bool,
 }
 
 /// Exact hostname -> bootstrap IP table (fixes Velo1's substring misrouting of FamilyShield & AdGuard Family!).
@@ -42,6 +47,7 @@ pub fn resolve_endpoint_checked(provider: &str, custom_url: &str) -> Result<DohE
                 "2001:4860:4860::8888".parse().unwrap(),
             ],
             allow_dot_853: true,
+            dot_only: false,
         }),
         "adguard" => Ok(DohEndpoint {
             host: "dns.adguard-dns.com".into(),
@@ -53,6 +59,7 @@ pub fn resolve_endpoint_checked(provider: &str, custom_url: &str) -> Result<DohE
                 "2a10:50c0::ad1:ff".parse().unwrap(),
             ],
             allow_dot_853: true,
+            dot_only: false,
         }),
         "quad9" => Ok(DohEndpoint {
             host: "dns.quad9.net".into(),
@@ -64,6 +71,7 @@ pub fn resolve_endpoint_checked(provider: &str, custom_url: &str) -> Result<DohE
                 "2620:fe::fe".parse().unwrap(),
             ],
             allow_dot_853: true,
+            dot_only: false,
         }),
         "opendns" => Ok(DohEndpoint {
             host: "doh.opendns.com".into(),
@@ -71,6 +79,7 @@ pub fn resolve_endpoint_checked(provider: &str, custom_url: &str) -> Result<DohE
             path: "/dns-query".into(),
             bootstrap_ips: vec!["208.67.222.222".parse().unwrap(), "208.67.220.220".parse().unwrap()],
             allow_dot_853: false,
+            dot_only: false,
         }),
         "cleanbrowsing" => Ok(DohEndpoint {
             host: "doh.cleanbrowsing.org".into(),
@@ -78,6 +87,7 @@ pub fn resolve_endpoint_checked(provider: &str, custom_url: &str) -> Result<DohE
             path: "/doh/security-filter/".into(),
             bootstrap_ips: vec!["185.228.168.9".parse().unwrap(), "185.228.169.9".parse().unwrap()],
             allow_dot_853: false, // Path-keyed provider: never drop path to DoT 853!
+            dot_only: false,
         }),
         "custom" => parse_custom_doh(custom_url).ok_or_else(|| "Invalid custom HTTPS DoH URL".to_string()),
         _ => Ok(default_cloudflare()),
@@ -99,6 +109,7 @@ fn default_cloudflare() -> DohEndpoint {
             "2606:4700:4700::1111".parse().unwrap(),
         ],
         allow_dot_853: true,
+        dot_only: false,
     }
 }
 
@@ -106,6 +117,10 @@ fn parse_custom_doh(raw: &str) -> Option<DohEndpoint> {
     let trimmed = raw.trim();
     if crate::url_engine::is_loopback_or_private(trimmed) {
         return None;
+    }
+    // `tls://host[:port]` = DNS-over-TLS (NextDNS, ControlD, AdGuard … all offer it on 853).
+    if let Some(rest) = trimmed.strip_prefix("tls://") {
+        return parse_custom_dot(rest);
     }
     let parsed = url::Url::parse(trimmed).ok()?;
     if parsed.scheme() != "https" {
@@ -136,7 +151,47 @@ fn parse_custom_doh(raw: &str) -> Option<DohEndpoint> {
         path,
         bootstrap_ips: ips,
         allow_dot_853: allow_dot,
+        dot_only: false,
     })
+}
+
+fn parse_custom_dot(rest: &str) -> Option<DohEndpoint> {
+    let hostport = rest.split(['/', '?', '#']).next()?.trim();
+    if hostport.is_empty() {
+        return None;
+    }
+    let parsed = url::Url::parse(&format!("https://{hostport}/")).ok()?;
+    let host = parsed.host_str()?.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        let disallowed = match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified(),
+            IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified() || v6.is_multicast(),
+        };
+        if disallowed {
+            return None;
+        }
+    }
+    let port = parsed.port().unwrap_or(853);
+    Some(DohEndpoint {
+        bootstrap_ips: exact_bootstrap_ips(&host),
+        host,
+        port,
+        path: String::new(),
+        allow_dot_853: false,
+        dot_only: true,
+    })
+}
+
+/// Second resolver used when the chosen one does not answer: Quad9 behind Cloudflare, Cloudflare otherwise.
+pub fn fallback_for(primary: &DohEndpoint) -> DohEndpoint {
+    if primary.host == "cloudflare-dns.com" {
+        resolve_endpoint("quad9", "")
+    } else {
+        default_cloudflare()
+    }
 }
 
 fn exact_bootstrap_ips(host: &str) -> Vec<IpAddr> {
@@ -174,14 +229,23 @@ type TlsStream = StreamOwned<ClientConnection, TcpStream>;
 
 pub struct DohResolver {
     endpoint: DohEndpoint,
+    fallback: Option<DohEndpoint>,
+    /// Bootstrap result for a custom host with no known IPs, so it is looked up once per session.
+    custom_ips: Mutex<Vec<IpAddr>>,
     pool: Mutex<HashMap<SocketAddr, VecDeque<TlsStream>>>,
     cache: Mutex<HashMap<Vec<u8>, CachedDns>>,
 }
 
 impl DohResolver {
     pub fn new(endpoint: DohEndpoint) -> Self {
+        Self::with_fallback(endpoint, None)
+    }
+
+    pub fn with_fallback(endpoint: DohEndpoint, fallback: Option<DohEndpoint>) -> Self {
         Self {
             endpoint,
+            fallback,
+            custom_ips: Mutex::new(Vec::new()),
             pool: Mutex::new(HashMap::new()),
             cache: Mutex::new(HashMap::new()),
         }
@@ -209,50 +273,90 @@ impl DohResolver {
             }
         }
 
-        let ips: Vec<IpAddr> = if !self.endpoint.bootstrap_ips.is_empty() {
-            self.endpoint.bootstrap_ips.clone()
-        } else {
-            // Bootstrap unknown custom host via Cloudflare DoH (queries both A and AAAA for IPv6-only support)
-            let cf = default_cloudflare();
-            let a_query = build_dns_query(&self.endpoint.host, 1);
-            let aaaa_query = build_dns_query(&self.endpoint.host, 28);
-            let mut found = Vec::new();
-            for ip in &cf.bootstrap_ips {
-                let addr = SocketAddr::new(*ip, 443);
-                if let Some(resp) = self.query_doh_on_addr(&cf, addr, &a_query, protect_fd) {
-                    if let Some(resolved_ip) = extract_first_ipv4(&resp) {
-                        found.push(IpAddr::V4(resolved_ip));
-                        break;
-                    }
-                }
-                if let Some(resp) = self.query_doh_on_addr(&cf, addr, &aaaa_query, protect_fd) {
-                    if let Some(resolved_v6) = extract_first_ipv6(&resp) {
-                        found.push(IpAddr::V6(resolved_v6));
-                        break;
-                    }
-                }
-            }
-            found
-        };
-
-        for ip in &ips {
-            let addr = SocketAddr::new(*ip, self.endpoint.port);
-            if let Some(resp) = self.query_doh_on_addr(&self.endpoint, addr, dns_query, protect_fd) {
+        if let Some(resp) = self.resolve_on(&self.endpoint, true, dns_query, protect_fd) {
+            self.store_cache(cache_key.as_ref(), &resp);
+            return Some(resp);
+        }
+        if let Some(fb) = self.fallback.as_ref() {
+            if let Some(resp) = self.resolve_on(fb, false, dns_query, protect_fd) {
+                FALLBACK_USED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.store_cache(cache_key.as_ref(), &resp);
                 return Some(resp);
             }
         }
+        None
+    }
 
-        if self.endpoint.allow_dot_853 {
+    fn bootstrap_ips_for<F>(&self, ep: &DohEndpoint, is_primary: bool, protect_fd: &F) -> Vec<IpAddr>
+    where
+        F: Fn(i32) -> bool,
+    {
+        if !ep.bootstrap_ips.is_empty() {
+            return ep.bootstrap_ips.clone();
+        }
+        if is_primary {
+            if let Ok(c) = self.custom_ips.lock() {
+                if !c.is_empty() {
+                    return c.clone();
+                }
+            }
+        }
+        // Bootstrap unknown custom host via Cloudflare DoH (queries both A and AAAA for IPv6-only support)
+        let cf = default_cloudflare();
+        let a_query = build_dns_query(&ep.host, 1);
+        let aaaa_query = build_dns_query(&ep.host, 28);
+        let mut found = Vec::new();
+        for ip in &cf.bootstrap_ips {
+            let addr = SocketAddr::new(*ip, 443);
+            if let Some(resp) = self.query_doh_on_addr(&cf, addr, &a_query, protect_fd) {
+                if let Some(resolved_ip) = extract_first_ipv4(&resp) {
+                    found.push(IpAddr::V4(resolved_ip));
+                    break;
+                }
+            }
+            if let Some(resp) = self.query_doh_on_addr(&cf, addr, &aaaa_query, protect_fd) {
+                if let Some(resolved_v6) = extract_first_ipv6(&resp) {
+                    found.push(IpAddr::V6(resolved_v6));
+                    break;
+                }
+            }
+        }
+        if is_primary && !found.is_empty() {
+            if let Ok(mut c) = self.custom_ips.lock() {
+                *c = found.clone();
+            }
+        }
+        found
+    }
+
+    fn resolve_on<F>(&self, ep: &DohEndpoint, is_primary: bool, dns_query: &[u8], protect_fd: &F) -> Option<Vec<u8>>
+    where
+        F: Fn(i32) -> bool,
+    {
+        let ips = self.bootstrap_ips_for(ep, is_primary, protect_fd);
+        if ep.dot_only {
+            for ip in &ips {
+                let addr = SocketAddr::new(*ip, ep.port);
+                if let Some(resp) = self.query_dot_on_addr(&ep.host, addr, dns_query, protect_fd) {
+                    return Some(resp);
+                }
+            }
+            return None;
+        }
+        for ip in &ips {
+            let addr = SocketAddr::new(*ip, ep.port);
+            if let Some(resp) = self.query_doh_on_addr(ep, addr, dns_query, protect_fd) {
+                return Some(resp);
+            }
+        }
+        if ep.allow_dot_853 {
             for ip in &ips {
                 let addr = SocketAddr::new(*ip, 853);
-                if let Some(resp) = self.query_dot_on_addr(&self.endpoint.host, addr, dns_query, protect_fd) {
-                    self.store_cache(cache_key.as_ref(), &resp);
+                if let Some(resp) = self.query_dot_on_addr(&ep.host, addr, dns_query, protect_fd) {
                     return Some(resp);
                 }
             }
         }
-
         None
     }
 
@@ -496,11 +600,11 @@ fn build_dns_query(host: &str, qtype: u16) -> Vec<u8> {
     out
 }
 
-fn extract_first_ipv4(dns: &[u8]) -> Option<std::net::Ipv4Addr> {
+pub(crate) fn extract_first_ipv4(dns: &[u8]) -> Option<std::net::Ipv4Addr> {
     extract_first_ip_by_type(dns, 1, 4).map(|b| std::net::Ipv4Addr::new(b[0], b[1], b[2], b[3]))
 }
 
-fn extract_first_ipv6(dns: &[u8]) -> Option<std::net::Ipv6Addr> {
+pub(crate) fn extract_first_ipv6(dns: &[u8]) -> Option<std::net::Ipv6Addr> {
     extract_first_ip_by_type(dns, 28, 16).map(|b| {
         let mut arr = [0u8; 16];
         arr.copy_from_slice(b);
@@ -584,6 +688,22 @@ mod tests {
         let mut rem = String::new();
         cursor.read_to_string(&mut rem).unwrap();
         assert_eq!(rem, "NEXT"); // Exact byte boundary preserved!
+    }
+
+    #[test]
+    fn custom_dot_urls_parse() {
+        let ep = resolve_endpoint_checked("custom", "tls://dns.nextdns.io").unwrap();
+        assert!(ep.dot_only);
+        assert_eq!(ep.port, 853);
+        assert_eq!(ep.host, "dns.nextdns.io");
+        let ep2 = resolve_endpoint_checked("custom", "tls://abc123.dns.nextdns.io:8853").unwrap();
+        assert_eq!(ep2.port, 8853);
+        assert!(resolve_endpoint_checked("custom", "tls://192.168.1.1").is_err());
+        assert!(resolve_endpoint_checked("custom", "tls://").is_err());
+        let doh = resolve_endpoint_checked("custom", "https://dns.nextdns.io/abc123").unwrap();
+        assert!(!doh.dot_only);
+        assert_eq!(fallback_for(&default_cloudflare()).host, "dns.quad9.net");
+        assert_eq!(fallback_for(&doh).host, "cloudflare-dns.com");
     }
 
     #[test]
