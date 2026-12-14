@@ -453,11 +453,24 @@ def write_adaptive_xmls():
             f.write(adaptive_xml)
 
 
+def to_lossless_webp(png_path):
+    """Lossless WebP is half the size of the PNG (APK size gate); keeps the PNG when cwebp is missing."""
+    import shutil
+    import subprocess
+    if shutil.which("cwebp") is None:
+        return
+    webp_path = png_path[:-4] + ".webp"
+    subprocess.run(["cwebp", "-quiet", "-lossless", "-z", "9", "-exact", png_path, "-o", webp_path], check=True)
+    os.remove(png_path)
+
+
 def main():
     for dens, sz in DENSITIES.items():
         d_dir = os.path.join(RES_DIR, f"mipmap-{dens}")
-        write_rgba_png(os.path.join(d_dir, "ic_launcher.png"), sz, sz, render_icon(sz, False))
-        write_rgba_png(os.path.join(d_dir, "ic_launcher_round.png"), sz, sz, render_icon(sz, True))
+        for name, rnd in (("ic_launcher", False), ("ic_launcher_round", True)):
+            png = os.path.join(d_dir, name + ".png")
+            write_rgba_png(png, sz, sz, render_icon(sz, rnd))
+            to_lossless_webp(png)
     write_adaptive_xmls()
     print("GENERATED_FLAGSHIP_YUE_ICONS: 5 densities x 2 shapes + gradient adaptive v26 + monochrome + stat")
 
