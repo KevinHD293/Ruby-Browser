@@ -446,6 +446,8 @@
       w: extra.w || 0,
       h: extra.h || 0,
       dur: extra.dur || 0,
+      audio: extra.audio ? (absUrl(extra.audio) || '') : '',
+      dash: extra.dash ? 1 : 0,
       pageThumb: pm.thumb,
       pageTitle: pm.title
     });
@@ -469,6 +471,48 @@
 
   // og:video, twitter:player:stream and JSON-LD VideoObject: many sites list the real file here
   // even when the player itself streams through a blob.
+  // Bilibili-style DASH: the page keeps every quality in window.__playinfo__, video and audio as
+  // separate whole files. Report each video quality with the best audio so both can be merged.
+  function probeDashPlayinfo() {
+    var info = window.__playinfo__;
+    var dash = info && ((info.data && info.data.dash) || info.dash || (info.result && info.result.dash));
+    if (!dash || !dash.video || !dash.video.length) return;
+    function urlOf(t) { return t && (t.baseUrl || t.base_url || (t.backupUrl && t.backupUrl[0]) || ''); }
+    var audios = (dash.audio || []).concat(dash.flac && dash.flac.audio ? [dash.flac.audio] : []);
+    var bestAudio = '';
+    var bestBw = -1;
+    for (var a = 0; a < audios.length; a++) {
+      var au = urlOf(audios[a]);
+      // FLAC needs a newer muxer than every phone has: keep AAC.
+      if (au && String(audios[a].codecs || '').indexOf('flac') < 0 && (audios[a].bandwidth || 0) > bestBw) {
+        bestBw = audios[a].bandwidth || 0;
+        bestAudio = au;
+      }
+    }
+    if (!bestAudio) return;
+    // One stream per height, H.264 first: it plays everywhere, HEVC/AV1 only on some phones.
+    var byHeight = {};
+    for (var i = 0; i < dash.video.length; i++) {
+      var v = dash.video[i];
+      var u = urlOf(v);
+      if (!u) continue;
+      var c = String(v.codecs || '');
+      var rank = c.indexOf('avc') === 0 ? 3 : (c.indexOf('hev') === 0 || c.indexOf('hvc') === 0 ? 2 : 1);
+      var h = v.height || 0;
+      var cur = byHeight[h];
+      if (!cur || rank > cur.rank || (rank === cur.rank && (v.bandwidth || 0) > cur.bw)) {
+        byHeight[h] = { url: u, rank: rank, bw: v.bandwidth || 0, w: v.width || 0, h: h };
+      }
+    }
+    var title = (document.querySelector('h1') && document.querySelector('h1').textContent || document.title || '').trim();
+    title = title.replace(/_哔哩哔哩_bilibili$/, '').replace(/[_\-|]\s*bilibili.*$/i, '').trim();
+    var dur = dash.duration || 0;
+    for (var k in byHeight) {
+      var e = byHeight[k];
+      reportSniffed(e.url, 'video', false, { ct: 'video/mp4', w: e.w, h: e.h, dur: dur, title: title, audio: bestAudio, dash: 1 });
+    }
+  }
+
   function probeMetaMedia() {
     var pm = pageMeta();
     var tags = document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"], meta[property="og:audio"]');
@@ -581,6 +625,7 @@
       }
     }
     try { probeMetaMedia(); } catch (_) {}
+    try { probeDashPlayinfo(); } catch (_) {}
     var imgs = document.querySelectorAll('img');
     var imgCount = 0;
     for (var j = 0; j < imgs.length && imgCount < 30; j++) {

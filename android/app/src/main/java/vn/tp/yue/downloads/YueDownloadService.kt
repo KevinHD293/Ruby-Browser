@@ -157,7 +157,11 @@ class YueDownloadService : Service() {
         applyConcurrency()
         SpeedLimiter.refresh(this)
         queueExecutor.execute {
-            if (ctrl.isHls) executeHlsTask(ctrl) else executeHttpTask(ctrl)
+            when {
+                ctrl.isHls -> executeHlsTask(ctrl)
+                ctrl.audioUrl.isNotEmpty() -> executeDashTask(ctrl)
+                else -> executeHttpTask(ctrl)
+            }
         }
     }
 
@@ -857,6 +861,121 @@ class YueDownloadService : Service() {
         }
     }
 
+    /**
+     * Video and audio as two whole files (DASH pages such as Bilibili): fetch both with resume,
+     * then merge them into one MP4. A pause, a network wait or Retry picks up both files again.
+     */
+    private fun executeDashTask(ctrl: TaskControl) {
+        val app = applicationContext
+        val dir = DownloadCoordinator.partDir(app)
+        val vPart = File(dir, "dash_${ctrl.taskId}_v.part")
+        val aPart = File(dir, "dash_${ctrl.taskId}_a.part")
+        val muxed = File(dir, "dash_${ctrl.taskId}_mux.mp4")
+        val name = ctrl.filename.substringBeforeLast('.').ifBlank { "yue_video" } + ".mp4"
+        val mime = "video/mp4"
+        val ua = UserAgentManager.cleanMobileUserAgent(app)
+        val myRun = ctrl.runId
+        var dropTemps = false
+        fun saved() = vPart.length() + aPart.length()
+        fun record(status: Int, code: Int = 0) = YuePrefsClient.DownloadRecord(
+            ctrl.taskId, name, ctrl.url, "", mime, 0L, saved(), status, false, ctrl.refererUrl, "", errorCode = code
+        )
+        try {
+            ctrl.error = 0
+            DownloadCoordinator.saveDashAudio(app, ctrl.taskId, ctrl.audioUrl)
+            val block = DownloadNetwork.blockReason(this)
+            if (block != DownloadNetwork.ERR_NONE) {
+                park(ctrl, block, record(DownloadCoordinator.STATUS_WAITING))
+                return
+            }
+            DownloadCoordinator.updateLiveProgress(
+                ctrl.taskId, DownloadCoordinator.LiveProgress(0, saved(), 0L, 0L, DownloadCoordinator.STATUS_RUNNING, name, mime)
+            )
+            DownloadCoordinator.recordOrUpsert(app, record(DownloadCoordinator.STATUS_RUNNING), ctrl.incognito)
+            refreshProgressNotification(force = true)
+
+            var ok = true
+            for ((url, part) in listOf(ctrl.url to vPart, ctrl.audioUrl to aPart)) {
+                if (!ok || ctrl.cancelFlag.get()) break
+                val probe = probeRemote(ctrl, url, ctrl.refererUrl, ctrl.incognito, ua)
+                if (probe == null) { ok = false; break }
+                if (probe.totalBytes > 0L && part.length() == probe.totalBytes) continue
+                if (probe.totalBytes > 0L && part.length() > probe.totalBytes) part.delete()
+                val meta = File(dir, "${part.name}.meta")
+                ok = runSingleStreamDownload(
+                    ctrl, probe.finalUrl, name, mime, part, meta, probe.totalBytes, probe.acceptRanges, probe.etag, ua
+                )
+            }
+
+            if (ctrl.cancelRequested) {
+                dropTemps = true
+                DownloadCoordinator.deleteRecord(app, ctrl.taskId)
+                cancelTaskProgressNotif(ctrl.taskId)
+                return
+            }
+            if (ctrl.waitRequested && !ctrl.pauseRequested) {
+                park(ctrl, DownloadNetwork.WAIT_WIFI, record(DownloadCoordinator.STATUS_WAITING))
+                return
+            }
+            if (ctrl.pauseRequested) {
+                val code = if (ctrl.bgLimited) DownloadNetwork.ERR_BG_LIMIT else 0
+                DownloadCoordinator.recordOrUpsert(app, record(DownloadCoordinator.STATUS_PAUSED, code), ctrl.incognito)
+                postPausedOrFailedNotification(
+                    ctrl.taskId, name, 0L, saved(), isFailed = false,
+                    statusOverride = if (code != 0) DownloadNetwork.reasonText(this, code) else null
+                )
+                return
+            }
+            val merged = ok && runCatching { muxHlsStreamsToMp4(vPart, aPart, muxed, false) }.getOrDefault(false) &&
+                muxed.length() > 0L
+            if (!merged) {
+                if (ok) ctrl.note(DownloadNetwork.ERR_SAVE)
+                val blockNow = DownloadNetwork.blockReason(this)
+                if (blockNow != DownloadNetwork.ERR_NONE) {
+                    park(ctrl, blockNow, record(DownloadCoordinator.STATUS_WAITING))
+                } else {
+                    val code = if (ctrl.error != 0) ctrl.error else DownloadNetwork.ERR_UNKNOWN
+                    DownloadCoordinator.recordOrUpsert(app, record(DownloadCoordinator.STATUS_FAILED, code), ctrl.incognito)
+                    postPausedOrFailedNotification(ctrl.taskId, name, 0L, saved(), isFailed = true, errorCode = code)
+                }
+                return
+            }
+            val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(app, ctrl.taskId, muxed, name, mime, ctrl.incognito)
+            val exported = DownloadCoordinator.exportCompletedPartFile(app, muxed, name, mime)
+            if (exported == null) {
+                ctrl.note(DownloadNetwork.ERR_SAVE)
+                DownloadCoordinator.recordOrUpsert(app, record(DownloadCoordinator.STATUS_FAILED, DownloadNetwork.ERR_SAVE), ctrl.incognito)
+                postPausedOrFailedNotification(ctrl.taskId, name, 0L, saved(), isFailed = true, errorCode = DownloadNetwork.ERR_SAVE)
+                return
+            }
+            dropTemps = true
+            val (finalUri, writtenBytes, cleanName) = exported
+            DownloadCoordinator.recordOrUpsert(
+                app,
+                YuePrefsClient.DownloadRecord(
+                    ctrl.taskId, cleanName, ctrl.url, finalUri.toString(), mime,
+                    writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, false, ctrl.refererUrl, "",
+                    thumbPath = thumbPath
+                ),
+                ctrl.incognito
+            )
+            cancelTaskProgressNotif(ctrl.taskId)
+            DownloadCoordinator.postCompletedNotification(app, ctrl.taskId, cleanName, finalUri, mime, thumbBmp)
+        } catch (e: Exception) {
+            if (!ctrl.cancelRequested) {
+                ctrl.note(DownloadNetwork.fromException(e))
+                DownloadCoordinator.recordOrUpsert(app, record(DownloadCoordinator.STATUS_FAILED, ctrl.error), ctrl.incognito)
+                postPausedOrFailedNotification(ctrl.taskId, name, 0L, saved(), isFailed = true, errorCode = ctrl.error)
+            } else {
+                dropTemps = true
+            }
+        } finally {
+            runCatching { muxed.delete() }
+            if (dropTemps) DownloadCoordinator.clearDashTemps(app, ctrl.taskId)
+            if (!ctrl.waiting && ctrl.runId == myRun) finishTask(ctrl.taskId)
+        }
+    }
+
     private fun executeHlsTask(ctrl: TaskControl) {
         val app = applicationContext
         val tmpPrimary = HlsResumeState.primaryFile(app, ctrl.taskId)
@@ -1132,25 +1251,37 @@ class YueDownloadService : Service() {
             val bufSize = 1024 * 1024
             val buf = ByteBuffer.allocate(bufSize)
             val info = MediaCodec.BufferInfo()
-            for ((ext, outTrack, _) in sources) {
+            for ((ext, outTrack, fmt) in sources) {
+                val isVideo = fmt.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
+                val isAac = fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC
+                val sampleRate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0
                 var lastPtsUs = -1L
+                val adtsClock = AdtsClock()
                 while (true) {
                     buf.clear()
                     val sampleSize = ext.readSampleData(buf, 0)
                     if (sampleSize < 0) break
                     val rawPts = ext.sampleTime
-                    val monoPts = if (rawPts <= lastPtsUs) lastPtsUs + 1L else rawPts
-                    lastPtsUs = monoPts
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = monoPts
                     val sf = ext.sampleFlags
                     @Suppress("DEPRECATION")
                     var mf = 0
                     if ((sf and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) mf = mf or MediaCodec.BUFFER_FLAG_KEY_FRAME
                     if ((sf and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) mf = mf or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
-                    info.flags = mf
-                    muxer.writeSampleData(outTrack, buf, info)
+                    if (isAac && sampleRate > 0 && sampleSize >= 7 && isAdts(buf, 0)) {
+                        // MPEG-TS hands over whole PES packets: several ADTS frames, headers included.
+                        // MP4 needs one raw frame per sample, so split and strip them.
+                        lastPtsUs = writeAdtsFrames(muxer, outTrack, buf, sampleSize, rawPts, sampleRate, lastPtsUs, info, adtsClock)
+                    } else {
+                        // Video keeps its own times (B-frames run backwards in decode order);
+                        // audio is only nudged forward if a stream repeats a time.
+                        val pts = if (!isVideo && rawPts <= lastPtsUs) lastPtsUs + 1L else rawPts
+                        lastPtsUs = maxOf(lastPtsUs, pts)
+                        info.offset = 0
+                        info.size = sampleSize
+                        info.presentationTimeUs = pts
+                        info.flags = mf
+                        muxer.writeSampleData(outTrack, buf, info)
+                    }
                     ext.advance()
                 }
             }
@@ -1160,6 +1291,54 @@ class YueDownloadService : Service() {
             if (muxStarted) runCatching { muxer.stop() }
             runCatching { muxer.release() }
         }
+    }
+
+    private fun isAdts(b: ByteBuffer, at: Int): Boolean =
+        (b.get(at).toInt() and 0xFF) == 0xFF && (b.get(at + 1).toInt() and 0xF6) == 0xF0
+
+    /**
+     * Running time of split AAC frames. Packet times from MPEG-TS are rounded to 90 kHz and land a
+     * little before the frames already counted, which the MP4 writer rejects; so frames are timed
+     * from the first packet at exactly 1024 samples each, and only a real jump in the stream
+     * (over 100 ms either way) takes the packet's own time again.
+     */
+    private class AdtsClock {
+        var baseUs = Long.MIN_VALUE
+        var frames = 0L
+    }
+
+    /** Writes each ADTS frame in [buf] as its own raw AAC sample; returns the last time used. */
+    private fun writeAdtsFrames(
+        muxer: MediaMuxer, track: Int, buf: ByteBuffer, size: Int, packetPtsUs: Long,
+        sampleRate: Int, lastPts: Long, info: MediaCodec.BufferInfo, clock: AdtsClock
+    ): Long {
+        fun timeOf(frames: Long) = clock.baseUs + (frames * 1024L * 1_000_000L + sampleRate / 2) / sampleRate
+        if (clock.baseUs == Long.MIN_VALUE || kotlin.math.abs(packetPtsUs - timeOf(clock.frames)) > 100_000L) {
+            clock.baseUs = packetPtsUs
+            clock.frames = 0L
+        }
+        var pos = 0
+        var last = lastPts
+        while (pos + 7 <= size && isAdts(buf, pos)) {
+            val b3 = buf.get(pos + 3).toInt() and 0xFF
+            val b4 = buf.get(pos + 4).toInt() and 0xFF
+            val b5 = buf.get(pos + 5).toInt() and 0xFF
+            val b6 = buf.get(pos + 6).toInt() and 0xFF
+            val frameLen = ((b3 and 0x03) shl 11) or (b4 shl 3) or ((b5 and 0xE0) shr 5)
+            val header = if ((buf.get(pos + 1).toInt() and 0x01) == 0) 9 else 7
+            if (frameLen <= header || pos + frameLen > size) break
+            val pts = timeOf(clock.frames)
+            val t = if (pts <= last) last + 1L else pts
+            info.offset = pos + header
+            info.size = frameLen - header
+            info.presentationTimeUs = t
+            info.flags = MediaCodec.BUFFER_FLAG_KEY_FRAME
+            muxer.writeSampleData(track, buf, info)
+            last = t
+            clock.frames += (b6 and 0x03) + 1
+            pos += frameLen
+        }
+        return last
     }
 
     private fun reportProgressTick(
