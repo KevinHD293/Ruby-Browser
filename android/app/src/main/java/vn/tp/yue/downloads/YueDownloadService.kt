@@ -234,8 +234,11 @@ class YueDownloadService : Service() {
             }
 
             if (totalBytes > 0L) {
+                // The finished .part is copied into Downloads, so both copies exist for a moment.
+                val alreadyHave = currentDownloadedBytes(partFile, savedSegments).coerceIn(0L, totalBytes)
+                val need = (totalBytes - alreadyHave) + totalBytes + 16L * 1024L * 1024L
                 val avail = runCatching { StatFs(partFile.parentFile!!.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
-                if (avail < totalBytes + (totalBytes / 4L) + 4L * 1024L * 1024L) {
+                if (avail < need) {
                     throw IOException(getString(R.string.download_no_space))
                 }
             }
@@ -243,18 +246,27 @@ class YueDownloadService : Service() {
             val maxThreads = YuePrefsClient.getInt(applicationContext, YuePrefsClient.KEY_DOWNLOAD_THREADS, 4).coerceIn(1, 8)
             var activeSegs: List<SegState>? = savedSegments
             var success = false
+            var rangedProgressKept = false
 
             if (acceptRanges && totalBytes >= MULTI_THRESHOLD_BYTES && (maxThreads > 1 || savedSegments != null)) {
                 val segs = savedSegments ?: buildInitialSegments(totalBytes, maxThreads)
                 activeSegs = segs
                 success = runMultiSegmentDownload(ctrl, resolvedUrl, finalName, finalMime, partFile, metaFile, totalBytes, etag, ua, segs)
                 if (!success && !ctrl.cancelFlag.get()) {
-                    // Remove sparse pre-allocated multi-segment file so single-stream fallback never mistakes zero-holes for completed data
-                    cleanupPartFiles(partFile)
+                    if (currentDownloadedBytes(partFile, segs) > 0L) {
+                        // Ranges work but the network kept dropping: keep the segments so Retry resumes
+                        // where it stopped instead of starting a large file again from zero.
+                        rangedProgressKept = true
+                    } else {
+                        // Ranges never worked: remove the sparse pre-allocated file so the single-stream
+                        // fallback never mistakes zero holes for data.
+                        cleanupPartFiles(partFile)
+                        activeSegs = null
+                    }
                 }
             }
 
-            if (!success && !ctrl.cancelFlag.get()) {
+            if (!success && !rangedProgressKept && !ctrl.cancelFlag.get()) {
                 // Clean fallback to reliable single HTTP stream (supports Range resume too)
                 success = runSingleStreamDownload(ctrl, resolvedUrl, finalName, finalMime, partFile, metaFile, totalBytes, acceptRanges, etag, ua)
             }
@@ -303,11 +315,11 @@ class YueDownloadService : Service() {
                 applicationContext,
                 YuePrefsClient.DownloadRecord(
                     ctrl.taskId, finalName, ctrl.url, "", finalMime,
-                    totalBytes, partFile.length(), DownloadCoordinator.STATUS_FAILED, false, ctrl.refererUrl, partFile.absolutePath
+                    totalBytes, currentDownloadedBytes(partFile, activeSegs), DownloadCoordinator.STATUS_FAILED, false, ctrl.refererUrl, partFile.absolutePath
                 ),
                 ctrl.incognito
             )
-            postPausedOrFailedNotification(ctrl.taskId, finalName, totalBytes, partFile.length(), isFailed = true)
+            postPausedOrFailedNotification(ctrl.taskId, finalName, totalBytes, currentDownloadedBytes(partFile, activeSegs), isFailed = true)
         } catch (_: Exception) {
             if (!ctrl.cancelRequested && !ctrl.pauseRequested) {
                 DownloadCoordinator.recordOrUpsert(
@@ -358,16 +370,18 @@ class YueDownloadService : Service() {
                         try {
                             var ok = false
                             var attempt = 0
-                            while (attempt < 3 && !ok && !ctrl.cancelFlag.get()) {
+                            var rounds = 0
+                            while (attempt < MAX_ATTEMPTS && rounds < MAX_ROUNDS && !ok && !ctrl.cancelFlag.get()) {
                                 attempt++
+                                rounds++
+                                val before = seg.cur
                                 ok = downloadSegmentIntoChannel(
                                     ctrl, urlStr, ua, etag, seg, segments, channel, totalBytes,
                                     doneSum, lastSpeedSampleBytes, lastSpeedSampleMs, lastSpeedBps,
                                     lastMetaWriteMs, metaLock, metaFile, filename, mime
                                 )
-                                if (!ok && !ctrl.cancelFlag.get()) {
-                                    try { Thread.sleep(450L * attempt) } catch (_: InterruptedException) {}
-                                }
+                                if (!ok && seg.cur > before) attempt = 0
+                                if (!ok && !ctrl.cancelFlag.get()) backoff(ctrl, attempt)
                             }
                             if (!ok && !ctrl.cancelFlag.get()) failures.incrementAndGet()
                         } finally {
@@ -463,6 +477,34 @@ class YueDownloadService : Service() {
         ua: String
     ): Boolean {
         if (metaFile.exists()) metaFile.delete()
+        if (knownTotal > 0L && canResume && partFile.exists() && partFile.length() >= knownTotal) {
+            return true
+        }
+        var attempt = 0
+        var rounds = 0
+        while (!ctrl.cancelFlag.get() && attempt < MAX_ATTEMPTS && rounds < MAX_ROUNDS) {
+            attempt++
+            rounds++
+            val before = if (partFile.exists()) partFile.length() else 0L
+            if (singleStreamOnce(ctrl, urlStr, filename, mime, partFile, knownTotal, canResume, etag, ua)) return true
+            // Without ranges a retry starts again from zero, so progress only counts when it is kept.
+            if (canResume && partFile.length() > before) attempt = 0
+            if (!ctrl.cancelFlag.get()) backoff(ctrl, attempt)
+        }
+        return false
+    }
+
+    private fun singleStreamOnce(
+        ctrl: TaskControl,
+        urlStr: String,
+        filename: String,
+        mime: String,
+        partFile: File,
+        knownTotal: Long,
+        canResume: Boolean,
+        etag: String,
+        ua: String
+    ): Boolean {
         var existing = if (canResume && partFile.exists()) partFile.length() else 0L
         if (knownTotal > 0L && existing >= knownTotal) {
             return true
@@ -920,6 +962,7 @@ class YueDownloadService : Service() {
         isFailed: Boolean
     ) {
         cancelTaskProgressNotif(taskId)
+        if (isFailed) DownloadCoordinator.showFailedToast(this, filename)
         val pct = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
         val statusText = if (isFailed) {
             getString(R.string.download_failed)
@@ -1113,7 +1156,7 @@ class YueDownloadService : Service() {
                 }
                 if (!rangeHeader.isNullOrEmpty()) {
                     setRequestProperty("Range", rangeHeader)
-                    if (ifRange.isNotEmpty()) setRequestProperty("If-Range", ifRange)
+                    if (ifRange.isNotEmpty() && !ifRange.startsWith("W/")) setRequestProperty("If-Range", ifRange)
                 }
             }
             val code = try { conn.responseCode } catch (_: Exception) {
@@ -1197,6 +1240,14 @@ class YueDownloadService : Service() {
 
     private fun cleanupPartFiles(partFile: File) = cleanupPartFilesStatic(partFile)
 
+    /** Waits 1, 2, 4, 8, 15 s between tries; returns at once when the task is paused or cancelled. */
+    private fun backoff(ctrl: TaskControl, attempt: Int) {
+        val until = System.currentTimeMillis() + (1_000L shl (attempt - 1).coerceIn(0, 4)).coerceAtMost(15_000L)
+        while (!ctrl.cancelFlag.get() && System.currentTimeMillis() < until) {
+            try { Thread.sleep(200L) } catch (_: InterruptedException) { return }
+        }
+    }
+
     companion object {
         private const val CH_PROGRESS = "yue_downloads"
         private const val CH_COMPLETE = "yue_downloads_done"
@@ -1205,6 +1256,11 @@ class YueDownloadService : Service() {
         const val NOTIF_STATE_BASE = 9300
         private const val NOTIF_COMPLETE_BASE = 9200
         private const val MULTI_THRESHOLD_BYTES = 2L * 1024L * 1024L
+        /** Failed tries in a row before giving up; a try that saved data resets the count. */
+        private const val MAX_ATTEMPTS = 6
+        /** Hard cap on tries for one segment or stream, so a link that trickles cannot loop forever. */
+        private const val MAX_ROUNDS = 60
+
 
         const val ACTION_START = "vn.tp.yue.downloads.START"
         const val ACTION_PAUSE = "vn.tp.yue.downloads.PAUSE"
