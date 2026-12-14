@@ -139,6 +139,26 @@ python3 -B scripts/verify_yue_apk.py
 
 ---
 
+## Nhật ký thay đổi — `v1.0.8`
+
+Xem video toàn màn hình thật sự: tự xoay theo video, phủ kín cả vùng camera và thanh trạng thái, thêm bộ điều khiển nhanh như các trình duyệt xem video quen thuộc.
+
+- **Toàn màn hình thật sự:**
+  - Video ngang tự xoay ngang, video dọc giữ dọc, kể cả khi đang khóa xoay màn hình. Thoát ra là trở lại hướng cũ.
+  - Video phủ kín cả vùng tai thỏ / camera đục lỗ và thanh trạng thái (Android 9 đến 14), không còn dải trắng hay viền thừa.
+  - Có thể tắt tự xoay trong **Cài đặt → Cử chỉ → Tự xoay khi xem video toàn màn hình**. Máy tính bảng và chế độ chia đôi màn hình không bị ép xoay.
+- **Bộ điều khiển trên video** (chạm vào video để hiện, tự ẩn sau 3 giây):
+  - **Tốc độ** 0.5x đến 2x, **Xoay màn hình**, **Hình trong hình (PiP)**, **Tải video** (khi trang có video tải được).
+  - **Khóa màn hình** để không chạm nhầm khi xem.
+  - **Nhấn giữ** để xem nhanh 2x, thả tay trở về tốc độ cũ.
+  - **Chụm hai ngón** để phóng video lấp đầy màn hình, chụm vào để trở về vừa khung.
+  - Vẫn giữ vuốt chỉnh độ sáng, âm lượng và tua như trước.
+- **Sửa lỗi:**
+  - Xoay máy khi đang xem toàn màn hình làm trang tải lại sang chế độ máy tính và thoát video.
+  - Độ sáng chỉnh trong lúc xem video không trở lại bình thường sau khi thoát toàn màn hình.
+
+---
+
 ## Nhật ký thay đổi — `v1.0.7`
 
 Giọng đọc Microsoft miễn phí cho Yue Voice, Yue EQ hiểu thiết bị âm thanh đang dùng, và hiệu ứng chuyển động mượt trên toàn ứng dụng.
