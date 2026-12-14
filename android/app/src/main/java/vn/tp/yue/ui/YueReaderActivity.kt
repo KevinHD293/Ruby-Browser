@@ -57,7 +57,8 @@ class YueReaderActivity : Activity() {
         val filePayload = intent?.getStringExtra(EXTRA_PAYLOAD_FILE)?.let { path ->
             val f = java.io.File(path)
             val txt = runCatching { if (f.isFile) f.readText(Charsets.UTF_8) else "" }.getOrDefault("")
-            runCatching { f.delete() }
+            // Read-later copies stay on disk; one-off hand-over files are removed after reading.
+            if (intent?.getBooleanExtra(EXTRA_KEEP_PAYLOAD, false) != true) runCatching { f.delete() }
             txt
         }
         parsePayload(filePayload?.takeIf { it.isNotEmpty() } ?: pendingArticleJson)
@@ -480,6 +481,7 @@ class YueReaderActivity : Activity() {
         const val EXTRA_URL = "url"
         const val EXTRA_INCOGNITO = "incognito"
         const val EXTRA_PAYLOAD_FILE = "payload_file"
+        const val EXTRA_KEEP_PAYLOAD = "keep_payload"
         var pendingArticleJson: String = ""
     }
 }

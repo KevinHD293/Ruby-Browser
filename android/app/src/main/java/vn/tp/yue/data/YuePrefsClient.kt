@@ -143,7 +143,15 @@ object YuePrefsClient {
     )
 
     data class HistoryEntry(val url: String, val title: String, val visitedMs: Long)
-    data class BookmarkEntry(val url: String, val title: String)
+    data class BookmarkEntry(
+        val url: String,
+        val title: String,
+        val folder: String = "",
+        val favorite: Boolean = false,
+        val readLater: Boolean = false,
+        /** Saved readable copy for offline reading; blank when there is none. */
+        val offlinePath: String = ""
+    )
     data class ShortcutEntry(val id: Long, val title: String, val url: String)
     data class SavedTabsState(val urls: List<String>, val titles: List<String>, val activeIndex: Int)
     data class SubscriptionEntry(
@@ -366,6 +374,10 @@ object YuePrefsClient {
 
     fun clearHistory(ctx: Context) {
         call(ctx, YueDataProvider.METHOD_CLEAR_HISTORY)
+        // Site icons are a trace of visited sites too; keep only those of bookmarks and shortcuts.
+        runCatching {
+            YueFavicons.pruneExcept(ctx, loadBookmarks(ctx).map { it.url } + loadShortcuts(ctx).map { it.url })
+        }
     }
 
     fun deleteHistoryItem(ctx: Context, url: String, visitedMs: Long) {
@@ -376,13 +388,48 @@ object YuePrefsClient {
         call(ctx, YueDataProvider.METHOD_DELETE_HISTORY_ITEM, null, b)
     }
 
-    fun saveBookmark(ctx: Context, oldUrl: String, url: String, title: String) {
+    fun saveBookmark(ctx: Context, oldUrl: String, url: String, title: String, folder: String? = null, favorite: Boolean = false) {
         val b = Bundle().apply {
             putString("old_url", oldUrl)
             putString("url", url)
             putString("title", title)
+            if (folder != null) putString("folder", folder)
+            if (favorite) putBoolean("favorite", true)
         }
         call(ctx, YueDataProvider.METHOD_SAVE_BOOKMARK, null, b)
+    }
+
+    /** Changes only the given fields of a bookmark; null leaves a field as it is. */
+    fun setBookmarkMeta(
+        ctx: Context, url: String, folder: String? = null, favorite: Boolean? = null,
+        readLater: Boolean? = null, offlinePath: String? = null
+    ) {
+        val b = Bundle().apply {
+            putString("url", url)
+            if (folder != null) putString("folder", folder)
+            if (favorite != null) putBoolean("favorite", favorite)
+            if (readLater != null) putBoolean("read_later", readLater)
+            if (offlinePath != null) putString("offline_path", offlinePath)
+        }
+        call(ctx, YueDataProvider.METHOD_SET_BOOKMARK_META, null, b)
+    }
+
+    fun reorderBookmarks(ctx: Context, urls: List<String>) {
+        call(ctx, YueDataProvider.METHOD_REORDER_BOOKMARKS, null, Bundle().apply { putStringArrayList("urls", ArrayList(urls)) })
+    }
+
+    fun loadBookmarkFolders(ctx: Context): List<String> =
+        call(ctx, YueDataProvider.METHOD_LOAD_BOOKMARK_FOLDERS)?.getStringArrayList("names").orEmpty()
+
+    fun saveBookmarkFolder(ctx: Context, oldName: String, name: String) {
+        call(ctx, YueDataProvider.METHOD_SAVE_BOOKMARK_FOLDER, null, Bundle().apply {
+            putString("old", oldName)
+            putString("name", name)
+        })
+    }
+
+    fun deleteBookmarkFolder(ctx: Context, name: String) {
+        call(ctx, YueDataProvider.METHOD_DELETE_BOOKMARK_FOLDER, null, Bundle().apply { putString("name", name) })
     }
 
     fun deleteBookmark(ctx: Context, url: String) {
@@ -404,7 +451,16 @@ object YuePrefsClient {
         val b = call(ctx, YueDataProvider.METHOD_LOAD_BOOKMARKS) ?: return emptyList()
         val urls = b.getStringArrayList("urls") ?: return emptyList()
         val titles = b.getStringArrayList("titles") ?: return emptyList()
-        return urls.indices.map { i -> BookmarkEntry(urls[i], titles.getOrElse(i) { urls[i] }) }
+        val folders = b.getStringArrayList("folders").orEmpty()
+        val flags = b.getIntegerArrayList("flags").orEmpty()
+        val offline = b.getStringArrayList("offline").orEmpty()
+        return urls.indices.map { i ->
+            val f = flags.getOrElse(i) { 0 }
+            BookmarkEntry(
+                urls[i], titles.getOrElse(i) { urls[i] }, folders.getOrElse(i) { "" },
+                favorite = (f and 1) != 0, readLater = (f and 2) != 0, offlinePath = offline.getOrElse(i) { "" }
+            )
+        }
     }
 
     fun loadShortcuts(ctx: Context): List<ShortcutEntry> {

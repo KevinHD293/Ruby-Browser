@@ -31,6 +31,9 @@ object YueBackupManager {
             bmArr.put(JSONObject().apply {
                 put("url", bm.url)
                 put("title", bm.title)
+                if (bm.folder.isNotEmpty()) put("folder", bm.folder)
+                if (bm.favorite) put("favorite", true)
+                if (bm.readLater) put("readLater", true)
             })
         }
         root.put("bookmarks", bmArr)
@@ -129,7 +132,13 @@ object YueBackupManager {
                     val o = bmArr.optJSONObject(i) ?: continue
                     val u = o.optString("url", "")
                     if (u.startsWith("http://") || u.startsWith("https://")) {
-                        YuePrefsClient.saveBookmark(ctx, u, u, o.optString("title", u))
+                        YuePrefsClient.saveBookmark(
+                            ctx, u, u, o.optString("title", u),
+                            folder = o.optString("folder", "").takeIf { it.isNotEmpty() },
+                            favorite = o.optBoolean("favorite", false)
+                        )
+                        if (o.optBoolean("favorite", false)) YuePrefsClient.setBookmarkMeta(ctx, u, favorite = true)
+                        if (o.optBoolean("readLater", false)) YuePrefsClient.setBookmarkMeta(ctx, u, readLater = true)
                         count++
                     }
                 }
@@ -244,16 +253,36 @@ object YueBackupManager {
         }.getOrDefault(false to 0)
     }
 
+    /**
+     * Netscape bookmark file, the format every browser reads. Favorites go in the toolbar folder
+     * (Chrome's "Bookmarks bar"), each Yue folder becomes an H3 folder.
+     */
     fun exportBookmarksHtml(ctx: Context, uri: Uri): Boolean = runCatching {
         val list = YuePrefsClient.loadBookmarks(ctx)
         val html = buildString {
             append("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n")
             append("<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n")
             append("<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n")
-            for (bm in list) {
-                append("    <DT><A HREF=\"").append(escapeHtml(bm.url)).append("\">")
+            fun link(bm: YuePrefsClient.BookmarkEntry, indent: String) {
+                append(indent).append("<DT><A HREF=\"").append(escapeHtml(bm.url)).append("\">")
                 append(escapeHtml(bm.title.ifBlank { bm.url })).append("</A>\n")
             }
+            fun group(items: List<YuePrefsClient.BookmarkEntry>, indent: String) {
+                for ((folder, inFolder) in items.filter { it.folder.isNotEmpty() }.groupBy { it.folder }) {
+                    append(indent).append("<DT><H3>").append(escapeHtml(folder)).append("</H3>\n")
+                    append(indent).append("<DL><p>\n")
+                    inFolder.forEach { link(it, "$indent    ") }
+                    append(indent).append("</DL><p>\n")
+                }
+                items.filter { it.folder.isEmpty() }.forEach { link(it, indent) }
+            }
+            val favs = list.filter { it.favorite }
+            if (favs.isNotEmpty()) {
+                append("    <DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">Favorites</H3>\n    <DL><p>\n")
+                group(favs, "        ")
+                append("    </DL><p>\n")
+            }
+            group(list.filter { !it.favorite }, "    ")
             append("</DL><p>\n")
         }
         ctx.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(html) }
@@ -261,19 +290,48 @@ object YueBackupManager {
         true
     }.getOrDefault(false)
 
+    /**
+     * Reads Chrome, Firefox, Edge and Yue bookmark files. Links in the toolbar folder become
+     * favorites; a link takes the name of the closest folder around it (Yue folders are flat).
+     */
     fun importBookmarksHtml(ctx: Context, uri: Uri): Int {
         val raw = runCatching {
             ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
         }.getOrDefault("")
         if (raw.isBlank()) return 0
-        val regex = Regex("<A\\s+[^>]*HREF\\s*=\\s*\"([^\"]+)\"[^>]*>(.*?)</A>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        val token = Regex(
+            "<H3([^>]*)>(.*?)</H3>|<A\\s+([^>]*)>(.*?)</A>|<DL\\b[^>]*>|</DL\\s*>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        val hrefRe = Regex("HREF\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+        data class Level(val name: String, val toolbar: Boolean)
+        val stack = ArrayList<Level?>()
+        var pending: Level? = null
         var imported = 0
-        for (m in regex.findAll(raw)) {
-            val href = unescapeHtml(m.groupValues[1].trim())
-            val title = unescapeHtml(m.groupValues[2].replace(Regex("<[^>]+>"), "").trim())
-            if (href.startsWith("http://") || href.startsWith("https://")) {
-                YuePrefsClient.saveBookmark(ctx, href, href, title.ifBlank { href })
-                imported++
+        for (m in token.findAll(raw)) {
+            val t = m.value
+            when {
+                t.startsWith("<H3", ignoreCase = true) -> {
+                    val attrs = m.groupValues[1]
+                    val name = unescapeHtml(m.groupValues[2].replace(Regex("<[^>]+>"), "").trim())
+                    pending = Level(name, attrs.contains("PERSONAL_TOOLBAR_FOLDER", ignoreCase = true))
+                }
+                t.startsWith("<DL", ignoreCase = true) -> {
+                    stack.add(pending)
+                    pending = null
+                }
+                t.startsWith("</DL", ignoreCase = true) -> if (stack.isNotEmpty()) stack.removeAt(stack.size - 1)
+                else -> {
+                    val href = unescapeHtml(hrefRe.find(m.groupValues[3])?.groupValues?.get(1)?.trim().orEmpty())
+                    if (!href.startsWith("http://") && !href.startsWith("https://")) continue
+                    val title = unescapeHtml(m.groupValues[4].replace(Regex("<[^>]+>"), "").trim())
+                    val levels = stack.filterNotNull()
+                    val favorite = levels.any { it.toolbar }
+                    val folder = levels.lastOrNull { !it.toolbar }?.name.orEmpty()
+                    YuePrefsClient.saveBookmark(ctx, href, href, title.ifBlank { href }, folder = folder.ifEmpty { null }, favorite = favorite)
+                    if (favorite) YuePrefsClient.setBookmarkMeta(ctx, href, favorite = true)
+                    imported++
+                }
             }
         }
         return imported
