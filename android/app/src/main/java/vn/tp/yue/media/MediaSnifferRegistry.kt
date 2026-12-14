@@ -26,7 +26,9 @@ class MediaSnifferRegistry {
         val width: Int = 0,
         val height: Int = 0,
         val durationSec: Double = 0.0,
-        val contentType: String = ""
+        val contentType: String = "",
+        /** Separate audio track to merge in (DASH pages such as Bilibili); blank for whole files. */
+        val audioUrl: String = ""
     )
 
     /** Cover and title of the page itself, the fallback for links that came without their own. */
@@ -95,6 +97,32 @@ class MediaSnifferRegistry {
                 height = height,
                 durationSec = durationSec,
                 contentType = contentType
+            )
+            while (map.size > MAX_PER_TAB) {
+                val oldestKey = map.entries.firstOrNull()?.key ?: break
+                map.remove(oldestKey)
+            }
+        }
+        onChangedListener?.invoke(tabId)
+        return true
+    }
+
+    /**
+     * A video stream the page listed with its own audio track ([audioUrl]). Such links (.m4s)
+     * are not whole files to the link classifier, so they are recorded as they are.
+     */
+    fun recordDash(
+        tabId: Int, pageUrl: String, url: String, audioUrl: String,
+        title: String, width: Int, height: Int, durationSec: Double
+    ): Boolean {
+        val map = byTab.computeIfAbsent(tabId) { LinkedHashMap() }
+        synchronized(map) {
+            if (map.containsKey(url)) return false
+            val base = vn.tp.yue.downloads.DownloadCoordinator.sanitizeFileName(title.ifBlank { "video_${height}p" }.take(90))
+            map[url] = MediaItem(
+                url = url, category = 1, badge = "MP4", priority = 95, filename = "$base.mp4",
+                pageUrl = pageUrl, isHls = false, title = title, width = width, height = height,
+                durationSec = durationSec, contentType = "video/mp4", audioUrl = audioUrl
             )
             while (map.size > MAX_PER_TAB) {
                 val oldestKey = map.entries.firstOrNull()?.key ?: break

@@ -4028,7 +4028,11 @@ open class YueBrowserActivity : Activity() {
                     })
                 }
                 override fun onDownload(item: MediaSnifferRegistry.MediaItem) {
-                    if (item.isHls) {
+                    if (item.audioUrl.isNotEmpty()) {
+                        DownloadCoordinator.startDashDownload(
+                            this@YueBrowserActivity, item.url, item.audioUrl, item.filename, item.pageUrl, isIncognito, item.thumbUrl
+                        )
+                    } else if (item.isHls) {
                         promptAndStartHlsDownload(item.url, item.filename, item.pageUrl, item.thumbUrl)
                     } else {
                         DownloadCoordinator.startDirectDownload(this@YueBrowserActivity, item.url, item.filename, item.pageUrl, "*/*", isIncognito, item.thumbUrl)

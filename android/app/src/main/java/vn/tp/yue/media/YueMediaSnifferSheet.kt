@@ -337,7 +337,8 @@ object YueMediaSnifferSheet {
                 callbacks.onDownload(prepared(v))
             }
         }
-        if (item.category == 1 || item.category == 2) {
+        // A video with a separate audio track would play silent: offer it for download only.
+        if ((item.category == 1 || item.category == 2) && item.audioUrl.isEmpty()) {
             btnRow.addView(smallBtn(YueIcons.PLAY, act.getString(R.string.media_play), false) {
                 if (item.badge == "DASH") {
                     YueToast.show(act, act.getString(R.string.media_dash_download_only))

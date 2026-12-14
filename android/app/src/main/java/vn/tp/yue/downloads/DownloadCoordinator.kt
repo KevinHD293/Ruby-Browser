@@ -199,6 +199,62 @@ object DownloadCoordinator {
         YueToast.show(ctx, ctx.getString(R.string.download_toast_started, safeName), YueToast.Kind.DOWNLOAD)
     }
 
+    /** A video with its separate audio track (DASH): both are fetched and merged into one MP4. */
+    fun startDashDownload(
+        ctx: Context,
+        videoUrl: String,
+        audioUrl: String,
+        filename: String,
+        refererUrl: String,
+        incognito: Boolean,
+        thumbUrl: String = ""
+    ) {
+        val appCtx = ctx.applicationContext
+        val taskId = nextTaskId()
+        val name = sanitizeFileName(filename.substringBeforeLast('.').ifBlank { "yue_video" } + ".mp4")
+        saveDashAudio(appCtx, taskId, audioUrl)
+        recordOrUpsert(
+            appCtx,
+            YuePrefsClient.DownloadRecord(
+                externalId = taskId, filename = name, url = videoUrl, localUri = "", mimeType = "video/mp4",
+                totalBytes = 0L, downloadedBytes = 0L, status = STATUS_QUEUED, isHls = false,
+                refererUrl = refererUrl, partPath = "", thumbUrl = thumbUrl
+            ),
+            incognito
+        )
+        launchServiceIntent(
+            appCtx,
+            Intent(appCtx, YueDownloadService::class.java).apply {
+                action = YueDownloadService.ACTION_START
+                putExtra(YueDownloadService.EXTRA_TASK_ID, taskId)
+                putExtra(YueDownloadService.EXTRA_URL, videoUrl)
+                putExtra(YueDownloadService.EXTRA_FILENAME, name)
+                putExtra(YueDownloadService.EXTRA_REFERER, refererUrl)
+                putExtra(YueDownloadService.EXTRA_MIME, "video/mp4")
+                putExtra(YueDownloadService.EXTRA_INCOGNITO, incognito)
+                putExtra(YueDownloadService.EXTRA_IS_HLS, false)
+                putExtra(YueDownloadService.EXTRA_AUDIO_URL, audioUrl)
+            }
+        )
+        YueToast.show(ctx, ctx.getString(R.string.download_toast_started, name), YueToast.Kind.DOWNLOAD)
+    }
+
+    private fun dashAudioFile(ctx: Context, taskId: Long) = File(partDir(ctx), "dash_$taskId.audio")
+
+    /** Remembers a DASH download's audio link so Retry merges it again. */
+    fun saveDashAudio(ctx: Context, taskId: Long, audioUrl: String) {
+        runCatching { dashAudioFile(ctx, taskId).writeText(audioUrl, Charsets.UTF_8) }
+    }
+
+    fun dashAudioFor(ctx: Context, taskId: Long): String =
+        runCatching { dashAudioFile(ctx, taskId).takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim() }.getOrNull().orEmpty()
+
+    fun clearDashTemps(ctx: Context, taskId: Long) {
+        val dir = partDir(ctx)
+        for (n in listOf("_v.part", "_a.part", "_v.part.meta", "_a.part.meta", "_mux.mp4")) runCatching { File(dir, "dash_$taskId$n").delete() }
+        runCatching { dashAudioFile(ctx, taskId).delete() }
+    }
+
     fun startHlsDownload(
         ctx: Context,
         playlistUrl: String,
@@ -314,6 +370,29 @@ object DownloadCoordinator {
             )
             return
         }
+        val dashAudio = dashAudioFor(appCtx, rec.externalId)
+        if (dashAudio.isNotEmpty()) {
+            if (DownloadNetwork.base(rec.errorCode) == DownloadNetwork.ERR_CHANGED) {
+                clearDashTemps(appCtx, rec.externalId)
+                saveDashAudio(appCtx, rec.externalId, dashAudio)
+            }
+            recordOrUpsert(appCtx, rec.copy(status = STATUS_QUEUED, errorCode = 0), effectiveIncognito)
+            launchServiceIntent(
+                appCtx,
+                Intent(appCtx, YueDownloadService::class.java).apply {
+                    action = YueDownloadService.ACTION_START
+                    putExtra(YueDownloadService.EXTRA_TASK_ID, rec.externalId)
+                    putExtra(YueDownloadService.EXTRA_URL, rec.url)
+                    putExtra(YueDownloadService.EXTRA_FILENAME, rec.filename)
+                    putExtra(YueDownloadService.EXTRA_REFERER, rec.refererUrl)
+                    putExtra(YueDownloadService.EXTRA_MIME, rec.mimeType)
+                    putExtra(YueDownloadService.EXTRA_INCOGNITO, effectiveIncognito)
+                    putExtra(YueDownloadService.EXTRA_IS_HLS, false)
+                    putExtra(YueDownloadService.EXTRA_AUDIO_URL, dashAudio)
+                }
+            )
+            return
+        }
         val partFile = File(rec.partPath.ifEmpty { File(partDir(appCtx), "dl_${rec.externalId}.part").absolutePath })
         if (DownloadNetwork.base(rec.errorCode) == DownloadNetwork.ERR_CHANGED) {
             // The server's copy changed: the saved part belongs to the old file.
@@ -361,6 +440,7 @@ object DownloadCoordinator {
             YueDownloadService.cleanupPartFilesStatic(appCtx, File(rec.partPath))
         }
         if (rec.isHls) HlsResumeState.clear(appCtx, rec.externalId)
+        clearDashTemps(appCtx, rec.externalId)
         removeLiveProgress(rec.externalId)
         deleteRecord(appCtx, rec.externalId)
     }

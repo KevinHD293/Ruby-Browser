@@ -269,7 +269,16 @@ class BackgroundMediaController(
                     if (isMainFrame) {
                         snifferRegistry.setPageMeta(tab.id, obj.optString("pageThumb", "").take(2048), obj.optString("pageTitle", "").take(200))
                     }
-                    val added = snifferRegistry.record(
+                    val audioUrl = obj.optString("audio", "").take(4096)
+                    val added = if (obj.optInt("dash", 0) == 1 && audioUrl.startsWith("http") && url.startsWith("http")) {
+                        snifferRegistry.recordDash(
+                            tabId = tab.id, pageUrl = tab.url, url = url, audioUrl = audioUrl,
+                            title = obj.optString("title", "").take(200),
+                            width = obj.optInt("w", 0).coerceIn(0, 16384),
+                            height = obj.optInt("h", 0).coerceIn(0, 16384),
+                            durationSec = obj.optDouble("dur", 0.0).takeIf { it.isFinite() && it > 0 && it < 360_000 } ?: 0.0
+                        )
+                    } else snifferRegistry.record(
                         tabId = tab.id,
                         pageUrl = tab.url,
                         url = url,

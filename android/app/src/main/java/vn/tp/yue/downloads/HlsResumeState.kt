@@ -84,9 +84,10 @@ class HlsResumeState private constructor(private val file: File) {
             }
         }
 
-        /** Temp files of HLS downloads no record points at any more. */
+        /** Temp files of HLS and DASH downloads no record points at any more. */
         fun pruneOrphans(ctx: Context, liveIds: Set<Long>) {
-            val re = Regex("^hls_(-?\\d+)(_v\\.tmp|_a\\.tmp|_mux\\.mp4|\\.state)$")
+            // DASH downloads keep their two tracks the same way (dash_<id>_v.part, ...).
+            val re = Regex("^(?:hls|dash)_(-?\\d+)(_v\\.tmp|_a\\.tmp|_mux\\.mp4|\\.state|_v\\.part|_a\\.part|_v\\.part\\.meta|_a\\.part\\.meta|\\.audio)$")
             DownloadCoordinator.partDir(ctx).listFiles()?.forEach { f ->
                 val id = re.find(f.name)?.groupValues?.get(1)?.toLongOrNull() ?: return@forEach
                 if (id !in liveIds) runCatching { f.delete() }
