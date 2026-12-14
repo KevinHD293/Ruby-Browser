@@ -465,6 +465,9 @@ object YueTheme {
 
     fun isWideScreen(ctx: Context): Boolean = screenWidthDp(ctx) >= 600
 
+    /** Tablet or unfolded foldable, whatever the orientation: a phone turned sideways is not one. */
+    fun isLargeDevice(ctx: Context): Boolean = ctx.resources.configuration.smallestScreenWidthDp >= 600
+
     fun isExpandedScreen(ctx: Context): Boolean = screenWidthDp(ctx) >= 840
 
     fun responsiveWidthPx(ctx: Context, maxDp: Float): Int {

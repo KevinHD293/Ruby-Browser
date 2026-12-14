@@ -2689,7 +2689,7 @@ open class YueBrowserActivity : Activity() {
             2 -> false
             else -> manualOverride
                 ?: (YuePrefsClient.getBool(this, YuePrefsClient.KEY_GLOBAL_DESKTOP_DEFAULT, false)
-                    || (YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_DESKTOP_WIDE, true) && YueTheme.isWideScreen(this)))
+                    || (YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_DESKTOP_WIDE, true) && YueTheme.isLargeDevice(this)))
         }
     }
 
