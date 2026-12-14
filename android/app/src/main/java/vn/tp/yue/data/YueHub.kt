@@ -5,7 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Yue Hub, the Cloudflare worker that serves the store catalog, quick-fix rules and encrypted backups. */
+/** Yue Hub, the Cloudflare worker that serves the store catalog and quick-fix rules. */
 object YueHub {
     const val BASE_URL = "https://yue-hub-worker.tichphong.workers.dev"
 

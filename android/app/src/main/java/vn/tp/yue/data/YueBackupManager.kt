@@ -15,30 +15,13 @@ import vn.tp.yue.userscripts.YueUserscriptEngine
  */
 object YueBackupManager {
 
-    /** Never written into a backup, never read back from one: the cloud key stays on this phone. */
-    private val PRIVATE_KEYS = setOf(
-        YuePrefsClient.KEY_CLOUD_SYNC_KEY,
-        YuePrefsClient.KEY_CLOUD_SYNC_ENABLED,
-        YuePrefsClient.KEY_CLOUD_SYNC_LAST_MS
-    )
-
     fun exportBackupJson(ctx: Context, uri: Uri): Boolean = runCatching {
-        val root = buildBackupRoot(ctx)
-        ctx.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { w ->
-            w.write(root.toString(2))
-        } ?: return@runCatching false
-        true
-    }.getOrDefault(false)
-
-    /** Everything a backup holds: settings, bookmarks, shortcuts, site settings, lists, extensions. */
-    fun buildBackupRoot(ctx: Context): JSONObject {
         val root = JSONObject()
         root.put("format", "yue_backup_v1")
         root.put("exported_ms", System.currentTimeMillis())
 
         val settingsObj = JSONObject()
         for ((k, v) in YuePrefsClient.getAllSettings(ctx)) {
-            if (k in PRIVATE_KEYS) continue
             settingsObj.put(k, v)
         }
         root.put("settings", settingsObj)
@@ -112,18 +95,17 @@ object YueBackupManager {
         }
         root.put("extensions", extArr)
         root.put("custom_rules", vn.tp.yue.shields.ShieldsManager.readCustomRules(ctx))
-        return root
-    }
+
+        ctx.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { w ->
+            w.write(root.toString(2))
+        } ?: return@runCatching false
+        true
+    }.getOrDefault(false)
 
     suspend fun importBackupJson(ctx: Context, uri: Uri): Pair<Boolean, Int> = withContext(Dispatchers.IO) {
         val raw = runCatching {
             ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
         }.getOrDefault("")
-        applyBackupJson(ctx, raw)
-    }
-
-    /** Merges a backup into this phone's data; returns whether it was a Yue backup and how many items. */
-    suspend fun applyBackupJson(ctx: Context, raw: String): Pair<Boolean, Int> = withContext(Dispatchers.IO) {
         if (raw.isBlank()) return@withContext false to 0
         runCatching {
             val root = JSONObject(raw)
@@ -133,7 +115,7 @@ object YueBackupManager {
             val skippedKeys = setOf(
                 YuePrefsClient.KEY_NTP_WALLPAPER,
                 YuePrefsClient.KEY_SHIELDS_SNAPSHOT_VER
-            ) + PRIVATE_KEYS
+            )
             val settingsObj = root.optJSONObject("settings")
             if (settingsObj != null) {
                 val keys = settingsObj.keys()
