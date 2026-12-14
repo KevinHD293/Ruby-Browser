@@ -375,6 +375,85 @@ pub fn build_servfail_reply(dns_query: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// NXDOMAIN reply for a name we refuse to resolve (hidden tracker behind a CNAME).
+pub fn build_nxdomain_reply(dns_query: &[u8]) -> Option<Vec<u8>> {
+    let mut out = build_servfail_reply(dns_query)?;
+    out[3] = 0x83; // RA=1, RCODE=3 (NXDOMAIN)
+    Some(out)
+}
+
+/// Reads a possibly compressed DNS name starting at `pos`; returns the name and the offset after it.
+fn read_name(dns: &[u8], mut pos: usize) -> Option<(String, usize)> {
+    let mut labels: Vec<String> = Vec::new();
+    let mut end: Option<usize> = None;
+    let mut jumps = 0;
+    loop {
+        let len = *dns.get(pos)? as usize;
+        if len == 0 {
+            if end.is_none() {
+                end = Some(pos + 1);
+            }
+            break;
+        }
+        if len & 0xC0 == 0xC0 {
+            let ptr = ((len & 0x3F) << 8) | *dns.get(pos + 1)? as usize;
+            if end.is_none() {
+                end = Some(pos + 2);
+            }
+            jumps += 1;
+            if jumps > 16 || ptr >= dns.len() {
+                return None;
+            }
+            pos = ptr;
+            continue;
+        }
+        let label = dns.get(pos + 1..pos + 1 + len)?;
+        labels.push(String::from_utf8_lossy(label).to_ascii_lowercase());
+        pos += 1 + len;
+        if labels.len() > 64 {
+            return None;
+        }
+    }
+    Some((labels.join("."), end?))
+}
+
+/// Every CNAME target in the answer section, in order.
+pub fn extract_cname_targets(dns: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    if dns.len() < 12 {
+        return out;
+    }
+    let qd = u16::from_be_bytes([dns[4], dns[5]]) as usize;
+    let an = u16::from_be_bytes([dns[6], dns[7]]) as usize;
+    let mut pos = 12usize;
+    for _ in 0..qd {
+        let Some((_, next)) = read_name(dns, pos) else { return out };
+        pos = next + 4;
+    }
+    for _ in 0..an {
+        let Some((_, next)) = read_name(dns, pos) else { return out };
+        pos = next;
+        if pos + 10 > dns.len() {
+            return out;
+        }
+        let rtype = u16::from_be_bytes([dns[pos], dns[pos + 1]]);
+        let rdlen = u16::from_be_bytes([dns[pos + 8], dns[pos + 9]]) as usize;
+        pos += 10;
+        if pos + rdlen > dns.len() {
+            return out;
+        }
+        if rtype == 5 {
+            if let Some((target, _)) = read_name(dns, pos) {
+                if !target.is_empty() {
+                    out.push(target);
+                }
+            }
+        }
+        pos += rdlen;
+    }
+    out
+}
+
 /// Extract canonical cache key (lowercase QNAME + QTYPE + QCLASS + RD/EDNS flags) for single-question DNS queries.
 pub fn extract_cache_key(dns_query: &[u8]) -> Option<Vec<u8>> {
     if dns_query.len() < 17 {
@@ -505,6 +584,35 @@ fn skip_dns_name(buf: &[u8], mut pos: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cname_targets_follow_compression() {
+        // Question metrics.shop.com A; answer metrics.shop.com CNAME shop.com.ssl.sc.omtrdc.net; then an A record.
+        let mut d: Vec<u8> = vec![0x12, 0x34, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0];
+        let qname_off = d.len();
+        for l in ["metrics", "shop", "com"] {
+            d.push(l.len() as u8);
+            d.extend_from_slice(l.as_bytes());
+        }
+        d.push(0);
+        d.extend_from_slice(&[0, 1, 0, 1]);
+        // answer 1: name = pointer to qname
+        d.extend_from_slice(&[0xC0, qname_off as u8, 0, 5, 0, 1, 0, 0, 0, 60]);
+        let mut rdata: Vec<u8> = Vec::new();
+        for l in ["shop", "com", "ssl", "sc", "omtrdc", "net"] {
+            rdata.push(l.len() as u8);
+            rdata.extend_from_slice(l.as_bytes());
+        }
+        rdata.push(0);
+        d.extend_from_slice(&(rdata.len() as u16).to_be_bytes());
+        let target_off = d.len();
+        d.extend_from_slice(&rdata);
+        // answer 2: A record for the target (pointer), 1.2.3.4
+        d.extend_from_slice(&[0xC0, target_off as u8, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4]);
+        assert_eq!(super::extract_cname_targets(&d), vec!["shop.com.ssl.sc.omtrdc.net".to_string()]);
+        let nx = super::build_nxdomain_reply(&d[..qname_off + 18]).unwrap();
+        assert_eq!(nx[3] & 0x0f, 3);
+    }
+
     use super::*;
 
     #[test]

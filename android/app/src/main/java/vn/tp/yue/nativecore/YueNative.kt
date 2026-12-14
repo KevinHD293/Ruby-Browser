@@ -75,6 +75,8 @@ object YueNative {
     @JvmStatic external fun nativeDnsSetOptions(fallback: Boolean, log: Boolean)
     @JvmStatic external fun nativeDnsQueryLog(): String
     @JvmStatic external fun nativeDnsClearLog()
+    @JvmStatic external fun nativeDnsSetUncloak(on: Boolean)
+    @JvmStatic external fun nativeDnsUncloakedCount(): Long
 
     interface HlsProgressCallback {
         /** After each segment: [segmentsDone] of [segmentsTotal] are in the file, [bytesWritten] long. */
