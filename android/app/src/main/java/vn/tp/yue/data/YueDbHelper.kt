@@ -258,6 +258,18 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 db.execSQL("UPDATE adblock_subscriptions SET name = 'AdGuard Tracking Protection (large)' WHERE url = 'https://filters.adtidy.org/extension/ublock/filters/3.txt'")
             }
         }
+        if (oldVersion < 10) {
+            // Yue's own quick-fix list, served by the Yue Hub worker between app releases.
+            val cv = ContentValues().apply {
+                put("name", YUE_HOTFIX.first)
+                put("url", YUE_HOTFIX.second)
+                put("enabled", 1)
+                put("builtin", 1)
+                put("rule_count", 0)
+                put("last_updated_ms", 0L)
+            }
+            db.insertWithOnConflict("adblock_subscriptions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        }
     }
 
     private fun seedDefaultShortcuts(db: SQLiteDatabase) {
@@ -298,7 +310,7 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             Sub("EasyPrivacy (Trackers)", "https://easylist.to/easylist/easyprivacy.txt", 0),
             Sub("uBlock Annoyances", "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt", 0),
             Sub("AdGuard Tracking Protection (large)", "https://filters.adtidy.org/extension/ublock/filters/3.txt", 0)
-        ) + ADGUARD_V9.map { Sub(it.first, it.second, it.third) }
+        ) + ADGUARD_V9.map { Sub(it.first, it.second, it.third) } + Sub(YUE_HOTFIX.first, YUE_HOTFIX.second, 1)
         for (s in subs) {
             val cv = ContentValues().apply {
                 put("name", s.name)
@@ -314,7 +326,9 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "yue_browser.db"
-        private const val DB_VERSION = 9
+        private const val DB_VERSION = 10
+
+        private val YUE_HOTFIX = "Yue Hotfix" to "${YueHub.BASE_URL}/shields/hotfix.txt"
 
         private val ADGUARD_V9 = listOf(
             Triple("AdGuard Base + EasyList", "https://filters.adtidy.org/extension/ublock/filters/2.txt", 1),

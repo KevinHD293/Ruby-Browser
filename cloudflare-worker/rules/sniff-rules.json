@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "sites": [
+    {
+      "hosts": ["*"],
+      "note": "Ad video servers: never list their clips as page videos.",
+      "ignore": [
+        "^https?://([^/]*\\.)?(doubleclick\\.net|googlesyndication\\.com|imasdk\\.googleapis\\.com|springserve\\.com|spotxchange\\.com|adnxs\\.com|innovid\\.com|teads\\.tv|eclick\\.vn|admicro\\.vn|adtima\\.vn)/"
+      ]
+    }
+  ]
+}

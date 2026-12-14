@@ -11,3 +11,9 @@ crons = ["0 */6 * * *"]
 [[kv_namespaces]]
 binding = "EXTENSIONS_KV"
 id = "3f94e85b74a94dfeab4f24ad43498281"
+
+# Bundle rules/*.txt as plain strings (the default Yue Hotfix list).
+[[rules]]
+type = "Text"
+globs = ["**/*.txt"]
+fallthrough = true

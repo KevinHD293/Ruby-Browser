@@ -1,0 +1,6 @@
+! Title: Yue Hotfix
+! Description: Quick fixes for ads and broken pages, served by the Yue Hub worker between app releases.
+! Expires: 12 hours
+! Homepage: https://github.com/doccosau/Yue-Browser
+!
+! Add rules below (uBlock Origin / adblock-rust syntax). Push with scripts/push_worker_rules.py.

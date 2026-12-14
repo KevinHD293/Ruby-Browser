@@ -673,7 +673,8 @@ object DownloadCoordinator {
                     connectTimeout = 1300
                     readTimeout = 1300
                     setRequestProperty("User-Agent", UserAgentManager.cleanMobileUserAgent(ctx))
-                    if (referer.isNotEmpty()) setRequestProperty("Referer", referer)
+                    val refHeader = vn.tp.yue.media.SniffRules.refererHeader(referer)
+                    if (refHeader.isNotEmpty()) setRequestProperty("Referer", refHeader)
                     if (!incognito && current.startsWith("https://") &&
                         YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(referer)
                     ) {

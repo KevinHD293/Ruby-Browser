@@ -1060,7 +1060,7 @@ class YueDownloadService : Service() {
                 val primaryPfd = ParcelFileDescriptor.open(tmpPrimary, ParcelFileDescriptor.MODE_READ_WRITE)
                 val resPrimary = try {
                     YueNative.nativeHlsDownloadToFd(
-                        ctrl.taskId, ctrl.url, ctrl.refererUrl, cookie, ua, primaryPfd.fd,
+                        ctrl.taskId, ctrl.url, vn.tp.yue.media.SniffRules.refererHeader(ctrl.refererUrl), cookie, ua, primaryPfd.fd,
                         state.videoSegs, state.videoBytes,
                         object : YueNative.HlsProgressCallback {
                             override fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int) {
@@ -1100,7 +1100,7 @@ class YueDownloadService : Service() {
                 val audPfd = ParcelFileDescriptor.open(tmpAudio, ParcelFileDescriptor.MODE_READ_WRITE)
                 val resAudio = try {
                     YueNative.nativeHlsDownloadToFd(
-                        ctrl.taskId - 10_000_000L, ctrl.audioUrl, ctrl.refererUrl, audCookie, ua, audPfd.fd,
+                        ctrl.taskId - 10_000_000L, ctrl.audioUrl, vn.tp.yue.media.SniffRules.refererHeader(ctrl.refererUrl), audCookie, ua, audPfd.fd,
                         state.audioSegs, state.audioBytes,
                         object : YueNative.HlsProgressCallback {
                             override fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int) {
@@ -1687,7 +1687,8 @@ class YueDownloadService : Service() {
                 connectTimeout = 15_000
                 readTimeout = 25_000
                 setRequestProperty("User-Agent", ua)
-                if (referer.isNotEmpty()) setRequestProperty("Referer", referer)
+                val refHeader = vn.tp.yue.media.SniffRules.refererHeader(referer)
+                if (refHeader.isNotEmpty()) setRequestProperty("Referer", refHeader)
                 if (!incognito && current.startsWith("https://") &&
                     (YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(referer) ||
                         YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(urlStr))
