@@ -167,6 +167,7 @@ Xem video toàn màn hình thật sự, trình tải xuống mạnh hơn hẳn, 
   - Mỗi video có **ảnh bìa**, thời lượng, độ phân giải và dung lượng; các bản chất lượng khác nhau của cùng video được gộp lại, bấm tải để chọn chất lượng.
   - Tên file lấy theo tiêu đề trang thay cho tên link khó đọc.
   - Danh sách tải xuống và thông báo hiện ảnh thu nhỏ của video, ảnh (cửa sổ ẩn danh không lưu ảnh thu nhỏ).
+  - Áp dụng quy tắc bắt media theo từng trang từ Yue Hub (kèm bộ mặc định sẵn trong máy), tự loại bỏ clip quảng cáo khỏi danh sách và gửi đúng `Referer` khi tải.
 - **Dấu trang:**
   - **Thư mục**: tạo, đổi tên, xóa (dấu trang bên trong được giữ lại), chuyển dấu trang giữa các thư mục.
   - **Yêu thích**: hiện thành thanh ngay trên trang tab mới.
@@ -185,8 +186,10 @@ Xem video toàn màn hình thật sự, trình tải xuống mạnh hơn hẳn, 
   - **Thống kê**: số mục chặn mỗi ngày trong 7 ngày, tên miền bị chặn nhiều nhất, trang bị chặn nhiều nhất.
   - Chạm biểu tượng ổ khóa trên thanh địa chỉ để xem **số mục đã chặn trên trang**, bật tắt chặn cho trang và **ẩn một phần tử**.
   - Bật một bộ lọc mới là được tải về ngay; bộ lọc lớn không còn bị cắt ngắn khi tải.
+  - Thêm danh sách **Yue Hotfix** cập nhật nhanh từ Yue Hub; các bộ lọc tải lỗi sẽ tự thử lại tối đa mỗi 6 giờ thay vì mỗi lần mở ứng dụng.
 - **Thông báo nhanh kiểu Yue** trên toàn ứng dụng: thẻ bo tròn theo màu giao diện, có biểu tượng thành công, lỗi, tải xuống.
   - Tải xuống báo **Đang tải**, **Đã tải xong** kèm nút **Mở**, hoặc **Tải không thành công** kèm nút **Xem**.
+- **Tối ưu dung lượng:** Biểu tượng ứng dụng (API 24–25) dùng WebP không mất dữ liệu, giữ nguyên độ nét và giảm dung lượng APK (~6.04 MB).
 - **Sửa lỗi:**
   - Xoay máy khi đang xem toàn màn hình làm trang tải lại sang chế độ máy tính và thoát video.
   - Lướt web trên điện thoại mà xoay ngang thì trang tự tải lại sang bản máy tính. Giờ chỉ máy tính bảng và máy gập khi mở ra mới tự dùng bản máy tính.
