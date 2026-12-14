@@ -59,6 +59,8 @@ object YuePrefsClient {
     const val KEY_DOWNLOAD_CONFIRM = "download_confirm"  // "1" or "0"
     const val KEY_DOWNLOAD_WIFI_ONLY = "download_wifi_only"
     const val KEY_DOWNLOAD_THREADS = "download_threads"  // 1, 4 (default), 8
+    const val KEY_DOWNLOAD_CONCURRENT = "download_concurrent"  // downloads at once: 1, 2, 3 (default), 5
+    const val KEY_DOWNLOAD_MOBILE_LIMIT = "download_mobile_limit"  // bytes/s on mobile data, 0 = no limit
     const val KEY_VIDEO_GESTURES = "video_gestures"      // "1" or "0"
     const val KEY_FS_AUTO_ROTATE = "fs_auto_rotate"      // "1" or "0": rotate to the video's shape in fullscreen
     const val KEY_READER_THEME = "reader_theme"          // 0=auto, 1=light, 2=sepia, 3=dark

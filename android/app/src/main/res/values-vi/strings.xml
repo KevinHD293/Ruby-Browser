@@ -643,6 +643,11 @@
     <string name="download_toast_failed_reason">%1$s: %2$s</string>
     <string name="download_wifi_only_title">Chỉ tải qua Wi-Fi</string>
     <string name="download_wifi_only_desc">Khi dùng dữ liệu di động, tệp sẽ chờ đến khi có Wi-Fi</string>
+    <string name="download_concurrent_title">Số lượt tải cùng lúc</string>
+    <string name="download_concurrent_value">%1$d lượt cùng lúc</string>
+    <string name="download_mobile_limit_title">Giới hạn tốc độ khi dùng dữ liệu di động</string>
+    <string name="download_mobile_limit_off">Không giới hạn</string>
+    <string name="download_mobile_limit_value">%1$s/giây</string>
     <string name="download_network_back_title">Đã có mạng trở lại</string>
     <string name="download_network_back_text">Tiếp tục tải %1$d tệp đang chờ</string>
     <string name="download_action_refresh_link">Lấy link mới</string>

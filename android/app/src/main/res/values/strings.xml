@@ -643,6 +643,11 @@
     <string name="download_toast_failed_reason">%1$s: %2$s</string>
     <string name="download_wifi_only_title">Download over Wi-Fi only</string>
     <string name="download_wifi_only_desc">On mobile data, downloads wait until Wi-Fi is back</string>
+    <string name="download_concurrent_title">Downloads at once</string>
+    <string name="download_concurrent_value">%1$d at a time</string>
+    <string name="download_mobile_limit_title">Speed limit on mobile data</string>
+    <string name="download_mobile_limit_off">No limit</string>
+    <string name="download_mobile_limit_value">%1$s/s</string>
     <string name="download_network_back_title">The network is back</string>
     <string name="download_network_back_text">Continue %1$d paused downloads</string>
     <string name="download_action_refresh_link">Get a new link</string>

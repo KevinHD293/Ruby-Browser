@@ -301,9 +301,9 @@ class YueDownloadsActivity : Activity() {
                     DisplayRow(rec, text, null, mime, live.status, live.percent, cat)
                 }
                 rec.isHls || rec.externalId >= 1_000_000_000L || rec.partPath.isNotEmpty() -> {
+                    // "Running" with no live task left (the app was killed mid-download): it can resume.
                     val st = if (rec.status == DownloadCoordinator.STATUS_RUNNING || rec.status == DownloadCoordinator.STATUS_QUEUED) {
-                        if (YueDownloadService.isRunning) rec.status
-                        else DownloadCoordinator.STATUS_PAUSED
+                        DownloadCoordinator.STATUS_PAUSED
                     } else rec.status
                     val pct = if (rec.totalBytes > 0L) ((rec.downloadedBytes * 100L) / rec.totalBytes).toInt().coerceIn(0, 100) else 0
                     val uri = rec.localUri.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }

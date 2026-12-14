@@ -1844,6 +1844,52 @@ class YueSettingsActivity : Activity() {
                 renderCurrentPage(scrollToTop = false)
             }
         })
+        val concOpts = listOf(1, 2, 3, 5)
+        val curConc = YuePrefsClient.getInt(this, YuePrefsClient.KEY_DOWNLOAD_CONCURRENT, 3)
+        val concIdx = concOpts.indexOf(curConc).let { if (it >= 0) it else 2 }
+        appendToCard(card, buildNavRow(
+            YueIcons.DOWNLOAD,
+            getString(R.string.download_concurrent_title),
+            getString(R.string.download_concurrent_value, concOpts[concIdx])
+        ) {
+            YueDialogs.showSingleChoice(
+                this,
+                getString(R.string.download_concurrent_title),
+                concOpts.map { getString(R.string.download_concurrent_value, it) },
+                concIdx,
+                YueIcons.DOWNLOAD,
+                palette
+            ) { which ->
+                YuePrefsClient.putInt(this, YuePrefsClient.KEY_DOWNLOAD_CONCURRENT, concOpts[which])
+                renderCurrentPage(scrollToTop = false)
+            }
+        })
+        val limits = vn.tp.yue.downloads.SpeedLimiter.CHOICES
+        val limitLabel = { v: Long ->
+            if (v <= 0L) getString(R.string.download_mobile_limit_off)
+            else getString(R.string.download_mobile_limit_value, vn.tp.yue.downloads.DownloadCoordinator.formatSize(v))
+        }
+        val curLimit = YuePrefsClient.getLong(this, YuePrefsClient.KEY_DOWNLOAD_MOBILE_LIMIT, 0L)
+        val limitIdx = limits.indexOf(curLimit).let { if (it >= 0) it else 0 }
+        appendToCard(card, buildNavRow(
+            YueIcons.WIFI,
+            getString(R.string.download_mobile_limit_title),
+            limitLabel(limits[limitIdx])
+        ) {
+            YueDialogs.showSingleChoice(
+                this,
+                getString(R.string.download_mobile_limit_title),
+                limits.map { limitLabel(it) },
+                limitIdx,
+                YueIcons.WIFI,
+                palette
+            ) { which ->
+                YuePrefsClient.putLong(this, YuePrefsClient.KEY_DOWNLOAD_MOBILE_LIMIT, limits[which])
+                // Running downloads pick the new cap up at once.
+                vn.tp.yue.downloads.SpeedLimiter.refresh(this)
+                renderCurrentPage(scrollToTop = false)
+            }
+        })
         appendToCard(card, buildActionRow(
             YueIcons.TRASH,
             getString(R.string.settings_clear_cache_now),
