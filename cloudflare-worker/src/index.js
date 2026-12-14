@@ -5,9 +5,25 @@
  *   GET /extensions.json  - Auto-synced community & curated .user.js catalog (60+ high-utility scripts)
  *   GET /ota              - Cached latest release JSON proxy for Yue Browser (15 min TTL)
  *   GET /health           - Worker status & catalog freshness
+ *   GET /shields/hotfix.txt - Small "Yue Hotfix" filter list, changed between app releases
+ *   GET /sniff-rules.json - Per-site rules for the media sniffer (ignore patterns, Referer, minimum length)
+ *   PUT /admin/rules/{hotfix|sniff}?key= - Maintainer replaces either file without a redeploy
+ *   GET|PUT|DELETE /sync/v1/{id} - Encrypted backup blobs; the key never leaves the phone
  */
 
+import HOTFIX_DEFAULT from "../rules/hotfix.txt";
+import SNIFF_DEFAULT from "../rules/sniff-rules.json";
+
 const CATALOG_KV_KEY = "yue:extensions:catalog:v2";
+const RULES_KV = { hotfix: "yue:rules:hotfix:v1", sniff: "yue:rules:sniff:v1" };
+const SYNC_KV_PREFIX = "yue:sync:v1:";
+const SYNC_MAX_BYTES = 4 * 1024 * 1024;
+// Kept for 400 days after the last write; every backup renews it.
+const SYNC_TTL_SEC = 400 * 86400;
+// One write per backup id every 30 s, so a stuck client cannot spend the daily KV write quota.
+const SYNC_MIN_INTERVAL_MS = 30 * 1000;
+// Every blob starts with these bytes (the app's envelope format), anything else is refused.
+const SYNC_MAGIC = [0x59, 0x55, 0x45, 0x43, 0x31]; // "YUEC1"
 const OTA_CACHE_PREFIX = "yue:ota:v1:";
 const GITHUB_HEADERS = {
   "User-Agent": "YueHub-Worker/1.1 (+https://github.com/doccosau/Yue-Browser)",
@@ -109,6 +125,12 @@ export default {
     if (request.method === "OPTIONS") {
       return corsJson({ ok: true }, 204);
     }
+    if (url.pathname.startsWith("/sync/v1/")) {
+      return handleSync(request, env, url);
+    }
+    if (url.pathname.startsWith("/admin/rules/")) {
+      return handleRulesAdmin(request, env, url);
+    }
     if (request.method !== "GET") {
       return corsJson({ error: "Method not allowed" }, 405);
     }
@@ -148,6 +170,28 @@ export default {
       return corsJson(catalog, 200, 3600);
     }
 
+    if (url.pathname === "/shields/hotfix.txt") {
+      const text = await readRules(env, "hotfix");
+      return new Response(text, {
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+          "Cache-Control": "public, max-age=1800"
+        }
+      });
+    }
+
+    if (url.pathname === "/sniff-rules.json") {
+      const text = await readRules(env, "sniff");
+      return new Response(text, {
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+          "Cache-Control": "public, max-age=1800"
+        }
+      });
+    }
+
     if (url.pathname === "/ota") {
       const repo = url.searchParams.get("repo") || "doccosau/Yue-Browser";
       if (!OTA_ALLOWED_REPOS.has(repo.toLowerCase())) {
@@ -169,6 +213,90 @@ export default {
     }
   }
 };
+
+/** The maintainer's copy in KV when there is one, otherwise the copy bundled at deploy time. */
+async function readRules(env, kind) {
+  if (env.EXTENSIONS_KV) {
+    try {
+      const v = await env.EXTENSIONS_KV.get(RULES_KV[kind]);
+      if (v) return v;
+    } catch (_) {}
+  }
+  return kind === "hotfix" ? HOTFIX_DEFAULT : JSON.stringify(SNIFF_DEFAULT);
+}
+
+async function handleRulesAdmin(request, env, url) {
+  const kind = url.pathname.slice("/admin/rules/".length);
+  if (!(kind in RULES_KV)) return corsJson({ error: "Not found" }, 404);
+  if (!isAdmin(env, url)) return corsJson({ error: "Forbidden" }, 403);
+  if (!env.EXTENSIONS_KV) return corsJson({ error: "No storage" }, 500);
+  if (request.method === "DELETE") {
+    await env.EXTENSIONS_KV.delete(RULES_KV[kind]);
+    return corsJson({ ok: true, kind, source: "bundled" });
+  }
+  if (request.method !== "PUT") return corsJson({ error: "Method not allowed" }, 405);
+  const text = await request.text();
+  if (text.length > 512 * 1024) return corsJson({ error: "Too large" }, 413);
+  if (kind === "sniff") {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed.schema !== 1 || !Array.isArray(parsed.sites)) throw new Error("schema");
+      for (const site of parsed.sites) {
+        for (const re of site.ignore || []) new RegExp(re);
+      }
+    } catch (e) {
+      return corsJson({ error: "Invalid sniff rules: " + e.message }, 400);
+    }
+  }
+  await env.EXTENSIONS_KV.put(RULES_KV[kind], text);
+  return corsJson({ ok: true, kind, bytes: text.length });
+}
+
+/**
+ * Encrypted backups. The id is a hash the app derives from the user's sync key, so it is
+ * unguessable and doubles as the write permission; the worker only ever sees ciphertext.
+ */
+async function handleSync(request, env, url) {
+  const id = url.pathname.slice("/sync/v1/".length);
+  if (!/^[0-9a-f]{64}$/.test(id)) return corsJson({ error: "Bad id" }, 400);
+  if (!env.EXTENSIONS_KV) return corsJson({ error: "No storage" }, 500);
+  const key = SYNC_KV_PREFIX + id;
+
+  if (request.method === "GET") {
+    const { value, metadata } = await env.EXTENSIONS_KV.getWithMetadata(key, "arrayBuffer");
+    if (!value) return corsJson({ error: "Not found" }, 404);
+    return new Response(value, {
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Cache-Control": "no-store",
+        "X-Yue-Saved-Ms": String((metadata && metadata.savedMs) || 0)
+      }
+    });
+  }
+
+  if (request.method === "DELETE") {
+    await env.EXTENSIONS_KV.delete(key);
+    return corsJson({ ok: true });
+  }
+
+  if (request.method !== "PUT") return corsJson({ error: "Method not allowed" }, 405);
+  const declared = Number(request.headers.get("Content-Length") || "0");
+  if (declared > SYNC_MAX_BYTES) return corsJson({ error: "Too large" }, 413);
+  const body = new Uint8Array(await request.arrayBuffer());
+  if (body.length > SYNC_MAX_BYTES) return corsJson({ error: "Too large" }, 413);
+  if (body.length < SYNC_MAGIC.length + 28 || SYNC_MAGIC.some((b, i) => body[i] !== b)) {
+    return corsJson({ error: "Not a Yue backup" }, 400);
+  }
+  const prev = await env.EXTENSIONS_KV.getWithMetadata(key, "stream");
+  if (prev.value) {
+    try { await prev.value.cancel(); } catch (_) {}
+  }
+  const now = Date.now();
+  const lastMs = (prev.metadata && prev.metadata.savedMs) || 0;
+  if (now - lastMs < SYNC_MIN_INTERVAL_MS) return corsJson({ error: "Too soon" }, 429);
+  await env.EXTENSIONS_KV.put(key, body, { expirationTtl: SYNC_TTL_SEC, metadata: { savedMs: now } });
+  return corsJson({ ok: true, savedMs: now, bytes: body.length });
+}
 
 async function readCatalog(env, request) {
   if (env.EXTENSIONS_KV) {
@@ -480,7 +608,7 @@ function corsJson(data, status = 200, maxAgeSec = 0) {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, PUT, DELETE, OPTIONS",
       "Cache-Control": maxAgeSec > 0 ? `public, max-age=${maxAgeSec}` : "no-store"
     }
   });

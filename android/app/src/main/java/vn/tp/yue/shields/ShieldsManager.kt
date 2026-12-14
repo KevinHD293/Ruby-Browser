@@ -42,6 +42,8 @@ object ShieldsManager {
 
     private const val SNAPSHOT_SCHEMA_VER = "v3-ubo-scriptlets"
     private const val AUTO_UPDATE_INTERVAL_MS = 12L * 60L * 60L * 1000L
+    private const val MISSING_RETRY_MS = 6L * 60L * 60L * 1000L
+    private const val KEY_MISSING_TRY_MS = "shields_missing_try_ms"
 
     fun initAsync(ctx: Context) {
         if (!initialized.compareAndSet(false, true)) return
@@ -68,8 +70,12 @@ object ShieldsManager {
     private fun scheduleAutoUpdateIfStale(appCtx: Context) {
         val lastMs = YuePrefsClient.getLong(appCtx, YuePrefsClient.KEY_SHIELDS_LAST_UPDATE_MS, 0L)
         val now = System.currentTimeMillis()
-        // A list turned on (or added by an update) but never downloaded also starts an update.
-        if (now - lastMs < AUTO_UPDATE_INTERVAL_MS && !hasMissingEnabledList(appCtx)) return
+        // A list turned on (or added by an update) but never downloaded also starts an update,
+        // at most every 6 h so a list whose server is down does not refetch everything each launch.
+        val missingTry = YuePrefsClient.getLong(appCtx, KEY_MISSING_TRY_MS, 0L)
+        val retryMissing = now - missingTry >= MISSING_RETRY_MS && hasMissingEnabledList(appCtx)
+        if (now - lastMs < AUTO_UPDATE_INTERVAL_MS && !retryMissing) return
+        if (retryMissing) YuePrefsClient.putLong(appCtx, KEY_MISSING_TRY_MS, now)
         Thread({
             try {
                 Thread.sleep(7_000L)

@@ -62,6 +62,7 @@ class MediaSnifferRegistry {
         height: Int = 0,
         durationSec: Double = 0.0
     ): Boolean {
+        if (SniffRules.shouldIgnore(pageUrl, url, durationSec)) return false
         val meta = YueNative.classifyMedia(url, secFetchDest, acceptHeader, contentType, confirmedHls) ?: return false
         // A download waiting for a fresh link checks every media link the page loads, repeats included.
         if (meta.category != 3 && meta.badge != "HLS") vn.tp.yue.downloads.LinkRefresher.onSniffed(url, pageUrl)
@@ -115,6 +116,7 @@ class MediaSnifferRegistry {
         tabId: Int, pageUrl: String, url: String, audioUrl: String,
         title: String, width: Int, height: Int, durationSec: Double
     ): Boolean {
+        if (SniffRules.shouldIgnore(pageUrl, url, durationSec)) return false
         val map = byTab.computeIfAbsent(tabId) { LinkedHashMap() }
         synchronized(map) {
             if (map.containsKey(url)) return false
