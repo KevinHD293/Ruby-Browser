@@ -597,6 +597,111 @@
     }
   }
 
+  // 5b. Fullscreen video size, so the app can rotate to match it (WebView ignores
+  // screen.orientation.lock). Each frame answers for its own fullscreen element.
+  function fullscreenVideo() {
+    var fe = document.fullscreenElement || document.webkitFullscreenElement;
+    if (!fe) return null;
+    if (fe.tagName === 'VIDEO') return fe;
+    var vids = fe.querySelectorAll ? fe.querySelectorAll('video') : [];
+    var best = null;
+    var bestArea = 0;
+    for (var i = 0; i < vids.length; i++) {
+      var v = vids[i];
+      if (!v.paused && v.videoWidth > 0) return v;
+      var area = (v.videoWidth || 0) * (v.videoHeight || 0);
+      if (!best || area > bestArea) { best = v; bestArea = area; }
+    }
+    return best;
+  }
+
+  var fsMetaWaitEl = null;
+  function reportFullscreenVideo() {
+    var v = fullscreenVideo();
+    if (!v) return;
+    if (v.videoWidth > 0 && v.videoHeight > 0) {
+      post({ type: 'FS_VIDEO', w: v.videoWidth, h: v.videoHeight });
+      return;
+    }
+    if (fsMetaWaitEl === v) return;
+    fsMetaWaitEl = v;
+    var onMeta = function () {
+      v.removeEventListener('loadedmetadata', onMeta);
+      if (fsMetaWaitEl === v) fsMetaWaitEl = null;
+      if (fullscreenVideo() === v) reportFullscreenVideo();
+    };
+    v.addEventListener('loadedmetadata', onMeta);
+  }
+
+  // Fill mode: the video covers the whole screen (cropping the edges). The page's own inline
+  // values are saved and put back exactly, since players such as YouTube size the element inline.
+  var FIT_PROPS = ['object-fit', 'width', 'height', 'left', 'top', 'transform'];
+  var fitEl = null;
+  var fitSaved = null;
+  function clearFill() {
+    if (!fitEl) return;
+    try {
+      for (var i = 0; i < FIT_PROPS.length; i++) {
+        var prop = FIT_PROPS[i];
+        var prev = fitSaved && fitSaved[prop];
+        if (prev && prev[0]) fitEl.style.setProperty(prop, prev[0], prev[1]);
+        else fitEl.style.removeProperty(prop);
+      }
+    } catch (_) {}
+    fitEl = null;
+    fitSaved = null;
+  }
+  function setFill(on) {
+    var v = fullscreenVideo();
+    if (!on || !v) { clearFill(); return; }
+    if (fitEl !== v) {
+      clearFill();
+      fitSaved = {};
+      for (var i = 0; i < FIT_PROPS.length; i++) {
+        var prop = FIT_PROPS[i];
+        fitSaved[prop] = [v.style.getPropertyValue(prop), v.style.getPropertyPriority(prop)];
+      }
+      fitEl = v;
+    }
+    v.style.setProperty('object-fit', 'cover', 'important');
+    v.style.setProperty('width', '100%', 'important');
+    v.style.setProperty('height', '100%', 'important');
+    v.style.setProperty('left', '0', 'important');
+    v.style.setProperty('top', '0', 'important');
+    v.style.setProperty('transform', 'none', 'important');
+  }
+
+  var holdEl = null;
+  var holdPrevRate = 1;
+  function setHoldFast(on) {
+    if (on) {
+      var v = fullscreenVideo();
+      if (!v || holdEl) return;
+      holdEl = v;
+      holdPrevRate = v.playbackRate || 1;
+      try { v.playbackRate = 2; } catch (_) {}
+    } else if (holdEl) {
+      try { holdEl.playbackRate = holdPrevRate; } catch (_) {}
+      holdEl = null;
+    }
+  }
+
+  var onFsChange = function () {
+    if (!(document.fullscreenElement || document.webkitFullscreenElement)) {
+      clearFill();
+      setHoldFast(false);
+      return;
+    }
+    setTimeout(reportFullscreenVideo, 0);
+  };
+  document.addEventListener('fullscreenchange', onFsChange, true);
+  document.addEventListener('webkitfullscreenchange', onFsChange, true);
+  // Next video in a playlist while still fullscreen: report the new shape.
+  document.addEventListener('loadedmetadata', function (ev) {
+    var t = ev && ev.target;
+    if (t && t.tagName === 'VIDEO' && fullscreenVideo() === t) reportFullscreenVideo();
+  }, true);
+
   // 6. Control API invoked exclusively from Kotlin via evaluateJavascript
   function findTargetMedia() {
     if (activeMedia && activeMedia.isConnected) return activeMedia;
@@ -674,6 +779,23 @@
         break;
       case 'FS_PIP':
         setFsPipClean(!!(arg && arg.active), !!(arg && arg.resume));
+        break;
+      case 'FS_INFO':
+        reportFullscreenVideo();
+        break;
+      case 'SET_RATE':
+        var rv = fullscreenVideo();
+        var rate = Number(arg);
+        if (rv && isFinite(rate) && rate >= 0.25 && rate <= 4) {
+          try { rv.playbackRate = rate; } catch (_) {}
+          if (holdEl === rv) holdPrevRate = rate;
+        }
+        break;
+      case 'HOLD_RATE':
+        setHoldFast(!!arg);
+        break;
+      case 'SET_FIT':
+        setFill(!!arg);
         break;
     }
   };

@@ -953,6 +953,15 @@ class YueSettingsActivity : Activity() {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_VIDEO_GESTURES, checked)
             setResult(RESULT_OK)
         })
+        appendToCard(swipeCard, buildSwitchRow(
+            YueIcons.ROTATE,
+            getString(R.string.fs_auto_rotate_title),
+            getString(R.string.fs_auto_rotate_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_FS_AUTO_ROTATE, true)
+        ) { checked ->
+            YuePrefsClient.putBool(this, YuePrefsClient.KEY_FS_AUTO_ROTATE, checked)
+            setResult(RESULT_OK)
+        })
         listCol.addView(swipeCard)
 
         addSectionHeader(getString(R.string.gestures_sec_long_press))
