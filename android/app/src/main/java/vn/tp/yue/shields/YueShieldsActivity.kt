@@ -1,5 +1,7 @@
 package vn.tp.yue.shields
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -13,7 +15,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -275,7 +276,7 @@ class YueShieldsActivity : Activity() {
                 val txt = rulesEt.text?.toString() ?: ""
                 scope.launch {
                     val count = ShieldsManager.saveCustomRulesAndRebuild(this@YueShieldsActivity, txt)
-                    Toast.makeText(this@YueShieldsActivity, "${getString(R.string.save)} ($count)", Toast.LENGTH_SHORT).show()
+                    YueToast.show(this@YueShieldsActivity, "${getString(R.string.save)} ($count)")
                 }
             }
         }
@@ -339,17 +340,17 @@ class YueShieldsActivity : Activity() {
                 renderBody()
                 triggerSyncNow()
             } else {
-                Toast.makeText(this, getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.export_failed), YueToast.Kind.ERROR)
             }
         }
     }
 
     private fun triggerSyncNow() {
-        Toast.makeText(this, getString(R.string.shields_update_now), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.shields_update_now))
         scope.launch {
             val (sources, total) = ShieldsManager.updateAllSubscriptionsAndRebuild(this@YueShieldsActivity)
             if (!isFinishing && !isDestroyed) {
-                Toast.makeText(this@YueShieldsActivity, getString(R.string.shields_sync_done, sources, total), Toast.LENGTH_SHORT).show()
+                YueToast.show(this@YueShieldsActivity, getString(R.string.shields_sync_done, sources, total), YueToast.Kind.SUCCESS)
                 renderBody()
             }
         }
@@ -392,7 +393,7 @@ class YueShieldsActivity : Activity() {
                     contentResolver.openOutputStream(uri)?.use {
                         it.write(ShieldsManager.readCustomRules(this).toByteArray(Charsets.UTF_8))
                     }
-                    Toast.makeText(this, getString(R.string.save), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this, getString(R.string.save))
                 } catch (_: Exception) {
                 }
             }

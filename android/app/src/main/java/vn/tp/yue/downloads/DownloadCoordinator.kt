@@ -1,5 +1,7 @@
 package vn.tp.yue.downloads
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.DownloadManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -15,7 +17,6 @@ import android.provider.MediaStore
 import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.core.UserAgentManager
 import vn.tp.yue.data.YuePrefsClient
@@ -115,7 +116,7 @@ object DownloadCoordinator {
             return
         }
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            Toast.makeText(ctx, ctx.getString(R.string.download_failed), Toast.LENGTH_SHORT).show()
+            YueToast.show(ctx, ctx.getString(R.string.download_failed), YueToast.Kind.ERROR)
             return
         }
         val appCtx = ctx.applicationContext
@@ -157,7 +158,7 @@ object DownloadCoordinator {
                 putExtra(YueDownloadService.EXTRA_PART_PATH, partFile.absolutePath)
             }
         )
-        Toast.makeText(ctx, ctx.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+        YueToast.show(ctx, ctx.getString(R.string.download_toast_started, safeName), YueToast.Kind.DOWNLOAD)
     }
 
     fun startHlsDownload(
@@ -209,7 +210,7 @@ object DownloadCoordinator {
                 putExtra(YueDownloadService.EXTRA_AUDIO_ONLY, audioOnly)
             }
         )
-        Toast.makeText(ctx, ctx.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+        YueToast.show(ctx, ctx.getString(R.string.download_toast_started, finalName), YueToast.Kind.DOWNLOAD)
     }
 
     fun pauseAll(ctx: Context) {
@@ -343,16 +344,16 @@ object DownloadCoordinator {
                     postCompletedNotification(appCtx, id, exported.third, exported.first, mime)
                 } else {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        Toast.makeText(appCtx, appCtx.getString(R.string.download_failed), Toast.LENGTH_SHORT).show()
+                        YueToast.show(appCtx, appCtx.getString(R.string.download_failed), YueToast.Kind.ERROR)
                     }
                 }
             } catch (_: Exception) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    Toast.makeText(appCtx, appCtx.getString(R.string.download_failed), Toast.LENGTH_SHORT).show()
+                    YueToast.show(appCtx, appCtx.getString(R.string.download_failed), YueToast.Kind.ERROR)
                 }
             }
         }.start()
-        Toast.makeText(ctx, ctx.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+        YueToast.show(ctx, ctx.getString(R.string.download_started), YueToast.Kind.DOWNLOAD)
     }
 
     fun handleBlobChunk(
@@ -369,7 +370,7 @@ object DownloadCoordinator {
         val appCtx = ctx.applicationContext
         val notifyFail = {
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                Toast.makeText(appCtx, appCtx.getString(R.string.download_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(appCtx, appCtx.getString(R.string.download_failed), YueToast.Kind.ERROR)
             }
         }
         blobExecutor.execute {
@@ -682,6 +683,29 @@ object DownloadCoordinator {
         try {
             nm.notify(9200 + ((taskId and 0x3FFF).toInt()), notif)
         } catch (_: RuntimeException) {
+        }
+        YueToast.show(
+            appCtx, appCtx.getString(R.string.download_toast_done, filename), YueToast.Kind.SUCCESS,
+            actionLabel = appCtx.getString(R.string.open)
+        ) {
+            try {
+                appCtx.startActivity(viewIntent)
+            } catch (_: RuntimeException) {
+                YueToast.show(appCtx, appCtx.getString(R.string.download_open_failed), YueToast.Kind.ERROR)
+            }
+        }
+    }
+
+    /** Toast for a download that stopped with an error; View opens the downloads list, where Retry resumes it. */
+    fun showFailedToast(ctx: Context, filename: String) {
+        val appCtx = ctx.applicationContext
+        YueToast.show(
+            appCtx, appCtx.getString(R.string.download_toast_failed, filename), YueToast.Kind.ERROR,
+            actionLabel = appCtx.getString(R.string.download_toast_view)
+        ) {
+            runCatching {
+                appCtx.startActivity(Intent(appCtx, YueDownloadsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 

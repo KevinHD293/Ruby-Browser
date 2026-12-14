@@ -1,5 +1,7 @@
 package vn.tp.yue.userscripts
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -14,7 +16,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -163,7 +164,7 @@ class YueUserscriptsActivity : Activity() {
                 contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText().take(2 * 1024 * 1024) } ?: ""
             }.getOrDefault("")
             if (raw.isBlank()) {
-                Toast.makeText(this, getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.export_failed), YueToast.Kind.ERROR)
                 return
             }
             saveRawScript(raw, existingId = 0L, sourceUrl = "")
@@ -173,10 +174,10 @@ class YueUserscriptsActivity : Activity() {
     private fun saveRawScript(rawCode: String, existingId: Long, sourceUrl: String = "") {
         val parsedQuick = YueNative.parseUserscriptMeta(rawCode)
         if (parsedQuick == null || (!parsedQuick.hasHeader && !rawCode.contains("==UserScript=="))) {
-            Toast.makeText(this, getString(R.string.extensions_invalid_script), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.extensions_invalid_script), YueToast.Kind.ERROR)
             return
         }
-        Toast.makeText(this, getString(R.string.loading), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.loading))
         val safeSourceUrl = if (sourceUrl.startsWith("https://")) sourceUrl else ""
         activityScope.launch {
             val (entryName, failedCount) = withContext(Dispatchers.IO) {
@@ -205,9 +206,9 @@ class YueUserscriptsActivity : Activity() {
             }
             if (isFinishing || isDestroyed) return@launch
             if (failedCount > 0) {
-                Toast.makeText(this@YueUserscriptsActivity, getString(R.string.extensions_requires_warn, failedCount), Toast.LENGTH_LONG).show()
+                YueToast.show(this@YueUserscriptsActivity, getString(R.string.extensions_requires_warn, failedCount), long = true)
             } else {
-                Toast.makeText(this@YueUserscriptsActivity, getString(R.string.extensions_saved, entryName), Toast.LENGTH_SHORT).show()
+                YueToast.show(this@YueUserscriptsActivity, getString(R.string.extensions_saved, entryName), YueToast.Kind.SUCCESS)
             }
             setResult(RESULT_OK)
             reloadList()
@@ -217,7 +218,7 @@ class YueUserscriptsActivity : Activity() {
     private fun checkAllUpdates() {
         if (isCheckingAllUpdates) return
         isCheckingAllUpdates = true
-        Toast.makeText(this, getString(R.string.extensions_updating_all), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.extensions_updating_all))
         activityScope.launch {
             val (hasRemote, updatedCount, failedDepsCount) = withContext(Dispatchers.IO) {
                 val remoteScripts = YuePrefsClient.loadUserscripts(this@YueUserscriptsActivity).filter {
@@ -255,14 +256,14 @@ class YueUserscriptsActivity : Activity() {
             isCheckingAllUpdates = false
             if (isFinishing || isDestroyed) return@launch
             if (!hasRemote || updatedCount == 0) {
-                Toast.makeText(this@YueUserscriptsActivity, getString(R.string.extensions_up_to_date), Toast.LENGTH_SHORT).show()
+                YueToast.show(this@YueUserscriptsActivity, getString(R.string.extensions_up_to_date), YueToast.Kind.SUCCESS)
             } else {
                 val toastText = if (failedDepsCount > 0) {
                     "${getString(R.string.extensions_updated_count, updatedCount)} (${getString(R.string.extensions_requires_warn, failedDepsCount)})"
                 } else {
                     getString(R.string.extensions_updated_count, updatedCount)
                 }
-                Toast.makeText(this@YueUserscriptsActivity, toastText, Toast.LENGTH_SHORT).show()
+                YueToast.show(this@YueUserscriptsActivity, toastText)
                 setResult(RESULT_OK)
                 reloadList()
             }
@@ -480,7 +481,7 @@ class YueUserscriptsActivity : Activity() {
                     onPositive = {
                         YueUserscriptEngine.clearGmStore(this, item.id)
                         clearPill.visibility = View.GONE
-                        Toast.makeText(this, getString(R.string.extensions_data_cleared, item.name), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this, getString(R.string.extensions_data_cleared, item.name), YueToast.Kind.SUCCESS)
                     }
                 )
             }
@@ -690,10 +691,10 @@ class YueUserscriptsActivity : Activity() {
         ) {
             val normalizedUrl = UserscriptAssetStore.normalizeScriptUrl(scriptUrl)
             if (!normalizedUrl.startsWith("https://") || YueNative.nativeIsLoopbackOrPrivate(normalizedUrl)) {
-                Toast.makeText(activity, activity.getString(R.string.extensions_invalid_script), Toast.LENGTH_SHORT).show()
+                YueToast.show(activity, activity.getString(R.string.extensions_invalid_script), YueToast.Kind.ERROR)
                 return
             }
-            Toast.makeText(activity, activity.getString(R.string.loading), Toast.LENGTH_SHORT).show()
+            YueToast.show(activity, activity.getString(R.string.loading))
             scope.launch {
                 val prepared = withContext(Dispatchers.IO) {
                     val raw = UserscriptAssetStore.fetchScriptText(normalizedUrl) ?: return@withContext null
@@ -709,7 +710,7 @@ class YueUserscriptsActivity : Activity() {
                 }
                 if (activity.isFinishing || activity.isDestroyed) return@launch
                 if (prepared == null) {
-                    Toast.makeText(activity, activity.getString(R.string.extensions_invalid_script), Toast.LENGTH_SHORT).show()
+                    YueToast.show(activity, activity.getString(R.string.extensions_invalid_script), YueToast.Kind.ERROR)
                     return@launch
                 }
                 val (triple, existing) = prepared
@@ -779,7 +780,7 @@ class YueUserscriptsActivity : Activity() {
                                 )
                             }
                             if (!activity.isFinishing && !activity.isDestroyed) {
-                                Toast.makeText(activity, activity.getString(R.string.extensions_saved, title), Toast.LENGTH_SHORT).show()
+                                YueToast.show(activity, activity.getString(R.string.extensions_saved, title), YueToast.Kind.SUCCESS)
                                 onInstalled?.invoke()
                             }
                         }

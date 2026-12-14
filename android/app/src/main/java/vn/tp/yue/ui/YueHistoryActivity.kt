@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import android.widget.Toast
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -287,11 +286,11 @@ class YueHistoryActivity : Activity() {
                         YueDialogs.MenuItem(getString(R.string.copy_link), YueIcons.COPY) {
                             val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("History", entry.url))
-                            Toast.makeText(this@YueHistoryActivity, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+                            YueToast.show(this@YueHistoryActivity, getString(R.string.copied), YueToast.Kind.SUCCESS)
                         },
                         YueDialogs.MenuItem(getString(R.string.bookmarks_add), YueIcons.BOOKMARK) {
                             YuePrefsClient.saveBookmark(this@YueHistoryActivity, "", entry.url, entry.title.ifBlank { entry.url })
-                            Toast.makeText(this@YueHistoryActivity, getString(R.string.bookmark_added), Toast.LENGTH_SHORT).show()
+                            YueToast.show(this@YueHistoryActivity, getString(R.string.bookmark_added), YueToast.Kind.SUCCESS)
                         },
                         YueDialogs.MenuItem(getString(R.string.delete), YueIcons.TRASH, danger = true) {
                             YuePrefsClient.deleteHistoryItem(this@YueHistoryActivity, entry.url, entry.visitedMs)

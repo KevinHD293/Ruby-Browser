@@ -1,5 +1,7 @@
 package vn.tp.yue.core
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
@@ -16,7 +18,6 @@ import android.print.PrintManager
 import android.provider.MediaStore
 import android.view.PixelCopy
 import android.webkit.WebView
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -57,7 +58,7 @@ object YuePageExporter {
         val tmpFile = File(activity.cacheDir, tmpName)
         webView.saveWebArchive(tmpFile.absolutePath, false) { savedPath ->
             if (savedPath.isNullOrEmpty() || !File(savedPath).exists()) {
-                Toast.makeText(activity, activity.getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(activity, activity.getString(R.string.export_failed), YueToast.Kind.ERROR)
                 return@saveWebArchive
             }
             val worker: suspend () -> Pair<android.net.Uri?, String>? = {
@@ -100,11 +101,7 @@ object YuePageExporter {
                 scope.launch {
                     val res = worker()
                     if (!activity.isFinishing && !activity.isDestroyed) {
-                        Toast.makeText(
-                            activity,
-                            activity.getString(if (res != null) R.string.saved_mht_ok else R.string.export_failed),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        YueToast.show(activity, activity.getString(if (res != null) R.string.saved_mht_ok else R.string.export_failed), if (res != null) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
                     }
                 }
             } else {
@@ -118,11 +115,7 @@ object YuePageExporter {
                     runCatching { src.delete() }
                     activity.runOnUiThread {
                         if (!activity.isFinishing && !activity.isDestroyed) {
-                            Toast.makeText(
-                                activity,
-                                activity.getString(if (ok) R.string.saved_mht_ok else R.string.export_failed),
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            YueToast.show(activity, activity.getString(if (ok) R.string.saved_mht_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
                         }
                     }
                 }.start()
@@ -147,16 +140,16 @@ object YuePageExporter {
                 onToggleFloatingChrome(false)
             }
             if (bmp == null) {
-                Toast.makeText(activity, activity.getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(activity, activity.getString(R.string.export_failed), YueToast.Kind.ERROR)
                 return@launch
             }
             val saved = withContext(Dispatchers.IO) { saveBitmapToGallery(activity, bmp, title) }
             bmp.recycle()
             if (saved == null) {
-                Toast.makeText(activity, activity.getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(activity, activity.getString(R.string.export_failed), YueToast.Kind.ERROR)
                 return@launch
             }
-            Toast.makeText(activity, activity.getString(R.string.saved_image_ok), Toast.LENGTH_SHORT).show()
+            YueToast.show(activity, activity.getString(R.string.saved_image_ok), YueToast.Kind.SUCCESS)
             try {
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "image/png"
@@ -398,10 +391,10 @@ object YuePageExporter {
                     .setIntent(launchIntent)
                     .build()
                 sm.requestPinShortcut(info, null)
-                Toast.makeText(act, act.getString(vn.tp.yue.R.string.add_to_home_screen_done), Toast.LENGTH_SHORT).show()
+                YueToast.show(act, act.getString(vn.tp.yue.R.string.add_to_home_screen_done), YueToast.Kind.SUCCESS)
                 return
             }
-            Toast.makeText(act, act.getString(vn.tp.yue.R.string.add_to_home_screen_unsupported), Toast.LENGTH_SHORT).show()
+            YueToast.show(act, act.getString(vn.tp.yue.R.string.add_to_home_screen_unsupported), YueToast.Kind.ERROR)
         } else {
             val addIntent = Intent("com.android.launcher.action.INSTALL_SHORTCUT").apply {
                 putExtra(Intent.EXTRA_SHORTCUT_INTENT, launchIntent)
@@ -409,7 +402,7 @@ object YuePageExporter {
                 putExtra(Intent.EXTRA_SHORTCUT_ICON, iconBmp)
             }
             act.sendBroadcast(addIntent)
-            Toast.makeText(act, act.getString(vn.tp.yue.R.string.add_to_home_screen_done), Toast.LENGTH_SHORT).show()
+            YueToast.show(act, act.getString(vn.tp.yue.R.string.add_to_home_screen_done), YueToast.Kind.SUCCESS)
         }
     }
 

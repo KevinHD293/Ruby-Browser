@@ -625,6 +625,10 @@
     <string name="download_clear_done">Clear completed</string>
     <string name="download_pause_all">Pause all</string>
     <string name="download_no_space">Not enough free storage space</string>
+    <string name="download_toast_started">Downloading %1$s</string>
+    <string name="download_toast_done">Downloaded %1$s</string>
+    <string name="download_toast_failed">Couldn\'t download %1$s</string>
+    <string name="download_toast_view">View</string>
     <string name="passwords_fields_required">Please enter website, account, and password</string>
     <string name="reader_appearance">Reading style</string>
     <string name="reader_text_size">Text size</string>

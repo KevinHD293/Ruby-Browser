@@ -31,6 +31,7 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
             onBackgroundSettled = { ctx -> YueDnsVpnService.stopCleanly(ctx) }
         }
         registerActivityLifecycleCallbacks(this)
+        vn.tp.yue.ui.YueToast.install(this)
     }
 
     private fun detectIncognitoProcess(): Boolean {

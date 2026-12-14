@@ -12,7 +12,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.nativecore.YueNative
@@ -307,7 +306,7 @@ object YueSiteControlsSheet {
                 YueDialogs.DialogAction(ctx.getString(R.string.copy_all), YueDialogs.ActionRole.SECONDARY) {
                     val cmClip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cmClip?.setPrimaryClip(ClipData.newPlainText(host, raw))
-                    Toast.makeText(ctx, ctx.getString(R.string.link_copied), Toast.LENGTH_SHORT).show()
+                    YueToast.show(ctx, ctx.getString(R.string.link_copied), YueToast.Kind.SUCCESS)
                 },
                 YueDialogs.DialogAction(ctx.getString(R.string.cookies_add), YueDialogs.ActionRole.PRIMARY, dismissOnClick = false) {
                     YueDialogs.showDualInput(

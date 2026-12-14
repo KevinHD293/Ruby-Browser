@@ -1,5 +1,7 @@
 package vn.tp.yue.userscripts
 
+import vn.tp.yue.ui.YueToast
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,7 +11,6 @@ import android.os.Looper
 import android.util.Base64
 import android.webkit.CookieManager
 import android.webkit.WebView
-import android.widget.Toast
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -402,7 +403,7 @@ object YueUserscriptEngine {
                 val msg = if (title.isNotEmpty() && text.isNotEmpty()) "$title: $text" else (text.ifEmpty { title })
                 if (msg.isNotEmpty()) {
                     mainHandler.post {
-                        Toast.makeText(ctx.applicationContext, msg.take(180), Toast.LENGTH_SHORT).show()
+                        YueToast.show(ctx.applicationContext, msg.take(180))
                     }
                 }
                 return true

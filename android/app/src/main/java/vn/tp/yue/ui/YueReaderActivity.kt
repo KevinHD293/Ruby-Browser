@@ -15,7 +15,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import org.json.JSONObject
 import vn.tp.yue.R
 import vn.tp.yue.core.WindowInsetsControllerCompat
@@ -209,7 +208,7 @@ class YueReaderActivity : Activity() {
             }
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText(parsedTitle, allText))
-            Toast.makeText(this, getString(R.string.copied_article), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.copied_article), YueToast.Kind.SUCCESS)
         })
 
         articleCol.removeAllViews()

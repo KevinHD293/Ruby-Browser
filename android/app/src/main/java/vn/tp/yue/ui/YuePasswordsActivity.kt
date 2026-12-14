@@ -19,7 +19,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.data.YuePasswordVault
@@ -72,7 +71,7 @@ class YuePasswordsActivity : Activity() {
             }
             setOnClickListener {
                 if (YuePrefsClient.loadCredentials(this@YuePasswordsActivity).isEmpty()) {
-                    Toast.makeText(this@YuePasswordsActivity, getString(R.string.passwords_empty), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this@YuePasswordsActivity, getString(R.string.passwords_empty))
                     return@setOnClickListener
                 }
                 requestUnlockThenRunAction {
@@ -282,14 +281,14 @@ class YuePasswordsActivity : Activity() {
                     val oldHost = existing?.host?.lowercase()
                     val newHost = YuePasswordVault.extractCleanHost(host)
                     if (newHost.isEmpty() || user.isEmpty() || pass.isEmpty()) {
-                        Toast.makeText(this, getString(R.string.passwords_fields_required), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this, getString(R.string.passwords_fields_required), YueToast.Kind.ERROR)
                         return@DialogAction
                     }
                     if (existing != null && (oldHost != newHost || existing.username != user)) {
                         YuePrefsClient.deleteCredential(this, existing.id)
                     }
                     if (YuePasswordVault.saveLogin(this, host, user, pass)) {
-                        Toast.makeText(this, getString(R.string.passwords_saved_ok), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this, getString(R.string.passwords_saved_ok), YueToast.Kind.SUCCESS)
                         reloadList()
                         dialogRef?.dismiss()
                         activeSensitiveDialog = null
@@ -426,7 +425,7 @@ class YuePasswordsActivity : Activity() {
                         } else {
                             getString(R.string.passwords_import_empty)
                         }
-                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        YueToast.show(this, msg, long = true)
                     }
                     reloadList()
                 }
@@ -437,7 +436,7 @@ class YuePasswordsActivity : Activity() {
     private fun requestExportWithUnlock() {
         val items = YuePrefsClient.loadCredentials(this)
         if (items.isEmpty()) {
-            Toast.makeText(this, getString(R.string.passwords_empty), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.passwords_empty))
             return
         }
         requestUnlockThenRunAction {
@@ -478,7 +477,7 @@ class YuePasswordsActivity : Activity() {
             }
             runOnUiThread {
                 if (!isFinishing && !isDestroyed && ok) {
-                    Toast.makeText(this, getString(R.string.passwords_export_done, count), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this, getString(R.string.passwords_export_done, count), YueToast.Kind.SUCCESS)
                 }
             }
         }.start()
@@ -487,9 +486,9 @@ class YuePasswordsActivity : Activity() {
     private fun openSystemAutofillSettings() {
         try {
             startActivity(Intent(Settings.ACTION_SETTINGS))
-            Toast.makeText(this, getString(R.string.passwords_autofill_unavailable), Toast.LENGTH_LONG).show()
+            YueToast.show(this, getString(R.string.passwords_autofill_unavailable), long = true)
         } catch (_: Exception) {
-            Toast.makeText(this, getString(R.string.passwords_autofill_unavailable), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.passwords_autofill_unavailable))
         }
     }
 
@@ -506,7 +505,7 @@ class YuePasswordsActivity : Activity() {
                 }
             }
             cm?.setPrimaryClip(clip)
-            Toast.makeText(this, getString(R.string.copied_article), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.copied_article), YueToast.Kind.SUCCESS)
         }
 
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }

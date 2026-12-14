@@ -1,5 +1,7 @@
 package vn.tp.yue.qr
 
+import vn.tp.yue.ui.YueToast
+
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -30,7 +32,6 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.nativecore.YueNative
@@ -217,7 +218,7 @@ class YueQrScannerActivity : Activity() {
                         }
                     )
                 } else {
-                    Toast.makeText(this, getString(R.string.qr_camera_denied), Toast.LENGTH_LONG).show()
+                    YueToast.show(this, getString(R.string.qr_camera_denied), YueToast.Kind.ERROR, long = true)
                 }
             }
         }
@@ -331,7 +332,7 @@ class YueQrScannerActivity : Activity() {
                 }
             }, cameraHandler)
         } catch (_: SecurityException) {
-            Toast.makeText(this, getString(R.string.qr_camera_denied), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.qr_camera_denied), YueToast.Kind.ERROR)
         } catch (_: CameraAccessException) {
         }
     }
@@ -492,7 +493,7 @@ class YueQrScannerActivity : Activity() {
             val bmp = contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, opts)
             } ?: run {
-                runOnUiThread { Toast.makeText(this, getString(R.string.qr_no_code_found), Toast.LENGTH_SHORT).show() }
+                runOnUiThread { YueToast.show(this, getString(R.string.qr_no_code_found)) }
                 return
             }
             val w = bmp.width
@@ -513,11 +514,11 @@ class YueQrScannerActivity : Activity() {
                 if (result.isNotEmpty() && decoded.compareAndSet(false, true)) {
                     deliverResult(result)
                 } else if (result.isEmpty()) {
-                    Toast.makeText(this, getString(R.string.qr_no_code_found), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this, getString(R.string.qr_no_code_found))
                 }
             }
         } catch (_: Exception) {
-            runOnUiThread { Toast.makeText(this, getString(R.string.qr_no_code_found), Toast.LENGTH_SHORT).show() }
+            runOnUiThread { YueToast.show(this, getString(R.string.qr_no_code_found)) }
         }
     }
 

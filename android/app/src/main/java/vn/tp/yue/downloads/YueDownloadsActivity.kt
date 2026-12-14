@@ -1,5 +1,7 @@
 package vn.tp.yue.downloads
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
@@ -21,7 +23,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -83,7 +84,7 @@ class YueDownloadsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(YueTheme.dp(this@YueDownloadsActivity, 44f), YueTheme.dp(this@YueDownloadsActivity, 44f))
             setOnClickListener {
                 DownloadCoordinator.pauseAll(this@YueDownloadsActivity)
-                Toast.makeText(this@YueDownloadsActivity, getString(R.string.download_pause_all), Toast.LENGTH_SHORT).show()
+                YueToast.show(this@YueDownloadsActivity, getString(R.string.download_pause_all))
                 startRefreshLoop()
             }
         }
@@ -97,7 +98,7 @@ class YueDownloadsActivity : Activity() {
             }
             setOnClickListener {
                 DownloadCoordinator.clearCompleted(this@YueDownloadsActivity)
-                Toast.makeText(this@YueDownloadsActivity, getString(R.string.download_clear_done), Toast.LENGTH_SHORT).show()
+                YueToast.show(this@YueDownloadsActivity, getString(R.string.download_clear_done), YueToast.Kind.SUCCESS)
                 startRefreshLoop()
             }
         }
@@ -513,7 +514,7 @@ class YueDownloadsActivity : Activity() {
             items += YueDialogs.MenuItem(getString(R.string.download_action_copy_url), YueIcons.COPY) {
                 val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("url", row.record.url))
-                Toast.makeText(this, getString(R.string.link_copied), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.link_copied), YueToast.Kind.SUCCESS)
             }
         }
         items += YueDialogs.MenuItem(getString(R.string.delete), YueIcons.TRASH, danger = true) {
@@ -558,7 +559,7 @@ class YueDownloadsActivity : Activity() {
         try {
             startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
         } catch (_: Exception) {
-            Toast.makeText(this, getString(R.string.download_open_failed), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.download_open_failed), YueToast.Kind.ERROR)
         }
     }
 

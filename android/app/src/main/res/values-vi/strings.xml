@@ -625,6 +625,10 @@
     <string name="download_clear_done">Dọn đã xong</string>
     <string name="download_pause_all">Tạm dừng tất cả</string>
     <string name="download_no_space">Bộ nhớ trống không đủ để tải tệp này</string>
+    <string name="download_toast_started">Đang tải: %1$s</string>
+    <string name="download_toast_done">Đã tải xong: %1$s</string>
+    <string name="download_toast_failed">Tải không thành công: %1$s</string>
+    <string name="download_toast_view">Xem</string>
     <string name="passwords_fields_required">Vui lòng nhập đầy đủ trang web, tài khoản và mật khẩu</string>
     <string name="reader_appearance">Kiểu hiển thị đọc sách</string>
     <string name="reader_text_size">Cỡ chữ</string>

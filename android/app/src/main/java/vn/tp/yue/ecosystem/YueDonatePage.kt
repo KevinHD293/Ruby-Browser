@@ -1,5 +1,7 @@
 package vn.tp.yue.ecosystem
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -15,7 +17,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -373,7 +374,7 @@ object YueDonatePage {
     private fun copyToClipboard(ctx: Context, text: String, label: String) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(ctx, ctx.getString(R.string.donate_toast_copied, label, text), Toast.LENGTH_SHORT).show()
+        YueToast.show(ctx, ctx.getString(R.string.donate_toast_copied, label, text), YueToast.Kind.SUCCESS)
     }
 
     private fun cardContainer(act: Activity, palette: YueTheme.Palette): LinearLayout {

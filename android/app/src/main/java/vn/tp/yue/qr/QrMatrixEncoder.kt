@@ -1,5 +1,7 @@
 package vn.tp.yue.qr
 
+import vn.tp.yue.ui.YueToast
+
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -12,7 +14,6 @@ import android.provider.MediaStore
 import android.view.Gravity
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.ui.YueTheme
 import java.io.File
@@ -496,11 +497,7 @@ object QrMatrixEncoder {
             }.getOrDefault(false)
             copy.recycle()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                Toast.makeText(
-                    appCtx,
-                    appCtx.getString(if (ok) R.string.saved_image_ok else R.string.export_failed),
-                    Toast.LENGTH_SHORT
-                ).show()
+                YueToast.show(appCtx, appCtx.getString(if (ok) R.string.saved_image_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
             }
         }.start()
     }
@@ -518,7 +515,7 @@ object QrMatrixEncoder {
             copy.recycle()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 if (uri == null) {
-                    Toast.makeText(appCtx, appCtx.getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                    YueToast.show(appCtx, appCtx.getString(R.string.export_failed), YueToast.Kind.ERROR)
                     return@post
                 }
                 val share = Intent(Intent.ACTION_SEND).apply {

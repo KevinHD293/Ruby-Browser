@@ -1,12 +1,13 @@
 package vn.tp.yue.ecosystem
 
+import vn.tp.yue.ui.YueToast
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.widget.Toast
 import vn.tp.yue.R
 import java.net.URLEncoder
 
@@ -65,11 +66,7 @@ object BankingAppDetector {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Yue Donate STK", accountNumber))
 
-        Toast.makeText(
-            context,
-            context.getString(R.string.bank_app_copied_opening, VietQrGenerator.TPBANK_NAME, accountNumber, accountName, bankApp.shortName),
-            Toast.LENGTH_SHORT
-        ).show()
+        YueToast.show(context, context.getString(R.string.bank_app_copied_opening, VietQrGenerator.TPBANK_NAME, accountNumber, accountName, bankApp.shortName), YueToast.Kind.SUCCESS)
 
         try {
             val encodedName = URLEncoder.encode(accountName, "UTF-8")
@@ -98,7 +95,7 @@ object BankingAppDetector {
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(launchIntent)
             } else {
-                Toast.makeText(context, context.getString(R.string.bank_app_cannot_open, bankApp.appName), Toast.LENGTH_SHORT).show()
+                YueToast.show(context, context.getString(R.string.bank_app_cannot_open, bankApp.appName), YueToast.Kind.ERROR)
             }
         } catch (_: Throwable) {
             try {
@@ -107,10 +104,10 @@ object BankingAppDetector {
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(launchIntent)
                 } else {
-                    Toast.makeText(context, context.getString(R.string.bank_app_cannot_open, bankApp.appName), Toast.LENGTH_SHORT).show()
+                    YueToast.show(context, context.getString(R.string.bank_app_cannot_open, bankApp.appName), YueToast.Kind.ERROR)
                 }
             } catch (_: Throwable) {
-                Toast.makeText(context, context.getString(R.string.bank_app_cannot_open, bankApp.appName), Toast.LENGTH_SHORT).show()
+                YueToast.show(context, context.getString(R.string.bank_app_cannot_open, bankApp.appName), YueToast.Kind.ERROR)
             }
         }
     }

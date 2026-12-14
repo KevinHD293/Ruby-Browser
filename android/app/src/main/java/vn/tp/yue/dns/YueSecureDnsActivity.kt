@@ -1,5 +1,7 @@
 package vn.tp.yue.dns
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -14,7 +16,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.data.YuePrefsClient
@@ -243,14 +244,14 @@ class YueSecureDnsActivity : Activity() {
                 val chosen = YuePrefsClient.getString(this@YueSecureDnsActivity, YuePrefsClient.KEY_DNS_PROVIDER, "auto")
                 val u = customUrlEt.text?.toString()?.trim().orEmpty()
                 if (chosen == "custom" && !isValidCustomDohUrl(u)) {
-                    Toast.makeText(this@YueSecureDnsActivity, getString(R.string.dns_test_fail), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this@YueSecureDnsActivity, getString(R.string.dns_test_fail), YueToast.Kind.ERROR)
                     return@setOnClickListener
                 }
                 if (u.isNotEmpty()) {
                     YuePrefsClient.putString(this@YueSecureDnsActivity, YuePrefsClient.KEY_DNS_CUSTOM_URL, u)
                 }
                 if (enableSwitch.isChecked) YueDnsVpnService.ensureStartedIfForeground(this@YueSecureDnsActivity)
-                Toast.makeText(this@YueSecureDnsActivity, getString(R.string.save), Toast.LENGTH_SHORT).show()
+                YueToast.show(this@YueSecureDnsActivity, getString(R.string.save))
             }
         }
         body.addView(saveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -282,7 +283,7 @@ class YueSecureDnsActivity : Activity() {
                 syncingSwitch = true
                 enableSwitch.isChecked = false
                 syncingSwitch = false
-                Toast.makeText(this, getString(R.string.dns_test_fail), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.dns_test_fail), YueToast.Kind.ERROR)
                 return
             }
             YuePrefsClient.putString(this, YuePrefsClient.KEY_DNS_CUSTOM_URL, u)
@@ -401,7 +402,7 @@ class YueSecureDnsActivity : Activity() {
     private fun runProviderTest() {
         val provider = YuePrefsClient.getString(this, YuePrefsClient.KEY_DNS_PROVIDER, "auto")
         val custom = customUrlEt.text?.toString()?.trim() ?: ""
-        Toast.makeText(this, getString(R.string.dns_testing), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.dns_testing))
         Thread {
             val res = try { YueNative.nativeDnsTestProvider(provider, custom) } catch (_: Throwable) { "ERR" }
             runOnUiThread {
@@ -411,7 +412,7 @@ class YueSecureDnsActivity : Activity() {
                 } else {
                     getString(R.string.dns_test_fail)
                 }
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                YueToast.show(this, msg, long = true)
             }
         }.start()
     }

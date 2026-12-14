@@ -1,5 +1,7 @@
 package vn.tp.yue.userscripts
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -14,7 +16,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -375,7 +376,7 @@ class YueExtensionsStoreActivity : Activity() {
             return
         }
         if (item.repoFullName.isBlank()) return
-        Toast.makeText(this, getString(R.string.loading), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.loading))
         activityScope.launch {
             val found = withContext(Dispatchers.IO) {
                 resolveUserscriptUrlsFromRepo(item.repoFullName, item.defaultBranch)
@@ -383,7 +384,7 @@ class YueExtensionsStoreActivity : Activity() {
             if (isFinishing || isDestroyed) return@launch
             when {
                 found.isEmpty() -> {
-                    Toast.makeText(this@YueExtensionsStoreActivity, getString(R.string.extensions_store_no_script_found), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this@YueExtensionsStoreActivity, getString(R.string.extensions_store_no_script_found))
                 }
                 found.size == 1 -> installScriptUrl(found[0].second)
                 else -> {
