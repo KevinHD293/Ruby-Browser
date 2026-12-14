@@ -853,4 +853,25 @@
     <string name="extensions_reload_notice">Đã lưu — tải lại trang để áp dụng</string>
     <string name="extensions_official_badge_title">Tiện ích chính chủ Yue</string>
     <string name="extensions_official_badge_desc">Tiện ích này được phát triển và xác thực chính thức bởi đội ngũ Trình duyệt Yue (Nguyệt Sắc).</string>
+    <string name="bm_all">Tất cả</string>
+    <string name="bm_favorites">Yêu thích</string>
+    <string name="bm_read_later">Đọc sau</string>
+    <string name="bm_new_folder">Thư mục mới</string>
+    <string name="bm_folder">Thư mục</string>
+    <string name="bm_no_folder">Không có thư mục</string>
+    <string name="bm_move_to">Chuyển vào thư mục</string>
+    <string name="bm_add_favorite">Thêm vào Yêu thích</string>
+    <string name="bm_remove_favorite">Bỏ khỏi Yêu thích</string>
+    <string name="bm_mark_read">Đánh dấu đã đọc</string>
+    <string name="bm_open_offline">Đọc bản đã lưu</string>
+    <string name="bm_saved_offline">Đã lưu vào Đọc sau. Có thể đọc khi không có mạng.</string>
+    <string name="bm_saved_link_only">Đã lưu vào Đọc sau (chỉ lưu liên kết, không tìm thấy nội dung đọc được)</string>
+    <string name="bm_reorder">Sắp xếp</string>
+    <string name="bm_rename_folder">Đổi tên thư mục</string>
+    <string name="bm_delete_folder">Xoá thư mục</string>
+    <string name="bm_delete_folder_msg">Các dấu trang bên trong vẫn được giữ và chuyển về Tất cả.</string>
+    <string name="bm_folder_name">Tên thư mục</string>
+    <string name="bm_save_options">Lưu dấu trang</string>
+    <string name="bm_offline_badge">Offline</string>
+    <string name="bm_drag_hint">Kéo tay nắm để đổi thứ tự</string>
 </resources>

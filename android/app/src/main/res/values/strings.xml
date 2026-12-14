@@ -853,4 +853,25 @@
     <string name="extensions_reload_notice">Saved — reload page to apply</string>
     <string name="extensions_official_badge_title">Official Yue Extension</string>
     <string name="extensions_official_badge_desc">This extension is developed and verified by the Yue Browser (Nguyệt Sắc) Official Team.</string>
+    <string name="bm_all">All</string>
+    <string name="bm_favorites">Favorites</string>
+    <string name="bm_read_later">Read later</string>
+    <string name="bm_new_folder">New folder</string>
+    <string name="bm_folder">Folder</string>
+    <string name="bm_no_folder">No folder</string>
+    <string name="bm_move_to">Move to folder</string>
+    <string name="bm_add_favorite">Add to favorites</string>
+    <string name="bm_remove_favorite">Remove from favorites</string>
+    <string name="bm_mark_read">Mark as read</string>
+    <string name="bm_open_offline">Read saved copy</string>
+    <string name="bm_saved_offline">Saved to Read later. You can read it offline.</string>
+    <string name="bm_saved_link_only">Saved to Read later (link only, no readable text found)</string>
+    <string name="bm_reorder">Reorder</string>
+    <string name="bm_rename_folder">Rename folder</string>
+    <string name="bm_delete_folder">Delete folder</string>
+    <string name="bm_delete_folder_msg">The bookmarks inside stay and move back to All.</string>
+    <string name="bm_folder_name">Folder name</string>
+    <string name="bm_save_options">Save bookmark</string>
+    <string name="bm_offline_badge">Offline</string>
+    <string name="bm_drag_hint">Drag the handle to change the order</string>
 </resources>

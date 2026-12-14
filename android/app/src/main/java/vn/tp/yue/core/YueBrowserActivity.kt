@@ -1789,6 +1789,14 @@ open class YueBrowserActivity : Activity() {
                 }
             }
 
+            override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
+                // Kept for bookmarks and the new tab page; private windows leave no trace.
+                if (!isIncognito && icon != null) {
+                    val u = view.url ?: tab.url
+                    if (u.startsWith("http")) vn.tp.yue.data.YueFavicons.save(this@YueBrowserActivity, u, icon)
+                }
+            }
+
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                 val host = YueNative.nativeExtractHost(tab.url)
                 val site = YuePrefsClient.getSiteSetting(this@YueBrowserActivity, host)
@@ -2510,6 +2518,8 @@ open class YueBrowserActivity : Activity() {
                     if (!tab.isNtp && tab.url.isNotEmpty()) shareUrl(tab.url, tab.title)
                 },
                 onReaderMode = { openReaderMode() },
+                onReadLater = { saveForLater() },
+                onBookmarkOptions = { showBookmarkOptions() },
                 onExportSheet = { openExportSheet() },
                 onTextZoom = { openTextZoomSheet() },
                 onExtensions = {
@@ -3679,6 +3689,93 @@ open class YueBrowserActivity : Activity() {
             if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
         }
         startActivity(Intent.createChooser(share, getString(R.string.share_link)))
+    }
+
+    /** Bookmarks the page into Read later and keeps the readable text for offline reading. */
+    private fun saveForLater() {
+        val tab = tabManager.activeTab() ?: return
+        val wv = tab.webView
+        if (tab.isNtp || wv == null || !tab.url.startsWith("http")) {
+            YueToast.show(this, getString(R.string.reader_empty))
+            return
+        }
+        val url = tab.url
+        val title = tab.title.ifBlank { url }
+        if (!YuePrefsClient.isBookmarked(this, url)) YuePrefsClient.saveBookmark(this, "", url, title)
+        YuePrefsClient.setBookmarkMeta(this, url, readLater = true)
+        if (isIncognito || readerModeJs.isEmpty()) {
+            YueToast.show(this, getString(R.string.bm_saved_link_only), YueToast.Kind.SUCCESS)
+            return
+        }
+        wv.evaluateJavascript(readerModeJs) { rawJson ->
+            val decoded = decodeEvaluateJsString(rawJson)
+            val hasText = decoded.length > 200 && runCatching {
+                (org.json.JSONObject(decoded).optJSONArray("blocks")?.length() ?: 0) >= 2
+            }.getOrDefault(false)
+            val path = if (hasText) runCatching {
+                val dir = java.io.File(filesDir, "read_later").apply { mkdirs() }
+                val f = java.io.File(dir, "${Integer.toHexString(url.hashCode())}_${url.length}.json")
+                f.writeText(decoded, Charsets.UTF_8)
+                f.absolutePath
+            }.getOrNull() else null
+            if (path != null) YuePrefsClient.setBookmarkMeta(this, url, offlinePath = path)
+            YueToast.show(
+                this,
+                getString(if (path != null) R.string.bm_saved_offline else R.string.bm_saved_link_only),
+                YueToast.Kind.SUCCESS
+            )
+        }
+    }
+
+    /** Long-press on the bookmark button: pick a folder, star it, or keep it for later. */
+    private fun showBookmarkOptions() {
+        val tab = tabManager.activeTab() ?: return
+        if (tab.isNtp) return
+        val url = tab.url
+        if (!YuePrefsClient.isBookmarked(this, url)) YuePrefsClient.saveBookmark(this, "", url, tab.title.ifBlank { url })
+        val entry = YuePrefsClient.loadBookmarks(this).firstOrNull { it.url == url } ?: return
+        val folders = YuePrefsClient.loadBookmarkFolders(this)
+        YueDialogs.showActionMenu(
+            ctx = this,
+            title = getString(R.string.bm_save_options),
+            subtitle = entry.title,
+            iconPath = YueIcons.BOOKMARK,
+            palette = palette,
+            items = listOf(
+                YueDialogs.MenuItem(getString(if (entry.favorite) R.string.bm_remove_favorite else R.string.bm_add_favorite), YueIcons.STAR) {
+                    YuePrefsClient.setBookmarkMeta(this, url, favorite = !entry.favorite)
+                    YueToast.show(this, getString(R.string.bookmark_added), YueToast.Kind.SUCCESS)
+                },
+                YueDialogs.MenuItem(getString(R.string.bm_read_later), YueIcons.BOOK_OPEN) { saveForLater() },
+                YueDialogs.MenuItem(
+                    getString(R.string.bm_move_to) + if (entry.folder.isNotEmpty()) " (${entry.folder})" else "",
+                    YueIcons.FOLDER
+                ) {
+                    val names = listOf(getString(R.string.bm_no_folder)) + folders + ("+ " + getString(R.string.bm_new_folder))
+                    val sel = if (entry.folder.isEmpty()) 0 else (folders.indexOf(entry.folder) + 1).coerceAtLeast(0)
+                    YueDialogs.showSingleChoice(this, getString(R.string.bm_move_to), names, sel, YueIcons.FOLDER, palette) { i ->
+                        if (i <= folders.size) {
+                            YuePrefsClient.setBookmarkMeta(this, url, folder = if (i == 0) "" else folders[i - 1])
+                            YueToast.show(this, getString(R.string.bookmark_added), YueToast.Kind.SUCCESS)
+                        } else {
+                            YueDialogs.showTextInput(
+                                ctx = this,
+                                title = getString(R.string.bm_new_folder),
+                                hint = getString(R.string.bm_folder_name),
+                                iconPath = YueIcons.FOLDER,
+                                palette = palette
+                            ) { raw ->
+                                val n = raw.trim().take(80)
+                                if (n.isNotEmpty()) {
+                                    YuePrefsClient.setBookmarkMeta(this, url, folder = n)
+                                    YueToast.show(this, getString(R.string.bookmark_added), YueToast.Kind.SUCCESS)
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        )
     }
 
     private fun openReaderMode() {

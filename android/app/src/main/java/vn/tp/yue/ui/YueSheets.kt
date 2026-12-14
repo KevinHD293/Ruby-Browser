@@ -78,6 +78,8 @@ object YueSheets {
         val onCopyLink: () -> Unit,
         val onShare: () -> Unit,
         val onReaderMode: () -> Unit,
+        val onReadLater: () -> Unit = {},
+        val onBookmarkOptions: () -> Unit = {},
         val onExportSheet: () -> Unit,
         val onTextZoom: () -> Unit,
         val onExtensions: () -> Unit,
@@ -366,7 +368,7 @@ object YueSheets {
         addQuickIcon(YueIcons.FORWARD, actions.canGoForward, false, act.getString(R.string.forward), click = actions.onForward)
         addQuickIcon(YueIcons.RELOAD, true, false, act.getString(R.string.reload), click = actions.onReload)
         addQuickIcon(YueIcons.COPY, true, false, act.getString(R.string.copy_link), onLong = actions.onShare, click = actions.onCopyLink)
-        addQuickIcon(YueIcons.BOOKMARK, true, actions.isBookmarked, act.getString(R.string.bookmarks), click = actions.onBookmarkToggle)
+        addQuickIcon(YueIcons.BOOKMARK, true, actions.isBookmarked, act.getString(R.string.bookmarks), onLong = actions.onBookmarkOptions, click = actions.onBookmarkToggle)
         addQuickIcon(YueIcons.PLUS, true, true, act.getString(R.string.new_tab), click = actions.onNewTab)
         grid.addView(quickStrip)
 
@@ -391,7 +393,7 @@ object YueSheets {
             Tile(YueIcons.SETTINGS, act.getString(R.string.settings), onLongClick = actions.onLayoutPreset, click = actions.onSettings)
         )
         val proTiles = listOf(
-            Tile(YueIcons.BOOK_OPEN, act.getString(R.string.menu_reader_short), click = actions.onReaderMode),
+            Tile(YueIcons.BOOK_OPEN, act.getString(R.string.menu_reader_short), onLongClick = actions.onReadLater, click = actions.onReaderMode),
             Tile(YueIcons.EXPORT, act.getString(R.string.menu_export_short), onLongClick = actions.onShare, click = actions.onExportSheet),
             Tile(YueIcons.TEXT_SIZE, act.getString(R.string.menu_zoom_short), click = actions.onTextZoom),
             Tile(YueIcons.DNS, act.getString(R.string.menu_dns_short), click = actions.onSecureDns),

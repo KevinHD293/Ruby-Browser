@@ -49,10 +49,16 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 url TEXT NOT NULL UNIQUE,
                 title TEXT NOT NULL,
-                created_ms INTEGER NOT NULL
+                created_ms INTEGER NOT NULL,
+                folder TEXT NOT NULL DEFAULT '',
+                favorite INTEGER NOT NULL DEFAULT 0,
+                read_later INTEGER NOT NULL DEFAULT 0,
+                offline_path TEXT NOT NULL DEFAULT '',
+                position INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
+        db.execSQL("CREATE TABLE bookmark_folders (name TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL DEFAULT 0)")
         db.execSQL(
             """
             CREATE TABLE shortcuts (
@@ -221,6 +227,20 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 runCatching { db.execSQL(sql) }
             }
         }
+        if (oldVersion < 8) {
+            // Bookmark folders, favorites (new tab bar), read later with an offline copy, manual order.
+            val v8 = arrayOf(
+                "ALTER TABLE bookmarks ADD COLUMN folder TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE bookmarks ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE bookmarks ADD COLUMN read_later INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE bookmarks ADD COLUMN offline_path TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0",
+                "CREATE TABLE IF NOT EXISTS bookmark_folders (name TEXT PRIMARY KEY NOT NULL, position INTEGER NOT NULL DEFAULT 0)"
+            )
+            for (sql in v8) {
+                runCatching { db.execSQL(sql) }
+            }
+        }
     }
 
     private fun seedDefaultShortcuts(db: SQLiteDatabase) {
@@ -277,6 +297,6 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "yue_browser.db"
-        private const val DB_VERSION = 7
+        private const val DB_VERSION = 8
     }
 }

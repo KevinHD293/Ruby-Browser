@@ -221,15 +221,78 @@ class YueDataProvider : ContentProvider() {
                 val url = extras?.getString("url")?.trim() ?: return out
                 val title = extras.getString("title")?.trim()?.ifEmpty { url } ?: url
                 if (url.isEmpty()) return out
-                if (oldUrl.isNotEmpty() && oldUrl != url) {
-                    db.delete("bookmarks", "url = ?", arrayOf(oldUrl))
+                // Editing keeps the folder, star, offline copy and place in the list.
+                val key = if (oldUrl.isNotEmpty() && bookmarkExists(db, oldUrl)) oldUrl else url
+                if (bookmarkExists(db, key)) {
+                    if (key != url) db.delete("bookmarks", "url = ?", arrayOf(url))
+                    val cv = ContentValues().apply {
+                        put("url", url)
+                        put("title", title.take(200))
+                        extras.getString("folder")?.let { put("folder", it.trim().take(80)) }
+                    }
+                    db.update("bookmarks", cv, "url = ?", arrayOf(key))
+                } else {
+                    val cv = ContentValues().apply {
+                        put("url", url)
+                        put("title", title.take(200))
+                        put("created_ms", System.currentTimeMillis())
+                        put("folder", extras.getString("folder")?.trim()?.take(80).orEmpty())
+                        if (extras.getBoolean("favorite", false)) put("favorite", 1)
+                        put("position", topBookmarkPosition(db))
+                    }
+                    db.insertWithOnConflict("bookmarks", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
                 }
-                val cv = ContentValues().apply {
-                    put("url", url)
-                    put("title", title.take(200))
-                    put("created_ms", System.currentTimeMillis())
+                extras.getString("folder")?.trim()?.takeIf { it.isNotEmpty() }?.let { ensureFolder(db, it) }
+                out.putBoolean("ok", true)
+            }
+            METHOD_SET_BOOKMARK_META -> {
+                val url = extras?.getString("url") ?: return out
+                val cv = ContentValues()
+                if (extras.containsKey("folder")) cv.put("folder", extras.getString("folder").orEmpty().trim().take(80))
+                if (extras.containsKey("favorite")) cv.put("favorite", if (extras.getBoolean("favorite")) 1 else 0)
+                if (extras.containsKey("read_later")) cv.put("read_later", if (extras.getBoolean("read_later")) 1 else 0)
+                if (extras.containsKey("offline_path")) cv.put("offline_path", extras.getString("offline_path").orEmpty())
+                if (cv.size() > 0) out.putBoolean("ok", db.update("bookmarks", cv, "url = ?", arrayOf(url)) > 0)
+                extras.getString("folder")?.trim()?.takeIf { it.isNotEmpty() }?.let { ensureFolder(db, it) }
+            }
+            METHOD_REORDER_BOOKMARKS -> {
+                val urls = extras?.getStringArrayList("urls") ?: return out
+                db.beginTransaction()
+                try {
+                    urls.forEachIndexed { i, u ->
+                        db.update("bookmarks", ContentValues().apply { put("position", i) }, "url = ?", arrayOf(u))
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
                 }
-                db.insertWithOnConflict("bookmarks", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+                out.putBoolean("ok", true)
+            }
+            METHOD_LOAD_BOOKMARK_FOLDERS -> {
+                val names = ArrayList<String>()
+                db.rawQuery(
+                    "SELECT name FROM (SELECT name, position FROM bookmark_folders UNION SELECT DISTINCT folder AS name, 1000000 AS position FROM bookmarks WHERE folder != '') GROUP BY name ORDER BY MIN(position), name COLLATE NOCASE",
+                    null
+                ).use { c -> while (c.moveToNext()) names.add(c.getString(0)) }
+                out.putStringArrayList("names", names)
+            }
+            METHOD_SAVE_BOOKMARK_FOLDER -> {
+                val old = extras?.getString("old")?.trim().orEmpty()
+                val name = extras?.getString("name")?.trim()?.take(80).orEmpty()
+                if (name.isEmpty()) return out
+                if (old.isNotEmpty() && old != name) {
+                    db.update("bookmarks", ContentValues().apply { put("folder", name) }, "folder = ?", arrayOf(old))
+                    db.update("bookmark_folders", ContentValues().apply { put("name", name) }, "name = ?", arrayOf(old))
+                }
+                ensureFolder(db, name)
+                out.putBoolean("ok", true)
+            }
+            METHOD_DELETE_BOOKMARK_FOLDER -> {
+                val name = extras?.getString("name")?.trim().orEmpty()
+                if (name.isEmpty()) return out
+                // The bookmarks stay, back at the top level.
+                db.update("bookmarks", ContentValues().apply { put("folder", "") }, "folder = ?", arrayOf(name))
+                db.delete("bookmark_folders", "name = ?", arrayOf(name))
                 out.putBoolean("ok", true)
             }
             METHOD_DELETE_BOOKMARK -> {
@@ -252,6 +315,7 @@ class YueDataProvider : ContentProvider() {
                         put("url", url)
                         put("title", title.take(200))
                         put("created_ms", System.currentTimeMillis())
+                        put("position", topBookmarkPosition(db))
                     }
                     db.insertWithOnConflict("bookmarks", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
                     out.putBoolean("bookmarked", true)
@@ -266,14 +330,26 @@ class YueDataProvider : ContentProvider() {
             METHOD_LOAD_BOOKMARKS -> {
                 val urls = ArrayList<String>()
                 val titles = ArrayList<String>()
-                db.rawQuery("SELECT url, title FROM bookmarks ORDER BY created_ms DESC", null).use { c ->
+                val folders = ArrayList<String>()
+                val flags = ArrayList<Int>()
+                val offline = ArrayList<String>()
+                db.rawQuery(
+                    "SELECT url, title, folder, favorite, read_later, offline_path FROM bookmarks ORDER BY position ASC, created_ms DESC",
+                    null
+                ).use { c ->
                     while (c.moveToNext()) {
                         urls.add(c.getString(0))
                         titles.add(c.getString(1))
+                        folders.add(c.getString(2))
+                        flags.add((if (c.getInt(3) != 0) 1 else 0) or (if (c.getInt(4) != 0) 2 else 0))
+                        offline.add(c.getString(5))
                     }
                 }
                 out.putStringArrayList("urls", urls)
                 out.putStringArrayList("titles", titles)
+                out.putStringArrayList("folders", folders)
+                out.putIntegerArrayList("flags", flags)
+                out.putStringArrayList("offline", offline)
             }
             METHOD_LOAD_SHORTCUTS -> {
                 val ids = ArrayList<String>()
@@ -703,6 +779,21 @@ class YueDataProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
+    private fun bookmarkExists(db: android.database.sqlite.SQLiteDatabase, url: String): Boolean =
+        db.rawQuery("SELECT 1 FROM bookmarks WHERE url = ?", arrayOf(url)).use { it.moveToFirst() }
+
+    /** New bookmarks go on top of the hand-made order. */
+    private fun topBookmarkPosition(db: android.database.sqlite.SQLiteDatabase): Int =
+        db.rawQuery("SELECT MIN(position) FROM bookmarks", null).use { c -> if (c.moveToFirst() && !c.isNull(0)) c.getInt(0) - 1 else 0 }
+
+    private fun ensureFolder(db: android.database.sqlite.SQLiteDatabase, name: String) {
+        val cv = ContentValues().apply {
+            put("name", name)
+            put("position", db.rawQuery("SELECT COUNT(*) FROM bookmark_folders", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 })
+        }
+        db.insertWithOnConflict("bookmark_folders", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
     companion object {
         const val AUTHORITY = "vn.tp.yue.provider"
         val CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
@@ -721,6 +812,11 @@ class YueDataProvider : ContentProvider() {
         const val METHOD_DELETE_BOOKMARK = "delete_bookmark"
         const val METHOD_IS_BOOKMARKED = "is_bookmarked"
         const val METHOD_LOAD_BOOKMARKS = "load_bookmarks"
+        const val METHOD_SET_BOOKMARK_META = "set_bookmark_meta"
+        const val METHOD_REORDER_BOOKMARKS = "reorder_bookmarks"
+        const val METHOD_LOAD_BOOKMARK_FOLDERS = "load_bookmark_folders"
+        const val METHOD_SAVE_BOOKMARK_FOLDER = "save_bookmark_folder"
+        const val METHOD_DELETE_BOOKMARK_FOLDER = "delete_bookmark_folder"
         const val METHOD_LOAD_SHORTCUTS = "load_shortcuts"
         const val METHOD_SAVE_SHORTCUT = "save_shortcut"
         const val METHOD_DELETE_SHORTCUT = "delete_shortcut"

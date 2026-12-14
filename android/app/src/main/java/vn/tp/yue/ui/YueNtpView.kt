@@ -267,6 +267,12 @@ class YueNtpView(
             contentCol.addView(card)
         }
 
+        // 3b. Favorites bar: starred bookmarks, scrollable, with their site icons.
+        if (!incognito) {
+            val favs = YuePrefsClient.loadBookmarks(context).filter { it.favorite }
+            if (favs.isNotEmpty()) contentCol.addView(buildFavoritesBar(favs, topGapDp = if (showShortcuts || showSearch) 14f else 4f))
+        }
+
         // 4. Unified MagicOS 11 × Brave Protection Telemetry Card (optional)
         if (showTelemetry) {
             val telemetryCard = LinearLayout(context).apply {
@@ -409,23 +415,77 @@ class YueNtpView(
         }
     }
 
+    private fun buildFavoritesBar(favs: List<YuePrefsClient.BookmarkEntry>, topGapDp: Float): LinearLayout {
+        val col = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = YueTheme.dp(context, topGapDp)
+            }
+        }
+        col.addView(YueTheme.text(context, context.getString(R.string.bm_favorites).uppercase(), 11f, palette.textSecondary, medium = true).apply {
+            letterSpacing = 0.08f
+            setPadding(YueTheme.dp(context, 6f), 0, 0, YueTheme.dp(context, 8f))
+        })
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        favs.forEachIndexed { idx, bm ->
+            val host = vn.tp.yue.nativecore.YueNative.nativeExtractHost(bm.url).removePrefix("www.")
+            val chip = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = YueTheme.ripple(context, palette.surface, 18f, palette.isDark, palette.divider, 0.6f)
+                setPadding(YueTheme.dp(context, 8f), 0, YueTheme.dp(context, 14f), 0)
+                addView(siteBadge(bm.url, bm.title, shortcutAccentFor(bm.url, idx), 24f, 8f), LinearLayout.LayoutParams(YueTheme.dp(context, 24f), YueTheme.dp(context, 24f)))
+                addView(YueTheme.text(context, bm.title.ifBlank { host }, 12.5f, palette.textPrimary).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    maxWidth = YueTheme.dp(context, 140f)
+                    setPadding(YueTheme.dp(context, 8f), 0, 0, 0)
+                })
+                setOnClickListener { callbacks.onShortcutClicked(bm.url) }
+            }
+            row.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, YueTheme.dp(context, 40f)).apply {
+                marginEnd = YueTheme.dp(context, 8f)
+            })
+        }
+        col.addView(android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            clipToPadding = false
+            addView(row)
+        })
+        return col
+    }
+
+    /** Saved site icon when there is one, else the first letter on a tinted square. */
+    private fun siteBadge(url: String, title: String, tint: Int, sizeDp: Float, radiusDp: Float): View {
+        val icon = if (incognito) null else vn.tp.yue.data.YueFavicons.load(context, url)
+        if (icon != null) {
+            return android.widget.ImageView(context).apply {
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                setImageBitmap(icon)
+                val pad = YueTheme.dp(context, sizeDp * 0.16f)
+                setPadding(pad, pad, pad, pad)
+                background = YueTheme.rounded(palette.pillBg, radiusDp, context)
+            }
+        }
+        return TextView(context).apply {
+            text = title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
+            textSize = sizeDp * 0.385f
+            setTextColor(tint)
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            gravity = Gravity.CENTER
+            background = YueTheme.rounded(YueTheme.withAlpha(tint, if (palette.isDark) 34 else 24), radiusDp, context)
+        }
+    }
+
     private fun buildShortcutCell(
         item: YuePrefsClient.ShortcutEntry,
         idx: Int,
         blockedTotal: Long,
         dnsLabel: String
     ): LinearLayout {
-        val letter = item.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
         val tint = shortcutAccentFor(item.url, idx)
-        val softFill = YueTheme.withAlpha(tint, if (palette.isDark) 34 else 24)
-        val badge = TextView(context).apply {
-            text = letter
-            textSize = 18.5f
-            setTextColor(tint)
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-            gravity = Gravity.CENTER
-            background = YueTheme.rounded(softFill, 16f, context)
-        }
+        val badge = siteBadge(item.url, item.title, tint, 48f, 16f)
         val label = YueTheme.text(context, item.title, 11.5f, palette.textPrimary).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
