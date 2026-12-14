@@ -60,8 +60,12 @@ class YueDownloadService : Service() {
     private data class SegState(
         val start: Long,
         @Volatile var cur: Long,
-        val end: Long
-    )
+        /** Moves down when a free thread takes over the second half of this range. */
+        @Volatile var end: Long
+    ) {
+        /** A thread is working on it (not saved). */
+        @Volatile var claimed: Boolean = false
+    }
 
     private class TaskControl(
         val taskId: Long,
@@ -485,9 +489,10 @@ class YueDownloadService : Service() {
             var rangedProgressKept = false
 
             if (acceptRanges && totalBytes >= MULTI_THRESHOLD_BYTES && (maxThreads > 1 || savedSegments != null)) {
-                val segs = savedSegments ?: buildInitialSegments(totalBytes, maxThreads)
+                // Copy-on-write: threads split ranges while progress is read from other threads.
+                val segs = java.util.concurrent.CopyOnWriteArrayList(savedSegments ?: buildInitialSegments(totalBytes, maxThreads))
                 activeSegs = segs
-                success = runMultiSegmentDownload(ctrl, resolvedUrl, finalName, finalMime, partFile, metaFile, totalBytes, etag, ua, segs)
+                success = runMultiSegmentDownload(ctrl, resolvedUrl, finalName, finalMime, partFile, metaFile, totalBytes, etag, ua, segs, maxThreads)
                 if (!success && !ctrl.cancelFlag.get()) {
                     if (currentDownloadedBytes(partFile, segs) > 0L) {
                         // Ranges work but the network kept dropping: keep the segments so Retry resumes
@@ -583,7 +588,8 @@ class YueDownloadService : Service() {
         totalBytes: Long,
         etag: String,
         ua: String,
-        segments: List<SegState>
+        segments: java.util.concurrent.CopyOnWriteArrayList<SegState>,
+        threads: Int
     ): Boolean {
         return try {
             RandomAccessFile(partFile, "rw").use { raf ->
@@ -595,33 +601,61 @@ class YueDownloadService : Service() {
                 val lastSpeedBps = AtomicLong(0L)
                 val lastMetaWriteMs = AtomicLong(0L)
                 val metaLock = Any()
-                val activeSegments = segments.filter { it.cur <= it.end }
-                if (activeSegments.isEmpty()) return true
+                if (segments.none { it.cur <= it.end }) return true
+                segments.forEach { it.claimed = false }
 
-                val latch = CountDownLatch(activeSegments.size)
-                val failures = AtomicInteger(0)
+                // Next range for a free thread: an unclaimed one, else the second half of the
+                // range with the most left. The split point stays far ahead of the reader there,
+                // so the two never write the same bytes.
+                fun claimNext(): SegState? = synchronized(metaLock) {
+                    segments.firstOrNull { !it.claimed && it.cur <= it.end }?.let {
+                        it.claimed = true
+                        return@synchronized it
+                    }
+                    if (segments.size >= MAX_SEGMENTS) return@synchronized null
+                    val victim = segments.filter { it.claimed && it.cur <= it.end }
+                        .maxByOrNull { it.end - it.cur } ?: return@synchronized null
+                    val left = victim.end - victim.cur + 1L
+                    if (left < MIN_SPLIT_BYTES) return@synchronized null
+                    val mid = victim.cur + left / 2L
+                    val piece = SegState(mid, mid, victim.end).also { it.claimed = true }
+                    victim.end = mid - 1L
+                    segments.add(segments.indexOf(victim) + 1, piece)
+                    piece
+                }
 
-                for (seg in activeSegments) {
+                // Threads with nothing left to take simply stop.
+                val workers = threads.coerceIn(1, 8)
+                val latch = CountDownLatch(workers)
+
+                repeat(workers) {
                     segmentPool.execute {
                         try {
-                            var ok = false
-                            var attempt = 0
-                            var rounds = 0
-                            while (attempt < MAX_ATTEMPTS && rounds < MAX_ROUNDS && !ok && !ctrl.cancelFlag.get()) {
-                                attempt++
-                                rounds++
-                                val before = seg.cur
-                                ok = downloadSegmentIntoChannel(
-                                    ctrl, urlStr, ua, etag, seg, segments, channel, totalBytes,
-                                    doneSum, lastSpeedSampleBytes, lastSpeedSampleMs, lastSpeedBps,
-                                    lastMetaWriteMs, metaLock, metaFile, filename, mime
-                                )
-                                if (!ok && seg.cur > before) attempt = 0
-                                if (!ok && offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); break }
-                                if (!ok && hopeless(ctrl)) break
-                                if (!ok && !ctrl.cancelFlag.get()) backoff(ctrl, attempt)
+                            while (!ctrl.cancelFlag.get()) {
+                                val seg = claimNext() ?: break
+                                var ok = false
+                                var attempt = 0
+                                var rounds = 0
+                                while (attempt < MAX_ATTEMPTS && rounds < MAX_ROUNDS && !ok && !ctrl.cancelFlag.get()) {
+                                    attempt++
+                                    rounds++
+                                    val before = seg.cur
+                                    ok = downloadSegmentIntoChannel(
+                                        ctrl, urlStr, ua, etag, seg, segments, channel, totalBytes,
+                                        doneSum, lastSpeedSampleBytes, lastSpeedSampleMs, lastSpeedBps,
+                                        lastMetaWriteMs, metaLock, metaFile, filename, mime
+                                    )
+                                    if (!ok && seg.cur > before) attempt = 0
+                                    if (!ok && offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); break }
+                                    if (!ok && hopeless(ctrl)) break
+                                    if (!ok && !ctrl.cancelFlag.get()) backoff(ctrl, attempt)
+                                }
+                                if (!ok) {
+                                    // Leave the range for another thread; this one stops.
+                                    synchronized(metaLock) { seg.claimed = false }
+                                    break
+                                }
                             }
-                            if (!ok && !ctrl.cancelFlag.get()) failures.incrementAndGet()
                         } finally {
                             latch.countDown()
                         }
@@ -630,7 +664,7 @@ class YueDownloadService : Service() {
                 latch.await()
                 channel.force(true)
                 synchronized(metaLock) { writeMeta(metaFile, urlStr, totalBytes, etag, segments) }
-                failures.get() == 0 && !ctrl.cancelFlag.get() && segments.all { it.cur > it.end }
+                !ctrl.cancelFlag.get() && segments.all { it.cur > it.end }
             }
         } catch (_: Exception) {
             false
@@ -1529,6 +1563,9 @@ class YueDownloadService : Service() {
         const val NOTIF_STATE_BASE = 9300
         private const val NOTIF_COMPLETE_BASE = 9200
         private const val MULTI_THRESHOLD_BYTES = 2L * 1024L * 1024L
+        /** A range is split only when this much is left, so each half is worth a new connection. */
+        private const val MIN_SPLIT_BYTES = 4L * 1024L * 1024L
+        private const val MAX_SEGMENTS = 64
         /** How long the service waits in the foreground for the network before handing over to JobScheduler. */
         private const val WAIT_MAX_MS = 10L * 60_000L
         private const val WAIT_CHECK_MS = 30_000L
