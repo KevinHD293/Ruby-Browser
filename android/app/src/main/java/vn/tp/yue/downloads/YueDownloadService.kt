@@ -71,7 +71,7 @@ class YueDownloadService : Service() {
         val mimeType: String,
         val incognito: Boolean,
         val isHls: Boolean,
-        val partPath: String,
+        @Volatile var partPath: String,
         val audioUrl: String = "",
         val audioOnly: Boolean = false,
         val cancelFlag: AtomicBoolean = AtomicBoolean(false),
@@ -366,9 +366,16 @@ class YueDownloadService : Service() {
     }
 
     private fun executeHttpTask(ctrl: TaskControl) {
-        val partFile = File(ctrl.partPath.ifEmpty { File(DownloadCoordinator.partDir(this), "dl_${ctrl.taskId}.part").absolutePath })
+        val privatePart = File(DownloadCoordinator.partDir(this), "dl_${ctrl.taskId}.part")
+        var partFile = File(ctrl.partPath.ifEmpty { privatePart.absolutePath })
+        if (DirectStore.isDirect(this, partFile) && !partFile.exists()) {
+            // The unfinished file in Download is gone (removed by the user or expired): start over privately.
+            runCatching { metaFileFor(this, partFile).delete() }
+            partFile = privatePart
+            ctrl.partPath = privatePart.absolutePath
+        }
         partFile.parentFile?.mkdirs()
-        val metaFile = File(partFile.parentFile, "${partFile.name}.meta")
+        var metaFile = metaFileFor(this, partFile)
         val ua = UserAgentManager.cleanMobileUserAgent(applicationContext)
 
         var resolvedUrl = ctrl.url
@@ -448,10 +455,23 @@ class YueDownloadService : Service() {
                 }
             }
 
+            if (!partFile.exists() && savedSegments == null && !DirectStore.isDirect(this, partFile)) {
+                // A fresh download goes straight into Download, so it is never copied at the end.
+                DirectStore.create(applicationContext, finalName, finalMime)?.let { direct ->
+                    runCatching { metaFile.delete() }
+                    partFile = direct
+                    metaFile = metaFileFor(this, direct)
+                    // A resume after a pause or a network wait must find this file, not the old path.
+                    ctrl.partPath = direct.absolutePath
+                    DownloadCoordinator.recordOrUpsert(applicationContext, recordNow(DownloadCoordinator.STATUS_RUNNING), ctrl.incognito)
+                }
+            }
+
             if (totalBytes > 0L) {
-                // The finished .part is copied into Downloads, so both copies exist for a moment.
+                // A private .part is copied into Downloads at the end, so both copies exist for a moment.
+                val direct = DirectStore.isDirect(this, partFile)
                 val alreadyHave = currentDownloadedBytes(partFile, savedSegments).coerceIn(0L, totalBytes)
-                val need = (totalBytes - alreadyHave) + totalBytes + 16L * 1024L * 1024L
+                val need = (totalBytes - alreadyHave) + (if (direct) 0L else totalBytes) + 16L * 1024L * 1024L
                 val avail = runCatching { StatFs(partFile.parentFile!!.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
                 if (avail < need) {
                     ctrl.note(DownloadNetwork.ERR_NO_SPACE)
@@ -476,7 +496,12 @@ class YueDownloadService : Service() {
                     } else {
                         // Ranges never worked: remove the sparse pre-allocated file so the single-stream
                         // fallback never mistakes zero holes for data.
-                        cleanupPartFiles(partFile)
+                        if (DirectStore.isDirect(this, partFile)) {
+                            runCatching { RandomAccessFile(partFile, "rw").use { it.setLength(0L) } }
+                            runCatching { metaFile.delete() }
+                        } else {
+                            cleanupPartFiles(partFile)
+                        }
                         activeSegs = null
                     }
                 }
@@ -512,9 +537,14 @@ class YueDownloadService : Service() {
 
             if (success && partFile.exists() && (totalBytes == 0L || partFile.length() > 0L)) {
                 val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(applicationContext, ctrl.taskId, partFile, finalName, finalMime, ctrl.incognito)
-                val exported = DownloadCoordinator.exportCompletedPartFile(applicationContext, partFile, finalName, finalMime)
+                val direct = DirectStore.isDirect(this, partFile)
+                val exported = if (direct) {
+                    DirectStore.publish(applicationContext, partFile)
+                } else {
+                    DownloadCoordinator.exportCompletedPartFile(applicationContext, partFile, finalName, finalMime)
+                }
                 if (exported != null) {
-                    cleanupPartFiles(partFile)
+                    if (direct) runCatching { metaFile.delete() } else cleanupPartFiles(partFile)
                     val writtenBytes = exported.second
                     DownloadCoordinator.recordOrUpsert(
                         applicationContext,
@@ -1473,7 +1503,7 @@ class YueDownloadService : Service() {
         return if (partFile.exists()) partFile.length() else 0L
     }
 
-    private fun cleanupPartFiles(partFile: File) = cleanupPartFilesStatic(partFile)
+    private fun cleanupPartFiles(partFile: File) = cleanupPartFilesStatic(this, partFile)
 
     private fun offline(): Boolean = DownloadNetwork.blockReason(this) != DownloadNetwork.ERR_NONE
 
@@ -1530,12 +1560,21 @@ class YueDownloadService : Service() {
         var isRunning: Boolean = false
             private set
 
-        fun cleanupPartFilesStatic(partFile: File) {
-            runCatching { partFile.delete() }
-            partFile.parentFile?.let { dir ->
-                runCatching { File(dir, "${partFile.name}.meta").delete() }
-            }
+        fun cleanupPartFilesStatic(ctx: Context, partFile: File) {
+            if (DirectStore.isDirect(ctx, partFile)) DirectStore.delete(ctx, partFile) else runCatching { partFile.delete() }
+            runCatching { metaFileFor(ctx, partFile).delete() }
         }
+
+        /**
+         * Segment table for a download. Next to an app-private .part; for a direct download in
+         * shared storage it stays in app storage, named after the file's path.
+         */
+        fun metaFileFor(ctx: Context, partFile: File): File =
+            if (DirectStore.isDirect(ctx, partFile)) {
+                File(DownloadCoordinator.partDir(ctx), "ms_${Integer.toHexString(partFile.absolutePath.hashCode())}.meta")
+            } else {
+                File(partFile.parentFile, "${partFile.name}.meta")
+            }
     }
 }
 
@@ -1587,7 +1626,7 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     val partPath = intent.getStringExtra(YueDownloadService.EXTRA_PART_PATH).orEmpty().ifEmpty {
                         DownloadCoordinator.findRecordById(appCtx, taskId)?.partPath.orEmpty()
                     }
-                    if (partPath.isNotEmpty()) YueDownloadService.cleanupPartFilesStatic(File(partPath))
+                    if (partPath.isNotEmpty()) YueDownloadService.cleanupPartFilesStatic(context, File(partPath))
                     DownloadCoordinator.deleteRecord(appCtx, taskId)
                     DownloadCoordinator.removeLiveProgress(taskId)
                 }

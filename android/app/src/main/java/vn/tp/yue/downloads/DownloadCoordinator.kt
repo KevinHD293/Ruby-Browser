@@ -303,7 +303,7 @@ object DownloadCoordinator {
         val partFile = File(rec.partPath.ifEmpty { File(partDir(appCtx), "dl_${rec.externalId}.part").absolutePath })
         if (DownloadNetwork.base(rec.errorCode) == DownloadNetwork.ERR_CHANGED) {
             // The server's copy changed: the saved part belongs to the old file.
-            YueDownloadService.cleanupPartFilesStatic(partFile)
+            YueDownloadService.cleanupPartFilesStatic(appCtx, partFile)
         }
         recordOrUpsert(appCtx, rec.copy(status = STATUS_QUEUED, partPath = partFile.absolutePath, errorCode = 0), effectiveIncognito)
         launchServiceIntent(
@@ -344,9 +344,7 @@ object DownloadCoordinator {
             }
         }
         if (rec.partPath.isNotEmpty()) {
-            val pf = File(rec.partPath)
-            runCatching { pf.delete() }
-            pf.parentFile?.let { dir -> runCatching { File(dir, "${pf.name}.meta").delete() } }
+            YueDownloadService.cleanupPartFilesStatic(appCtx, File(rec.partPath))
         }
         removeLiveProgress(rec.externalId)
         deleteRecord(appCtx, rec.externalId)
