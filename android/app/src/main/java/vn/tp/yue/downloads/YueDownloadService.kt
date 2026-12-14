@@ -137,9 +137,13 @@ class YueDownloadService : Service() {
             for (ctrl in activeTasks.values) if (ctrl.waiting) resumeParked(ctrl)
         } else if (block == DownloadNetwork.WAIT_WIFI) {
             for (ctrl in activeTasks.values) {
-                if (!ctrl.waiting && !ctrl.isHls && !ctrl.cancelFlag.get()) {
+                if (!ctrl.waiting && !ctrl.cancelFlag.get()) {
                     ctrl.waitRequested = true
                     ctrl.cancelFlag.set(true)
+                    if (ctrl.isHls) {
+                        YueNative.nativeHlsCancel(ctrl.taskId)
+                        YueNative.nativeHlsCancel(ctrl.taskId - 10_000_000L)
+                    }
                 }
             }
         }
@@ -833,16 +837,18 @@ class YueDownloadService : Service() {
     }
 
     private fun executeHlsTask(ctrl: TaskControl) {
-        val partDir = DownloadCoordinator.partDir(applicationContext)
-        val tmpPrimary = File(partDir, "hls_${ctrl.taskId}_v.tmp")
-        val tmpAudio = if (ctrl.audioUrl.isNotEmpty() && !ctrl.audioOnly) File(partDir, "hls_${ctrl.taskId}_a.tmp") else null
-        val tmpMuxed = File(partDir, "hls_${ctrl.taskId}_mux.mp4")
+        val app = applicationContext
+        val tmpPrimary = HlsResumeState.primaryFile(app, ctrl.taskId)
+        val tmpAudio = if (ctrl.audioUrl.isNotEmpty() && !ctrl.audioOnly) HlsResumeState.audioFile(app, ctrl.taskId) else null
+        val tmpMuxed = HlsResumeState.muxFile(app, ctrl.taskId)
 
         val baseName = ctrl.filename.substringBeforeLast('.').ifBlank { "yue_video_${System.currentTimeMillis()}" }
         val initialExt = if (ctrl.audioOnly) "m4a" else "mp4"
         val initialName = "$baseName.$initialExt"
         val initialMime = if (ctrl.audioOnly) "audio/mp4" else "video/mp4"
 
+        // Temp files stay for a pause, a network wait or a failure, so the next run resumes.
+        var dropTemps = false
         val myRun = ctrl.runId
         try {
             ctrl.error = 0
@@ -850,15 +856,17 @@ class YueDownloadService : Service() {
                 hlsFailOrPark(ctrl, initialName, initialMime)
                 return
             }
+            val state = HlsResumeState.forTask(app, ctrl.taskId, ctrl.audioUrl, ctrl.audioOnly)
+            val savedBytes = state.videoBytes + state.audioBytes
             DownloadCoordinator.updateLiveProgress(
                 ctrl.taskId,
-                DownloadCoordinator.LiveProgress(0, 0L, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
+                DownloadCoordinator.LiveProgress(0, savedBytes, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
             )
             DownloadCoordinator.recordOrUpsert(
-                applicationContext,
+                app,
                 YuePrefsClient.DownloadRecord(
                     ctrl.taskId, initialName, ctrl.url, "", initialMime,
-                    0L, 0L, DownloadCoordinator.STATUS_RUNNING, true, ctrl.refererUrl, ""
+                    0L, savedBytes, DownloadCoordinator.STATUS_RUNNING, true, ctrl.refererUrl, ""
                 ),
                 ctrl.incognito
             )
@@ -868,68 +876,101 @@ class YueDownloadService : Service() {
                 CookieManager.getInstance().getCookie(ctrl.url)?.takeIf { it.isNotEmpty() }
                     ?: CookieManager.getInstance().getCookie(ctrl.refererUrl).orEmpty()
             } else ""
-            val ua = UserAgentManager.cleanMobileUserAgent(applicationContext)
+            val ua = UserAgentManager.cleanMobileUserAgent(app)
             val hasSepAudio = tmpAudio != null
 
-            tmpPrimary.createNewFile()
-            val primaryPfd = ParcelFileDescriptor.open(tmpPrimary, ParcelFileDescriptor.MODE_READ_WRITE)
-            val resPrimary = try {
-                YueNative.nativeHlsDownloadToFd(
-                    ctrl.taskId,
-                    ctrl.url,
-                    ctrl.refererUrl,
-                    cookie,
-                    ua,
-                    primaryPfd.fd,
-                    object : YueNative.HlsProgressCallback {
-                        override fun onProgress(percent: Int, bytesWritten: Long) {
-                            val uiPct = if (hasSepAudio) (percent * 80) / 100 else percent
-                            DownloadCoordinator.updateLiveProgress(
-                                ctrl.taskId,
-                                DownloadCoordinator.LiveProgress(uiPct, bytesWritten, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
-                            )
-                            refreshProgressNotification(force = false)
+            // Stopped by the user: a pause keeps what was fetched, a cancel drops it.
+            // Wi-Fi only on mobile data: wait for Wi-Fi with what was fetched.
+            fun stoppedByUser(bytes: Long): Boolean {
+                if (ctrl.waitRequested && !ctrl.pauseRequested && !ctrl.cancelRequested) {
+                    park(ctrl, DownloadNetwork.WAIT_WIFI, YuePrefsClient.DownloadRecord(
+                        ctrl.taskId, initialName, ctrl.url, "", initialMime,
+                        0L, bytes, DownloadCoordinator.STATUS_WAITING, true, ctrl.refererUrl, ""
+                    ))
+                    return true
+                }
+                if (ctrl.cancelRequested) {
+                    dropTemps = true
+                    DownloadCoordinator.deleteRecord(app, ctrl.taskId)
+                    cancelTaskProgressNotif(ctrl.taskId)
+                    return true
+                }
+                if (ctrl.pauseRequested) {
+                    val code = if (ctrl.bgLimited) DownloadNetwork.ERR_BG_LIMIT else 0
+                    DownloadCoordinator.recordOrUpsert(
+                        app,
+                        YuePrefsClient.DownloadRecord(
+                            ctrl.taskId, initialName, ctrl.url, "", initialMime,
+                            0L, bytes, DownloadCoordinator.STATUS_PAUSED, true, ctrl.refererUrl, "", errorCode = code
+                        ),
+                        ctrl.incognito
+                    )
+                    postPausedOrFailedNotification(
+                        ctrl.taskId, initialName, 0L, bytes, isFailed = false,
+                        statusOverride = if (code != 0) DownloadNetwork.reasonText(this, code) else null
+                    )
+                    return true
+                }
+                return false
+            }
+
+            var isFmp4 = state.videoFmp4
+            if (!(state.videoDone && tmpPrimary.length() >= state.videoBytes && state.videoBytes > 0L)) {
+                if (!tmpPrimary.exists()) tmpPrimary.createNewFile()
+                val primaryPfd = ParcelFileDescriptor.open(tmpPrimary, ParcelFileDescriptor.MODE_READ_WRITE)
+                val resPrimary = try {
+                    YueNative.nativeHlsDownloadToFd(
+                        ctrl.taskId, ctrl.url, ctrl.refererUrl, cookie, ua, primaryPfd.fd,
+                        state.videoSegs, state.videoBytes,
+                        object : YueNative.HlsProgressCallback {
+                            override fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int) {
+                                state.videoSegs = segmentsDone
+                                state.videoBytes = bytesWritten
+                                state.save()
+                                val uiPct = if (hasSepAudio) (percent * 80) / 100 else percent
+                                DownloadCoordinator.updateLiveProgress(
+                                    ctrl.taskId,
+                                    DownloadCoordinator.LiveProgress(uiPct, bytesWritten, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
+                                )
+                                refreshProgressNotification(force = false)
+                            }
                         }
-                    }
-                )
-            } finally {
-                runCatching { primaryPfd.close() }
+                    )
+                } finally {
+                    runCatching { primaryPfd.close() }
+                }
+                if (stoppedByUser(state.videoBytes)) return
+                if (!resPrimary.startsWith("OK\t")) {
+                    hlsFailOrPark(ctrl, initialName, initialMime, state.videoBytes)
+                    return
+                }
+                isFmp4 = resPrimary.split('\t').getOrNull(2) == "1"
+                state.videoDone = true
+                state.videoFmp4 = isFmp4
+                state.videoBytes = tmpPrimary.length()
+                state.save()
             }
-
-            if (ctrl.cancelRequested || ctrl.pauseRequested) {
-                DownloadCoordinator.deleteRecord(applicationContext, ctrl.taskId)
-                cancelTaskProgressNotif(ctrl.taskId)
-                return
-            }
-            if (!resPrimary.startsWith("OK\t")) {
-                hlsFailOrPark(ctrl, initialName, initialMime)
-                return
-            }
-
-            val parts = resPrimary.split('\t')
-            val isFmp4 = parts.getOrNull(2) == "1"
             var audioDownloaded = false
 
             if (tmpAudio != null && !ctrl.cancelFlag.get()) {
                 val audCookie = if (!ctrl.incognito && ctrl.audioUrl.startsWith("https://")) {
                     CookieManager.getInstance().getCookie(ctrl.audioUrl)?.takeIf { it.isNotEmpty() } ?: cookie
                 } else ""
-                tmpAudio.createNewFile()
+                if (!tmpAudio.exists()) tmpAudio.createNewFile()
                 val audPfd = ParcelFileDescriptor.open(tmpAudio, ParcelFileDescriptor.MODE_READ_WRITE)
                 val resAudio = try {
                     YueNative.nativeHlsDownloadToFd(
-                        ctrl.taskId - 10_000_000L,
-                        ctrl.audioUrl,
-                        ctrl.refererUrl,
-                        audCookie,
-                        ua,
-                        audPfd.fd,
+                        ctrl.taskId - 10_000_000L, ctrl.audioUrl, ctrl.refererUrl, audCookie, ua, audPfd.fd,
+                        state.audioSegs, state.audioBytes,
                         object : YueNative.HlsProgressCallback {
-                            override fun onProgress(percent: Int, bytesWritten: Long) {
+                            override fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int) {
+                                state.audioSegs = segmentsDone
+                                state.audioBytes = bytesWritten
+                                state.save()
                                 val uiPct = 80 + ((percent * 18) / 100)
                                 DownloadCoordinator.updateLiveProgress(
                                     ctrl.taskId,
-                                    DownloadCoordinator.LiveProgress(uiPct, tmpPrimary.length() + bytesWritten, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
+                                    DownloadCoordinator.LiveProgress(uiPct, state.videoBytes + bytesWritten, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
                                 )
                                 refreshProgressNotification(force = false)
                             }
@@ -938,12 +979,14 @@ class YueDownloadService : Service() {
                 } finally {
                     runCatching { audPfd.close() }
                 }
-                if (ctrl.cancelRequested || ctrl.pauseRequested) {
-                    DownloadCoordinator.deleteRecord(applicationContext, ctrl.taskId)
-                    cancelTaskProgressNotif(ctrl.taskId)
+                if (stoppedByUser(state.videoBytes + state.audioBytes)) return
+                audioDownloaded = resAudio.startsWith("OK\t") && tmpAudio.length() > 0L
+                if (!audioDownloaded && DownloadNetwork.blockReason(this) != DownloadNetwork.ERR_NONE) {
+                    // The audio track stopped because the network went: wait and finish it, rather
+                    // than saving a silent video.
+                    hlsFailOrPark(ctrl, initialName, initialMime, state.videoBytes + state.audioBytes)
                     return
                 }
-                audioDownloaded = resAudio.startsWith("OK\t") && tmpAudio.length() > 0L
             }
 
             // Remux with Android's built-in MediaExtractor + MediaMuxer:
@@ -966,12 +1009,13 @@ class YueDownloadService : Service() {
                     Triple(tmpPrimary, "$baseName.ts", "video/mp2t")
             }
 
-            val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(applicationContext, ctrl.taskId, uploadFile, finalOutName, finalOutMime, ctrl.incognito)
-            val exported = DownloadCoordinator.exportCompletedPartFile(applicationContext, uploadFile, finalOutName, finalOutMime)
+            val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(app, ctrl.taskId, uploadFile, finalOutName, finalOutMime, ctrl.incognito)
+            val exported = DownloadCoordinator.exportCompletedPartFile(app, uploadFile, finalOutName, finalOutMime)
             if (exported != null) {
+                dropTemps = true
                 val (finalUri, writtenBytes, cleanName) = exported
                 DownloadCoordinator.recordOrUpsert(
-                    applicationContext,
+                    app,
                     YuePrefsClient.DownloadRecord(
                         ctrl.taskId, cleanName, ctrl.url, finalUri.toString(), finalOutMime,
                         writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, true, ctrl.refererUrl, "",
@@ -980,28 +1024,29 @@ class YueDownloadService : Service() {
                     ctrl.incognito
                 )
                 cancelTaskProgressNotif(ctrl.taskId)
-                DownloadCoordinator.postCompletedNotification(applicationContext, ctrl.taskId, cleanName, finalUri, finalOutMime, thumbBmp)
+                DownloadCoordinator.postCompletedNotification(app, ctrl.taskId, cleanName, finalUri, finalOutMime, thumbBmp)
             } else {
                 ctrl.note(DownloadNetwork.ERR_SAVE)
-                hlsFailOrPark(ctrl, initialName, initialMime)
+                hlsFailOrPark(ctrl, initialName, initialMime, state.videoBytes + state.audioBytes)
             }
         } catch (e: Exception) {
             if (!ctrl.cancelRequested) {
                 ctrl.note(DownloadNetwork.fromException(e))
                 hlsFailOrPark(ctrl, initialName, initialMime)
+            } else {
+                dropTemps = true
             }
         } finally {
-            runCatching { tmpPrimary.delete() }
-            runCatching { tmpAudio?.delete() }
             runCatching { tmpMuxed.delete() }
+            if (dropTemps) HlsResumeState.clear(app, ctrl.taskId)
             if (!ctrl.waiting && ctrl.runId == myRun) finishTask(ctrl.taskId)
         }
     }
 
-    /** HLS has no resume yet: when offline it waits and starts again, otherwise it fails with the reason. */
-    private fun hlsFailOrPark(ctrl: TaskControl, name: String, mime: String) {
+    /** Offline: wait and resume from the last whole segment. Otherwise fail with the reason (Retry resumes too). */
+    private fun hlsFailOrPark(ctrl: TaskControl, name: String, mime: String, bytes: Long = 0L) {
         val rec = YuePrefsClient.DownloadRecord(
-            ctrl.taskId, name, ctrl.url, "", mime, 0L, 0L, DownloadCoordinator.STATUS_FAILED, true, ctrl.refererUrl, ""
+            ctrl.taskId, name, ctrl.url, "", mime, 0L, bytes, DownloadCoordinator.STATUS_FAILED, true, ctrl.refererUrl, ""
         )
         val block = DownloadNetwork.blockReason(this)
         if (block != DownloadNetwork.ERR_NONE) {
@@ -1010,7 +1055,7 @@ class YueDownloadService : Service() {
         }
         val code = if (ctrl.error != 0) ctrl.error else DownloadNetwork.ERR_UNKNOWN
         DownloadCoordinator.recordOrUpsert(applicationContext, rec.copy(errorCode = code), ctrl.incognito)
-        postPausedOrFailedNotification(ctrl.taskId, name, 0L, 0L, isFailed = true, errorCode = code)
+        postPausedOrFailedNotification(ctrl.taskId, name, 0L, bytes, isFailed = true, errorCode = code)
     }
 
     private fun muxHlsStreamsToMp4(primaryFile: File, separateAudioFile: File?, outFile: File, audioOnly: Boolean): Boolean {
@@ -1209,7 +1254,7 @@ class YueDownloadService : Service() {
         vn.tp.yue.core.YueLiveUpdate.promote(this, builder, if ((live?.totalBytes ?: 0L) > 0L) "$pct%" else null)
 
         val reqBase = ((ctrl?.taskId ?: 0L) and 0x1FFF).toInt() * 4
-        if (ctrl != null && !ctrl.isHls) {
+        if (ctrl != null) {
             val pausePi = PendingIntent.getBroadcast(
                 this,
                 300 + reqBase,

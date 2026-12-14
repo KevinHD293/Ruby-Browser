@@ -273,6 +273,7 @@ class YueDownloadsActivity : Activity() {
             runCatching { DownloadCoordinator.pruneThumbs(this, records) }
             if (!YueDownloadService.isRunning) {
                 runCatching { DirectStore.pruneOrphans(this, records.mapNotNullTo(HashSet()) { r -> r.partPath.takeIf { it.isNotEmpty() } }) }
+                runCatching { HlsResumeState.pruneOrphans(this, records.mapTo(HashSet()) { it.externalId }) }
             }
         }
         return records.map { rec ->
@@ -302,7 +303,7 @@ class YueDownloadsActivity : Activity() {
                 rec.isHls || rec.externalId >= 1_000_000_000L || rec.partPath.isNotEmpty() -> {
                     val st = if (rec.status == DownloadCoordinator.STATUS_RUNNING || rec.status == DownloadCoordinator.STATUS_QUEUED) {
                         if (YueDownloadService.isRunning) rec.status
-                        else if (rec.isHls) DownloadCoordinator.STATUS_FAILED else DownloadCoordinator.STATUS_PAUSED
+                        else DownloadCoordinator.STATUS_PAUSED
                     } else rec.status
                     val pct = if (rec.totalBytes > 0L) ((rec.downloadedBytes * 100L) / rec.totalBytes).toInt().coerceIn(0, 100) else 0
                     val uri = rec.localUri.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }
@@ -463,7 +464,7 @@ class YueDownloadsActivity : Activity() {
 
             // Primary contextual action button (Pause / Resume / Retry / Share)
             val primaryBtnIcon = when (row.effectiveStatus) {
-                DownloadCoordinator.STATUS_RUNNING -> if (!row.record.isHls) YueIcons.PAUSE else YueIcons.CLOSE
+                DownloadCoordinator.STATUS_RUNNING -> YueIcons.PAUSE
                 DownloadCoordinator.STATUS_QUEUED -> YueIcons.CLOSE
                 DownloadCoordinator.STATUS_WAITING -> YueIcons.PAUSE
                 DownloadCoordinator.STATUS_PAUSED -> YueIcons.PLAY
@@ -490,7 +491,7 @@ class YueDownloadsActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(YueTheme.dp(this@YueDownloadsActivity, 44f), YueTheme.dp(this@YueDownloadsActivity, 44f))
                     setOnClickListener {
                         when (row.effectiveStatus) {
-                            DownloadCoordinator.STATUS_RUNNING -> if (!row.record.isHls) DownloadCoordinator.pauseDownload(this@YueDownloadsActivity, row.record) else DownloadCoordinator.cancelAndDelete(this@YueDownloadsActivity, row.record)
+                            DownloadCoordinator.STATUS_RUNNING -> DownloadCoordinator.pauseDownload(this@YueDownloadsActivity, row.record)
                             DownloadCoordinator.STATUS_QUEUED -> DownloadCoordinator.cancelAndDelete(this@YueDownloadsActivity, row.record)
                             DownloadCoordinator.STATUS_WAITING -> DownloadCoordinator.pauseDownload(this@YueDownloadsActivity, row.record)
                             DownloadCoordinator.STATUS_PAUSED, DownloadCoordinator.STATUS_FAILED -> {
@@ -569,7 +570,7 @@ class YueDownloadsActivity : Activity() {
                 shareDownloadedItem(row)
             }
         }
-        if (row.effectiveStatus == DownloadCoordinator.STATUS_RUNNING && !row.record.isHls) {
+        if (row.effectiveStatus == DownloadCoordinator.STATUS_RUNNING) {
             items += YueDialogs.MenuItem(getString(R.string.download_action_pause), YueIcons.PAUSE) {
                 DownloadCoordinator.pauseDownload(this, row.record)
                 startRefreshLoop()

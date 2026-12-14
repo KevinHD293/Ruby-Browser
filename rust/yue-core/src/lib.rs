@@ -423,6 +423,8 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeHlsDownloadToFd
     cookie: JString<'a>,
     user_agent: JString<'a>,
     out_fd: jint,
+    resume_segs: jint,
+    resume_bytes: jlong,
     progress_cb: JObject<'a>,
 ) -> JString<'a> {
     safe_string(&mut env, "ERR\tUnexpected panic", |e| {
@@ -436,14 +438,21 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeHlsDownloadToFd
         } else {
             None
         };
-        let res = hls::download_hls_to_fd(task_id, &pl, &rf, &ck, &ua, out_fd, |pct, bytes| {
+        let segs = resume_segs.max(0) as u32;
+        let from = resume_bytes.max(0) as u64;
+        let res = hls::download_hls_to_fd(task_id, &pl, &rf, &ck, &ua, out_fd, segs, from, |pct, bytes, done, total| {
             if let (Some(ref vm), Some(ref gcb)) = (&jvm, &cb_ref) {
                 if let Ok(mut je) = vm.attach_current_thread() {
                     let _ = je.call_method(
                         gcb.as_obj(),
                         "onProgress",
-                        "(IJ)V",
-                        &[JValue::Int(pct as i32), JValue::Long(bytes as i64)],
+                        "(IJII)V",
+                        &[
+                            JValue::Int(pct as i32),
+                            JValue::Long(bytes as i64),
+                            JValue::Int(done as i32),
+                            JValue::Int(total as i32),
+                        ],
                     );
                 }
             }

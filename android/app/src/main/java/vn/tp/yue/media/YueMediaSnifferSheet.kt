@@ -204,7 +204,8 @@ object YueMediaSnifferSheet {
     private fun niceName(item: MediaSnifferRegistry.MediaItem, page: MediaSnifferRegistry.PageMeta?): String {
         val title = item.title.ifBlank { if (item.category == 1 || item.category == 2) page?.title.orEmpty() else "" }.trim()
         if (title.isEmpty()) return item.filename
-        val ext = item.filename.substringAfterLast('.', "").takeIf { it.length in 2..5 }
+        // A stream (HLS/DASH) is saved as one MP4/M4A file, not as its playlist.
+        val ext = item.filename.substringAfterLast('.', "").lowercase().takeIf { it.length in 2..5 && it != "m3u8" && it != "mpd" }
             ?: if (item.category == 2) "m4a" else "mp4"
         return vn.tp.yue.downloads.DownloadCoordinator.sanitizeFileName("${title.take(90)}.$ext")
     }
