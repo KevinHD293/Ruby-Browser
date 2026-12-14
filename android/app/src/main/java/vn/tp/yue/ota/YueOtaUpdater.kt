@@ -1,5 +1,7 @@
 package vn.tp.yue.ota
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -8,7 +10,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,7 +85,7 @@ object YueOtaUpdater {
     }
 
     fun checkInteractively(activity: Activity, scope: CoroutineScope, onDone: (() -> Unit)? = null) {
-        Toast.makeText(activity, activity.getString(R.string.ota_checking), Toast.LENGTH_SHORT).show()
+        YueToast.show(activity, activity.getString(R.string.ota_checking))
         val appCtx = activity.applicationContext
         scope.launch {
             val outcome = withContext(Dispatchers.IO) { checkLatestRelease(appCtx) }
@@ -93,11 +94,7 @@ object YueOtaUpdater {
             when (outcome) {
                 is CheckOutcome.UpdateAvailable -> showUpdateDialog(activity, scope, outcome.release)
                 is CheckOutcome.UpToDate -> {
-                    Toast.makeText(
-                        activity,
-                        activity.getString(R.string.ota_up_to_date, outcome.currentVersion),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    YueToast.show(activity, activity.getString(R.string.ota_up_to_date, outcome.currentVersion), YueToast.Kind.SUCCESS)
                 }
                 is CheckOutcome.Error -> {
                     vn.tp.yue.ui.YueDialogs.showConfirm(
@@ -577,7 +574,7 @@ object YueOtaUpdater {
         try {
             activity.startActivity(intent)
         } catch (e: Exception) {
-            Toast.makeText(activity, e.message ?: activity.getString(R.string.ota_installer_unavailable), Toast.LENGTH_LONG).show()
+            YueToast.show(activity, e.message ?: activity.getString(R.string.ota_installer_unavailable), long = true)
         }
     }
 

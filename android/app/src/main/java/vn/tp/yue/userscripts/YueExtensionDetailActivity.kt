@@ -1,5 +1,7 @@
 package vn.tp.yue.userscripts
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -16,7 +18,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -575,7 +576,7 @@ class YueExtensionDetailActivity : Activity() {
             addMetaRow(techCard, getString(R.string.extensions_detail_source), effectiveCodeUrl) {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("url", effectiveCodeUrl))
-                Toast.makeText(this, getString(R.string.extensions_detail_copied), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.extensions_detail_copied), YueToast.Kind.SUCCESS)
             }
         }
 
@@ -706,7 +707,7 @@ class YueExtensionDetailActivity : Activity() {
             return
         }
         if (extraRepoFullName.isBlank()) return
-        Toast.makeText(this, getString(R.string.loading), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.loading))
         activityScope.launch {
             val found = withContext(Dispatchers.IO) {
                 resolveAllScriptUrlsFromRepo(extraRepoFullName, extraDefaultBranch)
@@ -714,7 +715,7 @@ class YueExtensionDetailActivity : Activity() {
             if (isFinishing || isDestroyed) return@launch
             when {
                 found.isEmpty() -> {
-                    Toast.makeText(this@YueExtensionDetailActivity, getString(R.string.extensions_store_no_script_found), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this@YueExtensionDetailActivity, getString(R.string.extensions_store_no_script_found))
                 }
                 found.size == 1 -> triggerInstall(found[0].second)
                 else -> {
@@ -753,7 +754,7 @@ class YueExtensionDetailActivity : Activity() {
                 }
                 installedEntry = null
                 setResult(RESULT_OK)
-                Toast.makeText(this, getString(R.string.extensions_detail_removed, entry.name), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.extensions_detail_removed, entry.name), YueToast.Kind.SUCCESS)
                 renderUi()
             }
         )

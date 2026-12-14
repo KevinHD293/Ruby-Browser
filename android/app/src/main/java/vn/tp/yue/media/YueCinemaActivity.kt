@@ -1,5 +1,7 @@
 package vn.tp.yue.media
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -22,7 +24,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.Toast
 import android.widget.VideoView
 import vn.tp.yue.R
 import vn.tp.yue.core.UserAgentManager
@@ -272,7 +273,7 @@ class YueCinemaActivity : Activity() {
         }
         videoView.setOnErrorListener { _, _, _ ->
             if (!isFinishing && !isDestroyed) {
-                Toast.makeText(this, getString(R.string.media_playback_error), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.media_playback_error), YueToast.Kind.ERROR)
             }
             true
         }

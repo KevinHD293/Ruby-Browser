@@ -1,5 +1,7 @@
 package vn.tp.yue.userscripts
 
+import vn.tp.yue.ui.YueToast
+
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -102,7 +104,7 @@ object YueTtsController {
                 ensureInit(appCtx, "com.google.android.tts")
             } else {
                 initFailed = true
-                android.widget.Toast.makeText(appCtx, "Android TTS chưa sẵn sàng (status=$status)", android.widget.Toast.LENGTH_SHORT).show()
+                YueToast.show(appCtx, "Android TTS chưa sẵn sàng (status=$status)", YueToast.Kind.ERROR)
                 pending?.let { p ->
                     pending = null
                     dispatchDirect(p.webViewRef.get(), p.utteranceId, "error", "Android TTS unavailable")

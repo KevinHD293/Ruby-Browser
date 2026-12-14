@@ -23,7 +23,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -302,7 +301,7 @@ class YueSourceViewerActivity : Activity() {
     private fun copySource() {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("HTML Source", rawSource))
-        Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.copied), YueToast.Kind.SUCCESS)
     }
 
     private fun saveHtmlViaSaf() {
@@ -320,9 +319,9 @@ class YueSourceViewerActivity : Activity() {
             val uri: Uri = data?.data ?: return
             try {
                 contentResolver.openOutputStream(uri)?.use { it.write(rawSource.toByteArray(Charsets.UTF_8)) }
-                Toast.makeText(this, getString(R.string.source_saved), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.source_saved), YueToast.Kind.SUCCESS)
             } catch (_: Exception) {
-                Toast.makeText(this, getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.export_failed), YueToast.Kind.ERROR)
             }
         }
     }

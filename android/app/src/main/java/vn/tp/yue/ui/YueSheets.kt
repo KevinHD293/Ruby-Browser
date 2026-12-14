@@ -18,7 +18,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.core.ExternalAppLauncher
 import vn.tp.yue.core.UserAgentManager
@@ -306,7 +305,7 @@ object YueSheets {
                     setOnClickListener {
                         dialog?.dismiss()
                         if (!hasCustomUi) {
-                            Toast.makeText(act, act.getString(R.string.extensions_no_custom_ui), Toast.LENGTH_SHORT).show()
+                            YueToast.show(act, act.getString(R.string.extensions_no_custom_ui))
                         } else {
                             showExtensionCustomSettingsSheet(
                                 act = act,
@@ -987,7 +986,7 @@ object YueSheets {
                         YueTheme.tintSwitch(this, palette)
                         setOnCheckedChangeListener { _, checked ->
                             vn.tp.yue.userscripts.YueUserscriptEngine.saveGmValue(act, script.id, k, if (checked) "true" else "false")
-                            Toast.makeText(act, act.getString(R.string.extensions_reload_notice), Toast.LENGTH_SHORT).show()
+                            YueToast.show(act, act.getString(R.string.extensions_reload_notice))
                         }
                     })
                 } else {
@@ -1045,7 +1044,7 @@ object YueSheets {
                                     else -> org.json.JSONObject.quote(rawText)
                                 }
                                 vn.tp.yue.userscripts.YueUserscriptEngine.saveGmValue(act, script.id, k, nextEncoded)
-                                Toast.makeText(act, act.getString(R.string.extensions_reload_notice), Toast.LENGTH_SHORT).show()
+                                YueToast.show(act, act.getString(R.string.extensions_reload_notice))
                                 editDlg?.dismiss()
                                 dialog?.dismiss()
                             }
@@ -1066,7 +1065,7 @@ object YueSheets {
                 }
                 setOnClickListener {
                     vn.tp.yue.userscripts.YueUserscriptEngine.clearGmStore(act, script.id)
-                    Toast.makeText(act, act.getString(R.string.extensions_reload_notice), Toast.LENGTH_SHORT).show()
+                    YueToast.show(act, act.getString(R.string.extensions_reload_notice))
                     dialog?.dismiss()
                 }
             })
@@ -1203,7 +1202,7 @@ object YueSheets {
             col.addView(makeActionRow(act, palette, YueIcons.EXTERNAL, act.getString(R.string.open_in_external_app)) {
                 dialog?.dismiss()
                 if (!ExternalAppLauncher.openUrlInNativeApp(act, url)) {
-                    Toast.makeText(act, act.getString(R.string.ext_app_not_found), Toast.LENGTH_SHORT).show()
+                    YueToast.show(act, act.getString(R.string.ext_app_not_found), YueToast.Kind.ERROR)
                 }
             })
 
@@ -1216,7 +1215,7 @@ object YueSheets {
             // Clear site cookies (including Secure/Subpath properly)
             col.addView(makeActionRow(act, palette, YueIcons.TRASH, act.getString(R.string.clear_site_data)) {
                 clearSiteData(url, host)
-                Toast.makeText(act, act.getString(R.string.site_data_cleared, host), Toast.LENGTH_SHORT).show()
+                YueToast.show(act, act.getString(R.string.site_data_cleared, host), YueToast.Kind.SUCCESS)
                 dialog?.dismiss()
                 onSiteSettingsChanged()
             })

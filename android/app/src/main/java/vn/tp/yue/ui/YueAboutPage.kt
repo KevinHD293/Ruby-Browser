@@ -12,7 +12,6 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Switch
-import android.widget.Toast
 import androidx.webkit.WebViewCompat
 import kotlinx.coroutines.CoroutineScope
 import vn.tp.yue.R
@@ -230,7 +229,7 @@ object YueAboutPage {
                     }
                     val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Yue Diagnostics", diag))
-                    Toast.makeText(act, act.getString(R.string.copied), Toast.LENGTH_SHORT).show()
+                    YueToast.show(act, act.getString(R.string.copied), YueToast.Kind.SUCCESS)
                 }
             })
         }

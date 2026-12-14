@@ -1,5 +1,7 @@
 package vn.tp.yue.core
 
+import vn.tp.yue.ui.YueToast
+
 import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
@@ -44,7 +46,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -381,14 +382,14 @@ open class YueBrowserActivity : Activity() {
                                 null
                             )
                         }
-                        Toast.makeText(this@YueBrowserActivity, getString(R.string.shields_element_blocked, host), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this@YueBrowserActivity, getString(R.string.shields_element_blocked, host), YueToast.Kind.SUCCESS)
                         return
                     }
                     val rule = "$host##$selector"
                     activityScope.launch {
                         ShieldsManager.appendCustomRuleAndRebuild(this@YueBrowserActivity, rule)
                         YuePrefsClient.bumpShieldsGeneration(this@YueBrowserActivity)
-                        Toast.makeText(this@YueBrowserActivity, getString(R.string.shields_element_blocked, host), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this@YueBrowserActivity, getString(R.string.shields_element_blocked, host), YueToast.Kind.SUCCESS)
                     }
                 }
 
@@ -469,7 +470,7 @@ open class YueBrowserActivity : Activity() {
                             onPositive = {
                                 val saved = YuePasswordVault.saveLogin(this@YueBrowserActivity, tab.url, username, password)
                                 if (saved) {
-                                    Toast.makeText(this@YueBrowserActivity, getString(R.string.passwords_saved_ok), Toast.LENGTH_SHORT).show()
+                                    YueToast.show(this@YueBrowserActivity, getString(R.string.passwords_saved_ok), YueToast.Kind.SUCCESS)
                                 }
                             }
                         )
@@ -1109,7 +1110,7 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab() ?: return
         val wv = tab.webView
         if (tab.isNtp || wv == null) {
-            Toast.makeText(this, getString(R.string.translate_unavailable), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.translate_unavailable))
             return
         }
         val targetLang = YueTranslator.defaultTargetLang(this)
@@ -1805,11 +1806,7 @@ open class YueBrowserActivity : Activity() {
                             palette = palette,
                             onPositive = {
                                 YuePrefsClient.setSiteAllowPopups(this@YueBrowserActivity, host, 1)
-                                Toast.makeText(
-                                    this@YueBrowserActivity,
-                                    getString(R.string.popup_allowed_toast, host),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                YueToast.show(this@YueBrowserActivity, getString(R.string.popup_allowed_toast, host))
                             }
                         )
                     }
@@ -2444,7 +2441,7 @@ open class YueBrowserActivity : Activity() {
                 onBookmarkToggle = {
                     if (!tab.isNtp) {
                         val added = YuePrefsClient.toggleBookmark(this, tab.url, tab.title.ifBlank { tab.url })
-                        Toast.makeText(this, getString(if (added) R.string.bookmark_added else R.string.bookmark_removed), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this, getString(if (added) R.string.bookmark_added else R.string.bookmark_removed), YueToast.Kind.SUCCESS)
                     }
                 },
                 onBookmarks = {
@@ -2479,11 +2476,7 @@ open class YueBrowserActivity : Activity() {
                     tab.desktopMode = !tab.desktopMode
                     tab.manualDesktopOverride = tab.desktopMode
                     reloadActiveTabWithFreshUa()
-                    Toast.makeText(
-                        this,
-                        "${getString(R.string.desktop_site)}: ${getString(if (tab.desktopMode) R.string.status_on else R.string.status_off)}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    YueToast.show(this, "${getString(R.string.desktop_site)}: ${getString(if (tab.desktopMode) R.string.status_on else R.string.status_off)}")
                 },
                 onTranslate = { startPageTranslation() },
                 onFindInPage = {
@@ -2503,11 +2496,7 @@ open class YueBrowserActivity : Activity() {
                         bgMediaController.sendControl(t.webView, "SET_BG", if (next) "true" else "false")
                     }
                     if (!next) MediaPlaybackService.stopCleanly(this)
-                    Toast.makeText(
-                        this,
-                        "${getString(R.string.background_play)}: ${getString(if (next) R.string.status_on else R.string.status_off)}",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    YueToast.show(this, "${getString(R.string.background_play)}: ${getString(if (next) R.string.status_on else R.string.status_off)}")
                 },
                 onBgPlaySettings = { openSettingsPage(YueSettingsActivity.PAGE_KEY_MEDIA) },
                 onStorageSettings = { openSettingsPage(YueSettingsActivity.PAGE_KEY_STORAGE) },
@@ -2591,7 +2580,7 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab() ?: return
         val wv = tab.webView
         if (tab.isNtp || wv == null) {
-            Toast.makeText(this, getString(R.string.source_empty), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.source_empty))
             return
         }
         wv.evaluateJavascript("(function(){return document.documentElement?document.documentElement.outerHTML:'';})()") { rawJson ->
@@ -2900,7 +2889,7 @@ open class YueBrowserActivity : Activity() {
         }
         cm.setPrimaryClip(clip)
         if (showToast) {
-            Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.copied), YueToast.Kind.SUCCESS)
         }
     }
 
@@ -3026,7 +3015,7 @@ open class YueBrowserActivity : Activity() {
             }
             val curTab = tabManager.activeTab()
             if (curTab != null && !curTab.isNtp && YueUserscriptEngine.matchingScripts(this, curTab.url).isNotEmpty()) {
-                Toast.makeText(this, getString(R.string.extensions_reload_hint), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.extensions_reload_hint))
             }
         }
         refreshRuntimeSettingCaches()
@@ -3092,7 +3081,7 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab() ?: return false
         val hasVideo = activeCustomView != null || tab.isVideoProtected()
         if (!hasVideo) {
-            if (!fromAuto) Toast.makeText(this, getString(R.string.pip_no_video), Toast.LENGTH_SHORT).show()
+            if (!fromAuto) YueToast.show(this, getString(R.string.pip_no_video))
             return false
         }
         val params = PipController.buildParams(
@@ -3648,7 +3637,7 @@ open class YueBrowserActivity : Activity() {
             YueNative.nativeStripTrackingParams(rawUrl)
         } else rawUrl
         copyToClipboard(clean, showToast = false)
-        Toast.makeText(this, getString(R.string.link_copied), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.link_copied), YueToast.Kind.SUCCESS)
     }
 
     private fun shareUrl(url: String, title: String) {
@@ -3665,7 +3654,7 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab() ?: return
         val wv = tab.webView
         if (tab.isNtp || wv == null || readerModeJs.isEmpty()) {
-            Toast.makeText(this, getString(R.string.reader_empty), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.reader_empty))
             return
         }
         wv.evaluateJavascript(readerModeJs) { rawJson ->
@@ -3692,7 +3681,7 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab() ?: return
         val wv = tab.webView
         if (tab.isNtp || wv == null) {
-            Toast.makeText(this, getString(R.string.source_empty), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.source_empty))
             return
         }
         YueSheets.showExportSheet(
@@ -3734,7 +3723,7 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab() ?: return
         val wv = tab.webView
         if (tab.isNtp || wv == null || webConsoleJs.isEmpty()) {
-            Toast.makeText(this, getString(R.string.source_empty), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.source_empty))
             return
         }
         wv.evaluateJavascript(webConsoleJs, null)
@@ -4028,7 +4017,7 @@ open class YueBrowserActivity : Activity() {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         })
                     } catch (_: Exception) {
-                        Toast.makeText(this@YueBrowserActivity, getString(R.string.ext_app_not_found), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this@YueBrowserActivity, getString(R.string.ext_app_not_found), YueToast.Kind.ERROR)
                     }
                 }
                 override fun onClearAll() {
@@ -4215,7 +4204,7 @@ open class YueBrowserActivity : Activity() {
             "reader.readAsDataURL(slice);}sendNext();" +
             "}).catch(function(){window.__yueChannel&&window.__yueChannel.postMessage(JSON.stringify({type:'BLOB_CHUNK',transferId:tid,error:true}));});" +
             "}catch(e){}})()"
-        Toast.makeText(this, getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.download_started), YueToast.Kind.DOWNLOAD)
         wv.evaluateJavascript(js, null)
     }
 
@@ -4304,7 +4293,7 @@ open class YueBrowserActivity : Activity() {
 
     protected open fun onToggleElementBlocker() {
         val wv = tabManager.activeTab()?.webView ?: return
-        Toast.makeText(this, getString(R.string.shields_element_hint), Toast.LENGTH_SHORT).show()
+        YueToast.show(this, getString(R.string.shields_element_hint))
         ElementBlocker.activate(wv)
     }
 

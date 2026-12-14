@@ -1,5 +1,7 @@
 package vn.tp.yue.core
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -7,7 +9,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.nativecore.YueNative
@@ -196,7 +197,7 @@ object ExternalAppLauncher {
             } else if (fallbackUrl.isNotEmpty()) {
                 onFallbackUrl(fallbackUrl)
             } else {
-                Toast.makeText(activity, activity.getString(R.string.ext_app_not_found), Toast.LENGTH_SHORT).show()
+                YueToast.show(activity, activity.getString(R.string.ext_app_not_found), YueToast.Kind.ERROR)
             }
         }
 

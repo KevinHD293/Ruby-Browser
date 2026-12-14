@@ -26,7 +26,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import androidx.webkit.WebViewCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -815,7 +814,7 @@ class YueSettingsActivity : Activity() {
                             YuePrefsClient.putString(this, YuePrefsClient.KEY_HOMEPAGE_URL, url)
                             setResult(RESULT_OK)
                         } else {
-                            Toast.makeText(this, getString(R.string.homepage_invalid), Toast.LENGTH_SHORT).show()
+                            YueToast.show(this, getString(R.string.homepage_invalid), YueToast.Kind.ERROR)
                         }
                         renderCurrentPage(scrollToTop = false)
                     }
@@ -1213,7 +1212,7 @@ class YueSettingsActivity : Activity() {
                 danger = false
             ) {
                 YuePrefsClient.putString(this, YuePrefsClient.KEY_TRANSLATE_NEVER_HOSTS, "")
-                Toast.makeText(this, getString(R.string.translate_never_cleared), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.translate_never_cleared), YueToast.Kind.SUCCESS)
                 renderCurrentPage(scrollToTop = false)
             })
         }
@@ -1448,7 +1447,7 @@ class YueSettingsActivity : Activity() {
                             WebStorage.getInstance().deleteAllData()
                         }
                         if (clearCache) clearAppCache()
-                        Toast.makeText(this@YueSettingsActivity, getString(R.string.settings_data_cleared), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this@YueSettingsActivity, getString(R.string.settings_data_cleared), YueToast.Kind.SUCCESS)
                         renderCurrentPage(scrollToTop = false)
                     }
                 )
@@ -1671,7 +1670,7 @@ class YueSettingsActivity : Activity() {
                 onPositive = {
                     YuePrefsClient.deleteSiteSetting(this, null)
                     vn.tp.yue.shields.ShieldsManager.invalidateCaches(this)
-                    Toast.makeText(this, getString(R.string.settings_site_permissions_cleared), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this, getString(R.string.settings_site_permissions_cleared), YueToast.Kind.SUCCESS)
                     setResult(RESULT_OK)
                     renderCurrentPage(scrollToTop = false)
                 }
@@ -1839,7 +1838,7 @@ class YueSettingsActivity : Activity() {
             danger = false
         ) {
             clearAppCache()
-            Toast.makeText(this, getString(R.string.settings_cache_cleared), Toast.LENGTH_SHORT).show()
+            YueToast.show(this, getString(R.string.settings_cache_cleared), YueToast.Kind.SUCCESS)
             renderCurrentPage(scrollToTop = false)
         })
         listCol.addView(card)
@@ -2361,23 +2360,19 @@ class YueSettingsActivity : Activity() {
                         setResult(RESULT_OK)
                         renderCurrentPage(scrollToTop = false)
                     } else {
-                        Toast.makeText(this@YueSettingsActivity, getString(R.string.export_failed), Toast.LENGTH_SHORT).show()
+                        YueToast.show(this@YueSettingsActivity, getString(R.string.export_failed), YueToast.Kind.ERROR)
                     }
                 }
             }
             REQ_EXPORT_BACKUP -> {
                 val ok = YueBackupManager.exportBackupJson(this, uri)
-                Toast.makeText(this, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
             }
             REQ_IMPORT_BACKUP -> {
                 uiScope.launch {
                     val (ok, count) = YueBackupManager.importBackupJson(this@YueSettingsActivity, uri)
                     if (isFinishing || isDestroyed) return@launch
-                    Toast.makeText(
-                        this@YueSettingsActivity,
-                        if (ok) getString(R.string.backup_import_ok, count) else getString(R.string.export_failed),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    YueToast.show(this@YueSettingsActivity, if (ok) getString(R.string.backup_import_ok, count) else getString(R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
                     if (ok) {
                         setResult(RESULT_OK)
                         renderCurrentPage(scrollToTop = false)
@@ -2386,11 +2381,11 @@ class YueSettingsActivity : Activity() {
             }
             REQ_EXPORT_BOOKMARKS -> {
                 val ok = YueBackupManager.exportBookmarksHtml(this, uri)
-                Toast.makeText(this, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
             }
             REQ_IMPORT_BOOKMARKS -> {
                 val n = YueBackupManager.importBookmarksHtml(this, uri)
-                Toast.makeText(this, getString(R.string.bookmarks_imported_count, n), Toast.LENGTH_SHORT).show()
+                YueToast.show(this, getString(R.string.bookmarks_imported_count, n), YueToast.Kind.SUCCESS)
             }
         }
     }

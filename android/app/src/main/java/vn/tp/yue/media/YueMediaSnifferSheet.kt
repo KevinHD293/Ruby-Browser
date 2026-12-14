@@ -1,5 +1,7 @@
 package vn.tp.yue.media
 
+import vn.tp.yue.ui.YueToast
+
 import android.app.Activity
 import android.app.Dialog
 import android.graphics.Color
@@ -12,7 +14,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.nativecore.YueNative
@@ -210,7 +211,7 @@ object YueMediaSnifferSheet {
         if (item.category == 1 || item.category == 2) {
             btnRow.addView(smallBtn(YueIcons.PLAY, act.getString(R.string.media_play), false) {
                 if (item.badge == "DASH") {
-                    Toast.makeText(act, act.getString(R.string.media_dash_download_only), Toast.LENGTH_SHORT).show()
+                    YueToast.show(act, act.getString(R.string.media_dash_download_only))
                 } else {
                     callbacks.onPlay(item)
                 }

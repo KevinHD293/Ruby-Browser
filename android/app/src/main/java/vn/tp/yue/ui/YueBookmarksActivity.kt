@@ -16,7 +16,6 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Toast
 import vn.tp.yue.R
 import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.data.YuePrefsClient
@@ -232,7 +231,7 @@ class YueBookmarksActivity : Activity() {
                 YueDialogs.MenuItem(getString(R.string.copy_link), YueIcons.COPY) {
                     val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("Bookmark", bm.url))
-                    Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+                    YueToast.show(this, getString(R.string.copied), YueToast.Kind.SUCCESS)
                 },
                 YueDialogs.MenuItem(getString(R.string.delete), YueIcons.TRASH, danger = true) {
                     YuePrefsClient.deleteBookmark(this, bm.url)
