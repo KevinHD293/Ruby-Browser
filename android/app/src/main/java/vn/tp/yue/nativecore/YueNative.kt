@@ -74,7 +74,8 @@ object YueNative {
     @JvmStatic external fun nativeDnsTestProvider(provider: String, customUrl: String): String
 
     interface HlsProgressCallback {
-        fun onProgress(percent: Int, bytesWritten: Long)
+        /** After each segment: [segmentsDone] of [segmentsTotal] are in the file, [bytesWritten] long. */
+        fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int)
     }
 
     @JvmStatic external fun nativeHlsDownloadToFd(
@@ -84,6 +85,9 @@ object YueNative {
         cookie: String,
         userAgent: String,
         outFd: Int,
+        /** Segments already in the file and the bytes they took; 0, 0 for a fresh download. */
+        resumeSegments: Int,
+        resumeBytes: Long,
         progressCallback: HlsProgressCallback?
     ): String
     @JvmStatic external fun nativeHlsInspectMaster(

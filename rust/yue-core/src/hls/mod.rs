@@ -6,7 +6,7 @@ use rustls::pki_types::ServerName;
 use rustls::{ClientConnection, StreamOwned};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::os::unix::io::FromRawFd;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,7 +81,11 @@ pub fn inspect_master_tsv(
 /// - Strict same-origin cookie policy (never leaks cookies to third-party CDNs or HTTP!)
 /// - HTTPS enforcement for AES-128 keys
 /// - Streaming write (< 8 MB peak RAM) + 3x retry per segment + instant cancellation
+/// - Resume: with `resume_segs > 0` the file is cut back to `resume_bytes` (what those
+///   segments wrote) and they are skipped; a playlist with fewer segments starts over.
+/// `on_progress(percent, bytes, segments_done, segments_total)` runs after every segment.
 /// Returns `Ok((total_bytes_written, is_fmp4))`.
+#[allow(clippy::too_many_arguments)]
 pub fn download_hls_to_fd<P>(
     task_id: i64,
     playlist_url: &str,
@@ -89,10 +93,12 @@ pub fn download_hls_to_fd<P>(
     same_origin_cookie: &str,
     user_agent: &str,
     out_fd: i32,
+    resume_segs: u32,
+    resume_bytes: u64,
     on_progress: P,
 ) -> Result<(u64, bool), String>
 where
-    P: Fn(u32, u64),
+    P: Fn(u32, u64, u32, u32),
 {
     let cancel = {
         let mut map = CANCEL_FLAGS.lock().map_err(|_| "Lock error".to_string())?;
@@ -113,6 +119,8 @@ where
         same_origin_cookie,
         user_agent,
         out_fd,
+        resume_segs,
+        resume_bytes,
         on_progress,
     );
     if let Ok(mut map) = CANCEL_FLAGS.lock() {
@@ -121,6 +129,7 @@ where
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_hls_inner<P>(
     cancel: &AtomicBool,
     playlist_url: &str,
@@ -128,10 +137,12 @@ fn download_hls_inner<P>(
     same_origin_cookie: &str,
     user_agent: &str,
     out_fd: i32,
+    resume_segs: u32,
+    resume_bytes: u64,
     on_progress: P,
 ) -> Result<(u64, bool), String>
 where
-    P: Fn(u32, u64),
+    P: Fn(u32, u64, u32, u32),
 {
     let allow_private = url_engine::is_loopback_or_private(referer_url)
         || url_engine::is_loopback_or_private(playlist_url);
@@ -189,7 +200,14 @@ where
     let mut written_map: Option<String> = None;
     let total_segs = parsed.segments.len();
 
-    for (idx, seg) in parsed.segments.iter().enumerate() {
+    let start_idx = resume_start(&mut out_file, resume_segs, resume_bytes, total_segs);
+    if start_idx > 0 {
+        written_total = resume_bytes;
+        // The init map in force for the skipped segments is already in the file.
+        written_map = parsed.segments[..start_idx].iter().rev().find_map(|s| s.map_url.clone());
+    }
+
+    for (idx, seg) in parsed.segments.iter().enumerate().skip(start_idx) {
         if cancel.load(Ordering::SeqCst) {
             return Err("Cancelled".into());
         }
@@ -269,11 +287,40 @@ where
         }
 
         let pct = (((idx + 1) * 100) / total_segs) as u32;
-        on_progress(pct, written_total);
+        on_progress(pct, written_total, (idx + 1) as u32, total_segs as u32);
     }
 
     let _ = out_file.flush();
     Ok((written_total, parsed.is_fmp4))
+}
+
+/// Positions the output for a resume and returns the first segment to fetch.
+/// Anything that does not add up (more segments than the playlist has, a file shorter than
+/// the saved size) starts from the beginning with an empty file.
+fn resume_start<F: Write + Seek + SetLen>(out: &mut F, resume_segs: u32, resume_bytes: u64, total_segs: usize) -> usize {
+    let segs = resume_segs as usize;
+    if segs > 0 && segs <= total_segs && out.current_len().map_or(false, |len| len >= resume_bytes) {
+        if out.set_length(resume_bytes).is_ok() && out.seek(SeekFrom::Start(resume_bytes)).is_ok() {
+            return segs;
+        }
+    }
+    let _ = out.set_length(0);
+    let _ = out.seek(SeekFrom::Start(0));
+    0
+}
+
+trait SetLen {
+    fn set_length(&mut self, len: u64) -> std::io::Result<()>;
+    fn current_len(&self) -> std::io::Result<u64>;
+}
+
+impl SetLen for File {
+    fn set_length(&mut self, len: u64) -> std::io::Result<()> {
+        self.set_len(len)
+    }
+    fn current_len(&self) -> std::io::Result<u64> {
+        self.metadata().map(|m| m.len())
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -478,4 +525,42 @@ fn read_http_body<R: Read>(cancel: &AtomicBool, stream: &mut R, max_bytes: usize
         }
     }
     Ok((status, location, body))
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    struct Mem(Cursor<Vec<u8>>);
+    impl Write for Mem {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.write(b) }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    impl Seek for Mem {
+        fn seek(&mut self, p: SeekFrom) -> std::io::Result<u64> { self.0.seek(p) }
+    }
+    impl SetLen for Mem {
+        fn set_length(&mut self, len: u64) -> std::io::Result<()> { self.0.get_mut().resize(len as usize, 0); Ok(()) }
+        fn current_len(&self) -> std::io::Result<u64> { Ok(self.0.get_ref().len() as u64) }
+    }
+
+    #[test]
+    fn resumes_after_saved_segments_and_drops_partial_tail() {
+        let mut m = Mem(Cursor::new(vec![7u8; 150]));
+        assert_eq!(resume_start(&mut m, 3, 120, 10), 3);
+        assert_eq!(m.0.get_ref().len(), 120);
+        m.write_all(b"x").unwrap();
+        assert_eq!(m.0.get_ref()[120], b'x');
+    }
+
+    #[test]
+    fn starts_over_when_state_does_not_fit() {
+        let mut short = Mem(Cursor::new(vec![1u8; 50]));
+        assert_eq!(resume_start(&mut short, 3, 120, 10), 0);
+        assert!(short.0.get_ref().is_empty());
+        let mut longer = Mem(Cursor::new(vec![1u8; 500]));
+        assert_eq!(resume_start(&mut longer, 11, 120, 10), 0);
+        assert!(longer.0.get_ref().is_empty());
+    }
 }

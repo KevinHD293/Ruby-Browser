@@ -5,6 +5,10 @@
 -keep class vn.tp.yue.nativecore.** {
     native <methods>;
 }
+# Callback interfaces the native code calls by name (onProgress, onPcm, ...): keep the
+# interfaces and the method names in every implementation, anonymous ones included.
+-keep interface vn.tp.yue.nativecore.YueNative$* { *; }
+-keepclassmembers class * implements vn.tp.yue.nativecore.YueNative$* { <methods>; }
 
 # Keep AndroidManifest components
 -keep public class vn.tp.yue.YueApp

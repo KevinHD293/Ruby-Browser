@@ -293,10 +293,24 @@ object DownloadCoordinator {
         val appCtx = ctx.applicationContext
         val effectiveIncognito = incognito || incognitoRecords.containsKey(rec.externalId)
         if (rec.isHls) {
-            deleteRecord(appCtx, rec.externalId)
-            startHlsDownload(
-                appCtx, rec.url, rec.filename, rec.refererUrl, effectiveIncognito,
-                extraAudioUrl = "", audioOnly = rec.mimeType.startsWith("audio/")
+            // Same task id, so the saved segments and the separate audio track are picked up again.
+            val st = HlsResumeState.load(appCtx, rec.externalId)
+            val audioOnly = st?.audioOnly ?: rec.mimeType.startsWith("audio/")
+            recordOrUpsert(appCtx, rec.copy(status = STATUS_QUEUED, errorCode = 0), effectiveIncognito)
+            launchServiceIntent(
+                appCtx,
+                Intent(appCtx, YueDownloadService::class.java).apply {
+                    action = YueDownloadService.ACTION_START
+                    putExtra(YueDownloadService.EXTRA_TASK_ID, rec.externalId)
+                    putExtra(YueDownloadService.EXTRA_URL, rec.url)
+                    putExtra(YueDownloadService.EXTRA_FILENAME, rec.filename)
+                    putExtra(YueDownloadService.EXTRA_REFERER, rec.refererUrl)
+                    putExtra(YueDownloadService.EXTRA_MIME, rec.mimeType)
+                    putExtra(YueDownloadService.EXTRA_INCOGNITO, effectiveIncognito)
+                    putExtra(YueDownloadService.EXTRA_IS_HLS, true)
+                    putExtra(YueDownloadService.EXTRA_AUDIO_URL, st?.audioUrl.orEmpty())
+                    putExtra(YueDownloadService.EXTRA_AUDIO_ONLY, audioOnly)
+                }
             )
             return
         }
@@ -346,6 +360,7 @@ object DownloadCoordinator {
         if (rec.partPath.isNotEmpty()) {
             YueDownloadService.cleanupPartFilesStatic(appCtx, File(rec.partPath))
         }
+        if (rec.isHls) HlsResumeState.clear(appCtx, rec.externalId)
         removeLiveProgress(rec.externalId)
         deleteRecord(appCtx, rec.externalId)
     }
