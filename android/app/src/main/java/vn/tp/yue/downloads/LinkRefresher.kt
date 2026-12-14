@@ -132,7 +132,7 @@ object LinkRefresher {
         if (rec.partPath.isNotEmpty()) {
             // Segment table: total, validator, url, segments. The old validator belongs to the old
             // link, so drop it rather than risk a full-file answer to a validated range.
-            val meta = File(File(rec.partPath).parentFile, "${File(rec.partPath).name}.meta")
+            val meta = YueDownloadService.metaFileFor(ctx, File(rec.partPath))
             runCatching {
                 if (meta.isFile) {
                     val lines = meta.readLines(Charsets.UTF_8).toMutableList()

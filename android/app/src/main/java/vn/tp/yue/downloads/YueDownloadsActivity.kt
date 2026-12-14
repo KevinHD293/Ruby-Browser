@@ -271,6 +271,9 @@ class YueDownloadsActivity : Activity() {
         if (!thumbsPruned) {
             thumbsPruned = true
             runCatching { DownloadCoordinator.pruneThumbs(this, records) }
+            if (!YueDownloadService.isRunning) {
+                runCatching { DirectStore.pruneOrphans(this, records.mapNotNullTo(HashSet()) { r -> r.partPath.takeIf { it.isNotEmpty() } }) }
+            }
         }
         return records.map { rec ->
             val live = DownloadCoordinator.activeProgress[rec.externalId]
