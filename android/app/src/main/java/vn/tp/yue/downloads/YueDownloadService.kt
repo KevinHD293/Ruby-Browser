@@ -97,7 +97,10 @@ class YueDownloadService : Service() {
         fun note(code: Int) { if (code != 0) error = DownloadNetwork.stronger(error, code) }
     }
 
-    private val queueExecutor = Executors.newFixedThreadPool(3)
+    /** Runs whole downloads; its size follows the "downloads at once" setting, the rest wait in line. */
+    private val queueExecutor = java.util.concurrent.ThreadPoolExecutor(
+        3, 3, 30L, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue()
+    ).apply { allowCoreThreadTimeOut(true) }
     private val segmentPool = Executors.newCachedThreadPool()
     private val activeTasks = ConcurrentHashMap<Long, TaskControl>()
     private val handler = Handler(Looper.getMainLooper())
@@ -132,6 +135,7 @@ class YueDownloadService : Service() {
 
     /** Resumes parked downloads when the network allows them; parks running ones when Wi-Fi only forbids them. */
     private fun onNetworkChanged() {
+        SpeedLimiter.refresh(this)
         val block = DownloadNetwork.blockReason(this)
         if (block == DownloadNetwork.ERR_NONE) {
             for (ctrl in activeTasks.values) if (ctrl.waiting) resumeParked(ctrl)
@@ -150,8 +154,23 @@ class YueDownloadService : Service() {
     }
 
     private fun runTask(ctrl: TaskControl) {
+        applyConcurrency()
+        SpeedLimiter.refresh(this)
         queueExecutor.execute {
             if (ctrl.isHls) executeHlsTask(ctrl) else executeHttpTask(ctrl)
+        }
+    }
+
+    private fun applyConcurrency() {
+        val n = YuePrefsClient.getInt(applicationContext, YuePrefsClient.KEY_DOWNLOAD_CONCURRENT, 3).coerceIn(1, 5)
+        if (queueExecutor.maximumPoolSize == n) return
+        // Grow the ceiling first, shrink the floor first: core may never exceed max.
+        if (n > queueExecutor.maximumPoolSize) {
+            queueExecutor.maximumPoolSize = n
+            queueExecutor.corePoolSize = n
+        } else {
+            queueExecutor.corePoolSize = n
+            queueExecutor.maximumPoolSize = n
         }
     }
 
@@ -720,6 +739,7 @@ class YueDownloadService : Service() {
                         }
                     }
                     seg.cur += n
+                    SpeedLimiter.take(n)
                     val totalDone = doneSum.addAndGet(n.toLong())
                     reportProgressTick(
                         ctrl.taskId, totalDone, totalBytes, filename, mime,
@@ -821,6 +841,7 @@ class YueDownloadService : Service() {
                         val n = input.read(buf)
                         if (n <= 0) break
                         out.write(buf, 0, n)
+                        SpeedLimiter.take(n)
                         val curDone = done.addAndGet(n.toLong())
                         reportProgressTick(ctrl.taskId, curDone, total, filename, mime, lastSpeedBytes, lastSpeedMs, lastSpeedBps)
                     }
