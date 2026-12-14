@@ -14,6 +14,9 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -73,8 +76,22 @@ class YueDownloadService : Service() {
         val audioOnly: Boolean = false,
         val cancelFlag: AtomicBoolean = AtomicBoolean(false),
         @Volatile var pauseRequested: Boolean = false,
-        @Volatile var cancelRequested: Boolean = false
-    )
+        @Volatile var cancelRequested: Boolean = false,
+        /** Strongest DownloadNetwork.ERR_* seen in this run. */
+        @Volatile var error: Int = 0,
+        /** Parked until the network allows it; no thread runs for it meanwhile. */
+        @Volatile var waiting: Boolean = false,
+        @Volatile var waitReason: Int = 0,
+        @Volatile var waitSinceMs: Long = 0L,
+        /** Stop the running transfer and park it (Wi-Fi only and the phone moved to mobile data). */
+        @Volatile var waitRequested: Boolean = false,
+        /** Paused because Android's daily background limit for this service ran out. */
+        @Volatile var bgLimited: Boolean = false,
+        /** Bumped each time a parked download starts again, so the old run never ends the new one. */
+        @Volatile var runId: Int = 0
+    ) {
+        fun note(code: Int) { if (code != 0) error = DownloadNetwork.stronger(error, code) }
+    }
 
     private val queueExecutor = Executors.newFixedThreadPool(3)
     private val segmentPool = Executors.newCachedThreadPool()
@@ -83,6 +100,10 @@ class YueDownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile
     private var lastNotifUpdateMs = 0L
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+    private val waitCheck = object : Runnable {
+        override fun run() { checkWaitingTimeout() }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -92,6 +113,154 @@ class YueDownloadService : Service() {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Yue:DownloadService").apply {
             setReferenceCounted(false)
         }
+        registerNetworkCallback()
+    }
+
+    private fun registerNetworkCallback() {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { handler.post { onNetworkChanged() } }
+            override fun onLost(network: Network) { handler.post { onNetworkChanged() } }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { handler.post { onNetworkChanged() } }
+        }
+        if (runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess) netCallback = cb
+    }
+
+    /** Resumes parked downloads when the network allows them; parks running ones when Wi-Fi only forbids them. */
+    private fun onNetworkChanged() {
+        val block = DownloadNetwork.blockReason(this)
+        if (block == DownloadNetwork.ERR_NONE) {
+            for (ctrl in activeTasks.values) if (ctrl.waiting) resumeParked(ctrl)
+        } else if (block == DownloadNetwork.WAIT_WIFI) {
+            for (ctrl in activeTasks.values) {
+                if (!ctrl.waiting && !ctrl.isHls && !ctrl.cancelFlag.get()) {
+                    ctrl.waitRequested = true
+                    ctrl.cancelFlag.set(true)
+                }
+            }
+        }
+    }
+
+    private fun runTask(ctrl: TaskControl) {
+        queueExecutor.execute {
+            if (ctrl.isHls) executeHlsTask(ctrl) else executeHttpTask(ctrl)
+        }
+    }
+
+    private fun resumeParked(ctrl: TaskControl) {
+        if (!ctrl.waiting) return
+        ctrl.waiting = false
+        ctrl.waitRequested = false
+        ctrl.pauseRequested = false
+        ctrl.error = 0
+        ctrl.cancelFlag.set(false)
+        ctrl.runId++
+        DownloadNetwork.cancelNetworkBackNotification(this)
+        DownloadCoordinator.updateLiveProgress(
+            ctrl.taskId,
+            DownloadCoordinator.LiveProgress(0, 0L, 0L, 0L, DownloadCoordinator.STATUS_QUEUED, ctrl.filename, ctrl.mimeType)
+        )
+        acquireWakeLock()
+        refreshProgressNotification(force = true)
+        runTask(ctrl)
+    }
+
+    /**
+     * Parks a download until the network allows it. Called from the task thread as its last step;
+     * the task stays in [activeTasks] so the service keeps it, and [onNetworkChanged] starts it again.
+     */
+    private fun park(ctrl: TaskControl, reason: Int, record: YuePrefsClient.DownloadRecord) {
+        ctrl.waitReason = reason
+        ctrl.waitSinceMs = System.currentTimeMillis()
+        ctrl.waiting = true
+        DownloadCoordinator.removeLiveProgress(ctrl.taskId)
+        DownloadCoordinator.recordOrUpsert(
+            applicationContext,
+            record.copy(status = DownloadCoordinator.STATUS_WAITING, errorCode = reason),
+            ctrl.incognito
+        )
+        handler.post {
+            refreshProgressNotification(force = true)
+            if (activeTasks.values.all { it.waiting }) releaseWakeLock()
+            handler.removeCallbacks(waitCheck)
+            handler.postDelayed(waitCheck, WAIT_CHECK_MS)
+            // The network may have come back while the transfer was winding down.
+            if (DownloadNetwork.blockReason(this) == DownloadNetwork.ERR_NONE) resumeParked(ctrl)
+        }
+    }
+
+    /**
+     * A foreground service should not sit idle for long: after [WAIT_MAX_MS] with only parked
+     * downloads, hand them to JobScheduler and stop. They stay "waiting" in the list.
+     */
+    private fun checkWaitingTimeout() {
+        val tasks = activeTasks.values.toList()
+        if (tasks.isEmpty() || tasks.any { !it.waiting }) return
+        val oldest = tasks.minOf { it.waitSinceMs }
+        if (System.currentTimeMillis() - oldest < WAIT_MAX_MS) {
+            handler.postDelayed(waitCheck, WAIT_CHECK_MS)
+            return
+        }
+        for (t in tasks) {
+            activeTasks.remove(t.taskId)
+            cancelTaskProgressNotif(t.taskId)
+            val rec = DownloadCoordinator.findRecordById(applicationContext, t.taskId)
+            postPausedOrFailedNotification(
+                t.taskId, rec?.filename ?: t.filename, rec?.totalBytes ?: 0L, rec?.downloadedBytes ?: 0L,
+                isFailed = false, statusOverride = DownloadNetwork.waitText(this, t.waitReason)
+            )
+        }
+        DownloadNetwork.scheduleNetworkJob(applicationContext)
+        releaseWakeLock()
+        stopForegroundCompat()
+        stopSelf()
+    }
+
+    /** Pause or cancel a parked download directly: no thread is running for it. */
+    private fun stopParked(ctrl: TaskControl, cancel: Boolean) {
+        activeTasks.remove(ctrl.taskId)
+        cancelTaskProgressNotif(ctrl.taskId)
+        if (cancel) {
+            if (ctrl.partPath.isNotEmpty()) cleanupPartFiles(File(ctrl.partPath))
+            DownloadCoordinator.deleteRecord(applicationContext, ctrl.taskId)
+        } else {
+            DownloadCoordinator.findRecordById(applicationContext, ctrl.taskId)?.let {
+                DownloadCoordinator.recordOrUpsert(applicationContext, it.copy(status = DownloadCoordinator.STATUS_PAUSED, errorCode = 0), ctrl.incognito)
+            }
+        }
+        finishTask(ctrl.taskId)
+    }
+
+    /**
+     * Android 15 limits dataSync foreground services to about 6 hours a day. When the limit is hit,
+     * pause everything (keeping what is saved) and stop, or Android would crash the app.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        for (ctrl in activeTasks.values.toList()) {
+            if (ctrl.waiting) {
+                activeTasks.remove(ctrl.taskId)
+                DownloadCoordinator.findRecordById(applicationContext, ctrl.taskId)?.let {
+                    DownloadCoordinator.recordOrUpsert(
+                        applicationContext,
+                        it.copy(status = DownloadCoordinator.STATUS_PAUSED, errorCode = DownloadNetwork.ERR_BG_LIMIT),
+                        ctrl.incognito
+                    )
+                }
+            } else {
+                ctrl.bgLimited = true
+                ctrl.pauseRequested = true
+                ctrl.cancelFlag.set(true)
+                if (ctrl.isHls) {
+                    YueNative.nativeHlsCancel(ctrl.taskId)
+                    YueNative.nativeHlsCancel(ctrl.taskId - 10_000_000L)
+                }
+            }
+        }
+        handler.postDelayed({
+            releaseWakeLock()
+            stopForegroundCompat()
+            stopSelf()
+        }, 1_500L)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -107,6 +276,21 @@ class YueDownloadService : Service() {
                 val partPath = intent.getStringExtra(EXTRA_PART_PATH).orEmpty()
                 val audioUrl = intent.getStringExtra(EXTRA_AUDIO_URL).orEmpty()
                 val audioOnly = intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false)
+                activeTasks[taskId]?.let { parked ->
+                    if (!parked.waiting) return@let
+                    if (DownloadNetwork.blockReason(this) == DownloadNetwork.ERR_NONE) {
+                        resumeParked(parked)
+                    } else {
+                        // Still offline: the caller marked it queued, put it back to waiting.
+                        DownloadCoordinator.findRecordById(applicationContext, taskId)?.let {
+                            DownloadCoordinator.recordOrUpsert(
+                                applicationContext,
+                                it.copy(status = DownloadCoordinator.STATUS_WAITING, errorCode = parked.waitReason),
+                                parked.incognito
+                            )
+                        }
+                    }
+                }
                 if (taskId != 0L && url.isNotEmpty() && !activeTasks.containsKey(taskId)) {
                     cancelTaskStateNotif(taskId)
                     val ctrl = TaskControl(taskId, url, filename, referer, mime, incognito, isHls, partPath, audioUrl, audioOnly)
@@ -117,14 +301,13 @@ class YueDownloadService : Service() {
                         DownloadCoordinator.LiveProgress(0, 0L, 0L, 0L, DownloadCoordinator.STATUS_QUEUED, filename, mime)
                     )
                     promoteForeground(buildTaskProgressNotification(ctrl))
-                    queueExecutor.execute {
-                        if (isHls) executeHlsTask(ctrl) else executeHttpTask(ctrl)
-                    }
+                    runTask(ctrl)
                 }
             }
             ACTION_PAUSE -> {
                 val taskId = intent.getLongExtra(EXTRA_TASK_ID, 0L)
                 activeTasks[taskId]?.let { ctrl ->
+                    if (ctrl.waiting) { stopParked(ctrl, cancel = false); return@let }
                     ctrl.pauseRequested = true
                     ctrl.cancelFlag.set(true)
                     if (ctrl.isHls) {
@@ -137,7 +320,9 @@ class YueDownloadService : Service() {
                 val taskId = intent.getLongExtra(EXTRA_TASK_ID, 0L)
                 cancelTaskStateNotif(taskId)
                 val ctrl = activeTasks[taskId]
-                if (ctrl != null) {
+                if (ctrl != null && ctrl.waiting) {
+                    stopParked(ctrl, cancel = true)
+                } else if (ctrl != null) {
                     ctrl.cancelRequested = true
                     ctrl.cancelFlag.set(true)
                     if (ctrl.isHls) {
@@ -155,7 +340,8 @@ class YueDownloadService : Service() {
                 }
             }
             ACTION_PAUSE_ALL -> {
-                for (ctrl in activeTasks.values) {
+                for (ctrl in activeTasks.values.toList()) {
+                    if (ctrl.waiting) { stopParked(ctrl, cancel = false); continue }
                     ctrl.pauseRequested = true
                     ctrl.cancelFlag.set(true)
                     if (ctrl.isHls) {
@@ -165,7 +351,8 @@ class YueDownloadService : Service() {
                 }
             }
             ACTION_CANCEL_ALL -> {
-                for (ctrl in activeTasks.values) {
+                for (ctrl in activeTasks.values.toList()) {
+                    if (ctrl.waiting) { stopParked(ctrl, cancel = true); continue }
                     ctrl.cancelRequested = true
                     ctrl.cancelFlag.set(true)
                     if (ctrl.isHls) {
@@ -192,7 +379,35 @@ class YueDownloadService : Service() {
         var etag = ""
         var savedSegments: List<SegState>? = null
 
+        var activeSegs: List<SegState>? = null
+        fun recordNow(status: Int, code: Int = 0) = YuePrefsClient.DownloadRecord(
+            ctrl.taskId, finalName, ctrl.url, "", finalMime,
+            totalBytes, currentDownloadedBytes(partFile, activeSegs), status, false, ctrl.refererUrl, partFile.absolutePath,
+            errorCode = code
+        )
+        // Offline (or Wi-Fi only on mobile data): park it, or fail with the reason.
+        fun failOrPark() {
+            // Park only when the network is really gone: a server that keeps dropping us while
+            // the phone is online would otherwise be retried forever.
+            val block = DownloadNetwork.blockReason(this)
+            val code = if (ctrl.error != 0) ctrl.error else DownloadNetwork.ERR_UNKNOWN
+            if (block != DownloadNetwork.ERR_NONE) {
+                park(ctrl, block, recordNow(DownloadCoordinator.STATUS_WAITING))
+                return
+            }
+            val rec = recordNow(DownloadCoordinator.STATUS_FAILED, code)
+            DownloadCoordinator.recordOrUpsert(applicationContext, rec, ctrl.incognito)
+            postPausedOrFailedNotification(ctrl.taskId, finalName, totalBytes, rec.downloadedBytes, isFailed = true, errorCode = code)
+        }
+
+        val myRun = ctrl.runId
         try {
+            ctrl.error = 0
+            val block = DownloadNetwork.blockReason(this)
+            if (block != DownloadNetwork.ERR_NONE) {
+                park(ctrl, block, recordNow(DownloadCoordinator.STATUS_WAITING))
+                return
+            }
             DownloadCoordinator.updateLiveProgress(
                 ctrl.taskId,
                 DownloadCoordinator.LiveProgress(0, partFile.length(), 0L, 0L, DownloadCoordinator.STATUS_RUNNING, finalName, finalMime)
@@ -217,7 +432,7 @@ class YueDownloadService : Service() {
                 acceptRanges = loadedMeta.segments.isNotEmpty()
             } else {
                 // Probe remote metadata (redirects, size, Accept-Ranges, real filename)
-                val probe = probeRemote(ctrl.url, ctrl.refererUrl, ctrl.incognito, ua)
+                val probe = probeRemote(ctrl, ctrl.url, ctrl.refererUrl, ctrl.incognito, ua)
                 if (probe != null) {
                     resolvedUrl = probe.finalUrl
                     totalBytes = probe.totalBytes
@@ -239,12 +454,13 @@ class YueDownloadService : Service() {
                 val need = (totalBytes - alreadyHave) + totalBytes + 16L * 1024L * 1024L
                 val avail = runCatching { StatFs(partFile.parentFile!!.absolutePath).availableBytes }.getOrDefault(Long.MAX_VALUE)
                 if (avail < need) {
+                    ctrl.note(DownloadNetwork.ERR_NO_SPACE)
                     throw IOException(getString(R.string.download_no_space))
                 }
             }
 
             val maxThreads = YuePrefsClient.getInt(applicationContext, YuePrefsClient.KEY_DOWNLOAD_THREADS, 4).coerceIn(1, 8)
-            var activeSegs: List<SegState>? = savedSegments
+            activeSegs = savedSegments
             var success = false
             var rangedProgressKept = false
 
@@ -278,21 +494,24 @@ class YueDownloadService : Service() {
                 return
             }
 
+            if (ctrl.waitRequested && !ctrl.pauseRequested) {
+                park(ctrl, DownloadNetwork.WAIT_WIFI, recordNow(DownloadCoordinator.STATUS_WAITING))
+                return
+            }
+
             if (ctrl.pauseRequested) {
-                val dl = currentDownloadedBytes(partFile, activeSegs)
-                DownloadCoordinator.recordOrUpsert(
-                    applicationContext,
-                    YuePrefsClient.DownloadRecord(
-                        ctrl.taskId, finalName, ctrl.url, "", finalMime,
-                        totalBytes, dl, DownloadCoordinator.STATUS_PAUSED, false, ctrl.refererUrl, partFile.absolutePath
-                    ),
-                    ctrl.incognito
+                val code = if (ctrl.bgLimited) DownloadNetwork.ERR_BG_LIMIT else 0
+                val rec = recordNow(DownloadCoordinator.STATUS_PAUSED, code)
+                DownloadCoordinator.recordOrUpsert(applicationContext, rec, ctrl.incognito)
+                postPausedOrFailedNotification(
+                    ctrl.taskId, finalName, totalBytes, rec.downloadedBytes, isFailed = false,
+                    statusOverride = if (code != 0) DownloadNetwork.reasonText(this, code) else null
                 )
-                postPausedOrFailedNotification(ctrl.taskId, finalName, totalBytes, dl, isFailed = false)
                 return
             }
 
             if (success && partFile.exists() && (totalBytes == 0L || partFile.length() > 0L)) {
+                val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(applicationContext, ctrl.taskId, partFile, finalName, finalMime, ctrl.incognito)
                 val exported = DownloadCoordinator.exportCompletedPartFile(applicationContext, partFile, finalName, finalMime)
                 if (exported != null) {
                     cleanupPartFiles(partFile)
@@ -301,39 +520,26 @@ class YueDownloadService : Service() {
                         applicationContext,
                         YuePrefsClient.DownloadRecord(
                             ctrl.taskId, exported.third, ctrl.url, exported.first.toString(), finalMime,
-                            writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, false, ctrl.refererUrl, ""
+                            writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, false, ctrl.refererUrl, "",
+                            thumbPath = thumbPath
                         ),
                         ctrl.incognito
                     )
                     cancelTaskProgressNotif(ctrl.taskId)
-                    DownloadCoordinator.postCompletedNotification(applicationContext, ctrl.taskId, exported.third, exported.first, finalMime)
+                    DownloadCoordinator.postCompletedNotification(applicationContext, ctrl.taskId, exported.third, exported.first, finalMime, thumbBmp)
                     return
                 }
+                ctrl.note(DownloadNetwork.ERR_SAVE)
             }
 
-            DownloadCoordinator.recordOrUpsert(
-                applicationContext,
-                YuePrefsClient.DownloadRecord(
-                    ctrl.taskId, finalName, ctrl.url, "", finalMime,
-                    totalBytes, currentDownloadedBytes(partFile, activeSegs), DownloadCoordinator.STATUS_FAILED, false, ctrl.refererUrl, partFile.absolutePath
-                ),
-                ctrl.incognito
-            )
-            postPausedOrFailedNotification(ctrl.taskId, finalName, totalBytes, currentDownloadedBytes(partFile, activeSegs), isFailed = true)
-        } catch (_: Exception) {
+            failOrPark()
+        } catch (e: Exception) {
             if (!ctrl.cancelRequested && !ctrl.pauseRequested) {
-                DownloadCoordinator.recordOrUpsert(
-                    applicationContext,
-                    YuePrefsClient.DownloadRecord(
-                        ctrl.taskId, finalName, ctrl.url, "", finalMime,
-                        totalBytes, partFile.length(), DownloadCoordinator.STATUS_FAILED, false, ctrl.refererUrl, partFile.absolutePath
-                    ),
-                    ctrl.incognito
-                )
-                postPausedOrFailedNotification(ctrl.taskId, finalName, totalBytes, partFile.length(), isFailed = true)
+                ctrl.note(DownloadNetwork.fromException(e))
+                failOrPark()
             }
         } finally {
-            finishTask(ctrl.taskId)
+            if (!ctrl.waiting && ctrl.runId == myRun) finishTask(ctrl.taskId)
         }
     }
 
@@ -381,6 +587,8 @@ class YueDownloadService : Service() {
                                     lastMetaWriteMs, metaLock, metaFile, filename, mime
                                 )
                                 if (!ok && seg.cur > before) attempt = 0
+                                if (!ok && offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); break }
+                                if (!ok && hopeless(ctrl)) break
                                 if (!ok && !ctrl.cancelFlag.get()) backoff(ctrl, attempt)
                             }
                             if (!ok && !ctrl.cancelFlag.get()) failures.incrementAndGet()
@@ -421,8 +629,12 @@ class YueDownloadService : Service() {
         var conn: HttpURLConnection? = null
         return try {
             val rangeHeader = "bytes=${seg.cur}-${seg.end}"
-            conn = openRedirectAware(urlStr, ctrl.refererUrl, ctrl.incognito, ua, "GET", rangeHeader, etag) ?: return false
+            conn = openRedirectAware(urlStr, ctrl.refererUrl, ctrl.incognito, ua, "GET", rangeHeader, etag, ctrl) ?: return false
             if (conn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+                // A full 200 to a validated range means the file on the server is no longer the same.
+                if (conn.responseCode == HttpURLConnection.HTTP_OK && etag.isNotEmpty() && !etag.startsWith("W/") && seg.cur > seg.start) {
+                    ctrl.note(DownloadNetwork.ERR_CHANGED)
+                }
                 return false
             }
             val buf = ByteArray(16 * 1024)
@@ -457,7 +669,8 @@ class YueDownloadService : Service() {
                 }
             }
             seg.cur > seg.end
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            ctrl.note(DownloadNetwork.fromException(e))
             false
         } finally {
             conn?.disconnect()
@@ -489,6 +702,9 @@ class YueDownloadService : Service() {
             if (singleStreamOnce(ctrl, urlStr, filename, mime, partFile, knownTotal, canResume, etag, ua)) return true
             // Without ranges a retry starts again from zero, so progress only counts when it is kept.
             if (canResume && partFile.length() > before) attempt = 0
+            // Offline: retrying is pointless, the download is parked until the network is back.
+            if (offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); return false }
+            if (hopeless(ctrl)) return false
             if (!ctrl.cancelFlag.get()) backoff(ctrl, attempt)
         }
         return false
@@ -512,7 +728,7 @@ class YueDownloadService : Service() {
         var conn: HttpURLConnection? = null
         return try {
             val rangeHdr = if (existing > 0L) "bytes=$existing-" else null
-            conn = openRedirectAware(urlStr, ctrl.refererUrl, ctrl.incognito, ua, "GET", rangeHdr, etag) ?: return false
+            conn = openRedirectAware(urlStr, ctrl.refererUrl, ctrl.incognito, ua, "GET", rangeHdr, etag, ctrl) ?: return false
             val code = conn.responseCode
             if (code !in 200..299) return false
             val append = (code == HttpURLConnection.HTTP_PARTIAL && existing > 0L)
@@ -544,7 +760,8 @@ class YueDownloadService : Service() {
                 out.flush()
             }
             !ctrl.cancelFlag.get() && (total <= 0L || done.get() >= total)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            ctrl.note(DownloadNetwork.fromException(e))
             false
         } finally {
             conn?.disconnect()
@@ -562,7 +779,13 @@ class YueDownloadService : Service() {
         val initialName = "$baseName.$initialExt"
         val initialMime = if (ctrl.audioOnly) "audio/mp4" else "video/mp4"
 
+        val myRun = ctrl.runId
         try {
+            ctrl.error = 0
+            if (DownloadNetwork.blockReason(this) != DownloadNetwork.ERR_NONE) {
+                hlsFailOrPark(ctrl, initialName, initialMime)
+                return
+            }
             DownloadCoordinator.updateLiveProgress(
                 ctrl.taskId,
                 DownloadCoordinator.LiveProgress(0, 0L, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
@@ -615,15 +838,7 @@ class YueDownloadService : Service() {
                 return
             }
             if (!resPrimary.startsWith("OK\t")) {
-                DownloadCoordinator.recordOrUpsert(
-                    applicationContext,
-                    YuePrefsClient.DownloadRecord(
-                        ctrl.taskId, initialName, ctrl.url, "", initialMime,
-                        0L, 0L, DownloadCoordinator.STATUS_FAILED, true, ctrl.refererUrl, ""
-                    ),
-                    ctrl.incognito
-                )
-                postPausedOrFailedNotification(ctrl.taskId, initialName, 0L, 0L, isFailed = true)
+                hlsFailOrPark(ctrl, initialName, initialMime)
                 return
             }
 
@@ -687,6 +902,7 @@ class YueDownloadService : Service() {
                     Triple(tmpPrimary, "$baseName.ts", "video/mp2t")
             }
 
+            val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(applicationContext, ctrl.taskId, uploadFile, finalOutName, finalOutMime, ctrl.incognito)
             val exported = DownloadCoordinator.exportCompletedPartFile(applicationContext, uploadFile, finalOutName, finalOutMime)
             if (exported != null) {
                 val (finalUri, writtenBytes, cleanName) = exported
@@ -694,41 +910,43 @@ class YueDownloadService : Service() {
                     applicationContext,
                     YuePrefsClient.DownloadRecord(
                         ctrl.taskId, cleanName, ctrl.url, finalUri.toString(), finalOutMime,
-                        writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, true, ctrl.refererUrl, ""
+                        writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, true, ctrl.refererUrl, "",
+                        thumbPath = thumbPath
                     ),
                     ctrl.incognito
                 )
                 cancelTaskProgressNotif(ctrl.taskId)
-                DownloadCoordinator.postCompletedNotification(applicationContext, ctrl.taskId, cleanName, finalUri, finalOutMime)
+                DownloadCoordinator.postCompletedNotification(applicationContext, ctrl.taskId, cleanName, finalUri, finalOutMime, thumbBmp)
             } else {
-                DownloadCoordinator.recordOrUpsert(
-                    applicationContext,
-                    YuePrefsClient.DownloadRecord(
-                        ctrl.taskId, initialName, ctrl.url, "", initialMime,
-                        0L, 0L, DownloadCoordinator.STATUS_FAILED, true, ctrl.refererUrl, ""
-                    ),
-                    ctrl.incognito
-                )
-                postPausedOrFailedNotification(ctrl.taskId, initialName, 0L, 0L, isFailed = true)
+                ctrl.note(DownloadNetwork.ERR_SAVE)
+                hlsFailOrPark(ctrl, initialName, initialMime)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             if (!ctrl.cancelRequested) {
-                DownloadCoordinator.recordOrUpsert(
-                    applicationContext,
-                    YuePrefsClient.DownloadRecord(
-                        ctrl.taskId, initialName, ctrl.url, "", initialMime,
-                        0L, 0L, DownloadCoordinator.STATUS_FAILED, true, ctrl.refererUrl, ""
-                    ),
-                    ctrl.incognito
-                )
-                postPausedOrFailedNotification(ctrl.taskId, initialName, 0L, 0L, isFailed = true)
+                ctrl.note(DownloadNetwork.fromException(e))
+                hlsFailOrPark(ctrl, initialName, initialMime)
             }
         } finally {
             runCatching { tmpPrimary.delete() }
             runCatching { tmpAudio?.delete() }
             runCatching { tmpMuxed.delete() }
-            finishTask(ctrl.taskId)
+            if (!ctrl.waiting && ctrl.runId == myRun) finishTask(ctrl.taskId)
         }
+    }
+
+    /** HLS has no resume yet: when offline it waits and starts again, otherwise it fails with the reason. */
+    private fun hlsFailOrPark(ctrl: TaskControl, name: String, mime: String) {
+        val rec = YuePrefsClient.DownloadRecord(
+            ctrl.taskId, name, ctrl.url, "", mime, 0L, 0L, DownloadCoordinator.STATUS_FAILED, true, ctrl.refererUrl, ""
+        )
+        val block = DownloadNetwork.blockReason(this)
+        if (block != DownloadNetwork.ERR_NONE) {
+            park(ctrl, block, rec)
+            return
+        }
+        val code = if (ctrl.error != 0) ctrl.error else DownloadNetwork.ERR_UNKNOWN
+        DownloadCoordinator.recordOrUpsert(applicationContext, rec.copy(errorCode = code), ctrl.incognito)
+        postPausedOrFailedNotification(ctrl.taskId, name, 0L, 0L, isFailed = true, errorCode = code)
     }
 
     private fun muxHlsStreamsToMp4(primaryFile: File, separateAudioFile: File?, outFile: File, audioOnly: Boolean): Boolean {
@@ -897,6 +1115,7 @@ class YueDownloadService : Service() {
         } else ""
         val sizeText = DownloadCoordinator.formatSize(live?.downloadedBytes ?: 0L)
         val sub = when {
+            ctrl?.waiting == true -> DownloadNetwork.waitText(this, ctrl.waitReason)
             live?.status == DownloadCoordinator.STATUS_QUEUED -> getString(R.string.download_status_queued)
             ctrl?.isHls == true -> getString(R.string.download_hls_merging, pct) + (if (sizeText != "0 B") " \u2022 $sizeText" else "")
             (live?.totalBytes ?: 0L) > 0L -> "$pct% \u2022 $sizeText / ${DownloadCoordinator.formatSize(live!!.totalBytes)}$speedText$etaText"
@@ -959,13 +1178,20 @@ class YueDownloadService : Service() {
         filename: String,
         totalBytes: Long,
         downloadedBytes: Long,
-        isFailed: Boolean
+        isFailed: Boolean,
+        errorCode: Int = 0,
+        statusOverride: String? = null
     ) {
         cancelTaskProgressNotif(taskId)
-        if (isFailed) DownloadCoordinator.showFailedToast(this, filename)
+        if (isFailed) DownloadCoordinator.showFailedToast(this, filename, errorCode)
         val pct = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
-        val statusText = if (isFailed) {
-            getString(R.string.download_failed)
+        val sizeNote = if (downloadedBytes > 0L && totalBytes > 0L) {
+            " ($pct% \u2022 ${DownloadCoordinator.formatSize(downloadedBytes)} / ${DownloadCoordinator.formatSize(totalBytes)})"
+        } else ""
+        val statusText = if (statusOverride != null) {
+            statusOverride + sizeNote
+        } else if (isFailed) {
+            (if (errorCode != 0) DownloadNetwork.reasonText(this, errorCode) else getString(R.string.download_failed)) + sizeNote
         } else if (downloadedBytes > 0L) {
             "${getString(R.string.download_status_paused)} ($pct% \u2022 ${DownloadCoordinator.formatSize(downloadedBytes)})"
         } else {
@@ -1073,6 +1299,11 @@ class YueDownloadService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(waitCheck)
+        netCallback?.let { cb ->
+            runCatching { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(cb) }
+        }
+        netCallback = null
         isRunning = false
         releaseWakeLock()
         queueExecutor.shutdownNow()
@@ -1098,11 +1329,12 @@ class YueDownloadService : Service() {
         val segments: List<SegState>
     )
 
-    private fun probeRemote(urlStr: String, referer: String, incognito: Boolean, ua: String): ProbeResult? {
+    private fun probeRemote(ctrl: TaskControl?, urlStr: String, referer: String, incognito: Boolean, ua: String): ProbeResult? {
+        // Some servers refuse HEAD; their answer to it says nothing about the download itself.
         var conn = openRedirectAware(urlStr, referer, incognito, ua, "HEAD", null, "")
         if (conn == null || conn.responseCode !in 200..299) {
             conn?.disconnect()
-            conn = openRedirectAware(urlStr, referer, incognito, ua, "GET", "bytes=0-0", "") ?: return null
+            conn = openRedirectAware(urlStr, referer, incognito, ua, "GET", "bytes=0-0", "", ctrl) ?: return null
         }
         return try {
             val code = conn.responseCode
@@ -1133,7 +1365,8 @@ class YueDownloadService : Service() {
         ua: String,
         method: String,
         rangeHeader: String?,
-        ifRange: String
+        ifRange: String,
+        ctrl: TaskControl? = null
     ): HttpURLConnection? {
         var current = urlStr
         var redirects = 0
@@ -1159,10 +1392,12 @@ class YueDownloadService : Service() {
                     if (ifRange.isNotEmpty() && !ifRange.startsWith("W/")) setRequestProperty("If-Range", ifRange)
                 }
             }
-            val code = try { conn.responseCode } catch (_: Exception) {
+            val code = try { conn.responseCode } catch (e: Exception) {
+                ctrl?.note(DownloadNetwork.fromException(e))
                 conn.disconnect()
                 return null
             }
+            if (code >= 400) ctrl?.note(DownloadNetwork.fromHttp(code))
             if (code in listOf(301, 302, 303, 307, 308)) {
                 val loc = conn.getHeaderField("Location").orEmpty()
                 conn.disconnect()
@@ -1240,6 +1475,14 @@ class YueDownloadService : Service() {
 
     private fun cleanupPartFiles(partFile: File) = cleanupPartFilesStatic(partFile)
 
+    private fun offline(): Boolean = DownloadNetwork.blockReason(this) != DownloadNetwork.ERR_NONE
+
+    /** Errors that another try cannot fix: stop at once and tell the user. */
+    private fun hopeless(ctrl: TaskControl): Boolean = when (DownloadNetwork.base(ctrl.error)) {
+        DownloadNetwork.ERR_LINK_EXPIRED, DownloadNetwork.ERR_CHANGED, DownloadNetwork.ERR_NO_SPACE -> true
+        else -> false
+    }
+
     /** Waits 1, 2, 4, 8, 15 s between tries; returns at once when the task is paused or cancelled. */
     private fun backoff(ctrl: TaskControl, attempt: Int) {
         val until = System.currentTimeMillis() + (1_000L shl (attempt - 1).coerceIn(0, 4)).coerceAtMost(15_000L)
@@ -1256,6 +1499,9 @@ class YueDownloadService : Service() {
         const val NOTIF_STATE_BASE = 9300
         private const val NOTIF_COMPLETE_BASE = 9200
         private const val MULTI_THRESHOLD_BYTES = 2L * 1024L * 1024L
+        /** How long the service waits in the foreground for the network before handing over to JobScheduler. */
+        private const val WAIT_MAX_MS = 10L * 60_000L
+        private const val WAIT_CHECK_MS = 30_000L
         /** Failed tries in a row before giving up; a try that saved data resets the count. */
         private const val MAX_ATTEMPTS = 6
         /** Hard cap on tries for one segment or stream, so a link that trickles cannot loop forever. */
@@ -1297,9 +1543,17 @@ class YueDownloadService : Service() {
 class DownloadActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        val appCtx = context.applicationContext
+        if (action == DownloadNetwork.ACTION_RESUME_WAITING) {
+            // Tapped on the "network is back" notification: starting the service is allowed now.
+            val pending = goAsync()
+            Thread {
+                try { DownloadNetwork.resumeWaiting(appCtx, fromUser = true) } finally { pending.finish() }
+            }.start()
+            return
+        }
         val taskId = intent.getLongExtra(YueDownloadService.EXTRA_TASK_ID, 0L)
         if (taskId == 0L) return
-        val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         nm?.cancel(YueDownloadService.NOTIF_STATE_BASE + ((taskId and 0x3FFF).toInt()))
 

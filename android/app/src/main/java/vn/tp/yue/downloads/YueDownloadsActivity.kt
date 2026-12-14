@@ -191,12 +191,50 @@ class YueDownloadsActivity : Activity() {
                 renderRows(rows)
                 val anyActive = rows.any {
                     it.effectiveStatus == DownloadCoordinator.STATUS_RUNNING ||
-                        it.effectiveStatus == DownloadCoordinator.STATUS_QUEUED
+                        it.effectiveStatus == DownloadCoordinator.STATUS_QUEUED ||
+                        it.effectiveStatus == DownloadCoordinator.STATUS_WAITING
                 }
                 if (!anyActive) break
                 delay(850L)
             }
         }
+    }
+
+    /** Shows the file's own thumbnail over the type icon once it is loaded. */
+    private fun bindThumb(badge: FrameLayout, rec: YuePrefsClient.DownloadRecord) {
+        badge.clipToOutline = true
+        val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+        val show = { b: android.graphics.Bitmap? ->
+            if (b != null) {
+                img.setImageBitmap(b)
+                if (img.parent == null) badge.addView(img, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            }
+        }
+        when {
+            rec.thumbPath.isNotEmpty() -> {
+                val cached = vn.tp.yue.media.YueThumbs.cached(rec.thumbPath)
+                if (cached != null) show(cached) else vn.tp.yue.media.YueThumbs.loadFile(rec.thumbPath) { if (!isDestroyed) scheduleThumbRefresh() }
+            }
+            rec.thumbUrl.startsWith("http") -> {
+                val key = "dl:${rec.externalId}"
+                val cached = vn.tp.yue.media.YueThumbs.cached(key)
+                if (cached != null) show(cached) else vn.tp.yue.media.YueThumbs.loadForLink(
+                    this, key, rec.thumbUrl, "", isVideo = false, referer = rec.refererUrl, incognito = false
+                ) { if (it != null && !isDestroyed) scheduleThumbRefresh() }
+            }
+        }
+    }
+
+    private var thumbRefreshPending = false
+    @Volatile private var thumbsPruned = false
+
+    private fun scheduleThumbRefresh() {
+        if (thumbRefreshPending) return
+        thumbRefreshPending = true
+        listCol.postDelayed({
+            thumbRefreshPending = false
+            if (!isFinishing && !isDestroyed) renderRows(latestRows)
+        }, 250L)
     }
 
     private data class DisplayRow(
@@ -230,6 +268,10 @@ class YueDownloadsActivity : Activity() {
     private fun resolveLiveRows(): List<DisplayRow> {
         val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
         val records = YuePrefsClient.loadDownloads(this)
+        if (!thumbsPruned) {
+            thumbsPruned = true
+            runCatching { DownloadCoordinator.pruneThumbs(this, records) }
+        }
         return records.map { rec ->
             val live = DownloadCoordinator.activeProgress[rec.externalId]
             val mime = (live?.mimeType?.ifBlank { rec.mimeType } ?: rec.mimeType).ifBlank { "*/*" }
@@ -261,17 +303,26 @@ class YueDownloadsActivity : Activity() {
                     } else rec.status
                     val pct = if (rec.totalBytes > 0L) ((rec.downloadedBytes * 100L) / rec.totalBytes).toInt().coerceIn(0, 100) else 0
                     val uri = rec.localUri.takeIf { it.isNotEmpty() }?.let { Uri.parse(it) }
+                    // How much is saved, so Retry/Resume clearly goes on from there.
+                    val saved = when {
+                        rec.downloadedBytes <= 0L -> ""
+                        rec.totalBytes > 0L -> " \u2022 ${DownloadCoordinator.formatSize(rec.downloadedBytes)} / ${DownloadCoordinator.formatSize(rec.totalBytes)}"
+                        else -> " \u2022 ${DownloadCoordinator.formatSize(rec.downloadedBytes)}"
+                    }
                     val label = when (st) {
                         DownloadCoordinator.STATUS_COMPLETED -> {
                             val sz = DownloadCoordinator.formatSize(rec.totalBytes.coerceAtLeast(rec.downloadedBytes))
                             if (rec.totalBytes > 0L || rec.downloadedBytes > 0L) "${getString(R.string.download_completed)} \u2022 $sz" else getString(R.string.download_completed)
                         }
                         DownloadCoordinator.STATUS_PAUSED -> {
-                            val base = getString(R.string.download_status_paused)
-                            if (rec.downloadedBytes > 0L) "$base ($pct% \u2022 ${DownloadCoordinator.formatSize(rec.downloadedBytes)})" else base
+                            val base = if (rec.errorCode != 0) DownloadNetwork.reasonText(this, rec.errorCode) else getString(R.string.download_status_paused)
+                            base + saved
                         }
+                        DownloadCoordinator.STATUS_WAITING -> getString(
+                            if (rec.errorCode == DownloadNetwork.WAIT_WIFI) R.string.download_status_wait_wifi else R.string.download_status_wait_network
+                        ) + saved
                         DownloadCoordinator.STATUS_QUEUED -> getString(R.string.download_status_queued)
-                        else -> getString(R.string.download_failed)
+                        else -> (if (rec.errorCode != 0) DownloadNetwork.reasonText(this, rec.errorCode) else getString(R.string.download_failed)) + saved
                     }
                     DisplayRow(rec, label, uri, mime, st, pct, cat)
                 }
@@ -326,7 +377,8 @@ class YueDownloadsActivity : Activity() {
             val matchFilter = when (activeFilter) {
                 FILTER_ACTIVE -> row.effectiveStatus == DownloadCoordinator.STATUS_RUNNING ||
                     row.effectiveStatus == DownloadCoordinator.STATUS_PAUSED ||
-                    row.effectiveStatus == DownloadCoordinator.STATUS_QUEUED
+                    row.effectiveStatus == DownloadCoordinator.STATUS_QUEUED ||
+                    row.effectiveStatus == DownloadCoordinator.STATUS_WAITING
                 FILTER_MEDIA, FILTER_IMAGE, FILTER_DOC -> row.category == activeFilter
                 else -> true
             }
@@ -386,7 +438,8 @@ class YueDownloadsActivity : Activity() {
                 addView(YueIcons.iconView(this@YueDownloadsActivity, iconForCategory(row.category), badgeTint, 18f, 38f),
                     FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             }
-            topRow.addView(iconBadge, LinearLayout.LayoutParams(YueTheme.dp(this, 38f), YueTheme.dp(this, 38f)))
+            bindThumb(iconBadge, row.record)
+            topRow.addView(iconBadge, LinearLayout.LayoutParams(YueTheme.dp(this, 44f), YueTheme.dp(this, 44f)))
 
             val info = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -409,8 +462,10 @@ class YueDownloadsActivity : Activity() {
             val primaryBtnIcon = when (row.effectiveStatus) {
                 DownloadCoordinator.STATUS_RUNNING -> if (!row.record.isHls) YueIcons.PAUSE else YueIcons.CLOSE
                 DownloadCoordinator.STATUS_QUEUED -> YueIcons.CLOSE
+                DownloadCoordinator.STATUS_WAITING -> YueIcons.PAUSE
                 DownloadCoordinator.STATUS_PAUSED -> YueIcons.PLAY
-                DownloadCoordinator.STATUS_FAILED -> YueIcons.RELOAD
+                DownloadCoordinator.STATUS_FAILED ->
+                    if (needsNewLink(row.record)) YueIcons.EXTERNAL else YueIcons.RELOAD
                 DownloadCoordinator.STATUS_COMPLETED -> if (row.openableUri != null) YueIcons.SHARE else null
                 else -> null
             }
@@ -418,8 +473,10 @@ class YueDownloadsActivity : Activity() {
                 val primaryDesc = when (row.effectiveStatus) {
                     DownloadCoordinator.STATUS_RUNNING -> getString(R.string.download_action_pause)
                     DownloadCoordinator.STATUS_QUEUED -> getString(R.string.cancel)
+                    DownloadCoordinator.STATUS_WAITING -> getString(R.string.download_action_pause)
                     DownloadCoordinator.STATUS_PAUSED -> getString(R.string.download_action_resume)
-                    DownloadCoordinator.STATUS_FAILED -> getString(R.string.download_action_retry)
+                    DownloadCoordinator.STATUS_FAILED ->
+                        getString(if (needsNewLink(row.record)) R.string.download_action_refresh_link else R.string.download_action_retry)
                     else -> getString(R.string.download_action_share)
                 }
                 topRow.addView(ImageView(this).apply {
@@ -432,8 +489,13 @@ class YueDownloadsActivity : Activity() {
                         when (row.effectiveStatus) {
                             DownloadCoordinator.STATUS_RUNNING -> if (!row.record.isHls) DownloadCoordinator.pauseDownload(this@YueDownloadsActivity, row.record) else DownloadCoordinator.cancelAndDelete(this@YueDownloadsActivity, row.record)
                             DownloadCoordinator.STATUS_QUEUED -> DownloadCoordinator.cancelAndDelete(this@YueDownloadsActivity, row.record)
+                            DownloadCoordinator.STATUS_WAITING -> DownloadCoordinator.pauseDownload(this@YueDownloadsActivity, row.record)
                             DownloadCoordinator.STATUS_PAUSED, DownloadCoordinator.STATUS_FAILED -> {
-                                DownloadCoordinator.resumeOrRetryDownload(this@YueDownloadsActivity, row.record)
+                                if (row.effectiveStatus == DownloadCoordinator.STATUS_FAILED && needsNewLink(row.record)) {
+                                    LinkRefresher.start(this@YueDownloadsActivity, row.record)
+                                } else {
+                                    DownloadCoordinator.resumeOrRetryDownload(this@YueDownloadsActivity, row.record)
+                                }
                             }
                             DownloadCoordinator.STATUS_COMPLETED -> shareDownloadedItem(row)
                         }
@@ -454,7 +516,9 @@ class YueDownloadsActivity : Activity() {
 
             if (row.effectiveStatus == DownloadCoordinator.STATUS_RUNNING ||
                 row.effectiveStatus == DownloadCoordinator.STATUS_PAUSED ||
-                row.effectiveStatus == DownloadCoordinator.STATUS_QUEUED
+                row.effectiveStatus == DownloadCoordinator.STATUS_QUEUED ||
+                row.effectiveStatus == DownloadCoordinator.STATUS_WAITING ||
+                (row.effectiveStatus == DownloadCoordinator.STATUS_FAILED && row.percent > 0)
             ) {
                 val track = FrameLayout(this).apply {
                     background = YueTheme.rounded(palette.pillBg, 2f, this@YueDownloadsActivity)
@@ -490,6 +554,11 @@ class YueDownloadsActivity : Activity() {
         }
     }
 
+    /** An expired link cannot be retried as is: the primary action fetches a new one instead. */
+    private fun needsNewLink(rec: YuePrefsClient.DownloadRecord): Boolean =
+        DownloadNetwork.base(rec.errorCode) == DownloadNetwork.ERR_LINK_EXPIRED &&
+            LinkRefresher.canRefresh(rec.copy(status = DownloadCoordinator.STATUS_FAILED))
+
     private fun showRowMenu(row: DisplayRow) {
         val items = mutableListOf<YueDialogs.MenuItem>()
         if (row.effectiveStatus == DownloadCoordinator.STATUS_COMPLETED && row.openableUri != null) {
@@ -508,6 +577,11 @@ class YueDownloadsActivity : Activity() {
             items += YueDialogs.MenuItem(label, YueIcons.PLAY) {
                 DownloadCoordinator.resumeOrRetryDownload(this, row.record)
                 startRefreshLoop()
+            }
+        }
+        if (LinkRefresher.canRefresh(row.record.copy(status = row.effectiveStatus))) {
+            items += YueDialogs.MenuItem(getString(R.string.download_action_refresh_link), YueIcons.EXTERNAL) {
+                LinkRefresher.start(this, row.record)
             }
         }
         if (row.record.url.startsWith("http://") || row.record.url.startsWith("https://")) {

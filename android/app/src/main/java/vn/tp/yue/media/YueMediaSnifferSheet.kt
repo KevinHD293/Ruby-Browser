@@ -41,7 +41,8 @@ object YueMediaSnifferSheet {
         palette: YueTheme.Palette,
         registry: MediaSnifferRegistry,
         tabId: Int,
-        callbacks: Callbacks
+        callbacks: Callbacks,
+        incognito: Boolean = false
     ) {
         if (act.isFinishing || act.isDestroyed) return
         val bodyCol = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
@@ -62,6 +63,17 @@ object YueMediaSnifferSheet {
         )
 
         lateinit var renderContent: () -> Unit
+        // Thumbnails and sizes arrive one by one: redraw once for a burst of them.
+        var renderPending = false
+        val scheduleRender: () -> Unit = {
+            if (!renderPending) {
+                renderPending = true
+                listCol.postDelayed({
+                    renderPending = false
+                    if (dialogRef?.isShowing == true && !act.isFinishing && !act.isDestroyed) renderContent()
+                }, 300L)
+            }
+        }
         renderContent = {
             tabRow.removeAllViews()
             for ((code, label) in filters) {
@@ -80,8 +92,11 @@ object YueMediaSnifferSheet {
             }
 
             listCol.removeAllViews()
-            val items = registry.listForTab(tabId, activeFilter)
-            if (items.isEmpty()) {
+            val page = registry.pageMetaFor(tabId)
+            // Links that turned out to be a web page or an API answer are not media: hide them.
+            val items = registry.listForTab(tabId, activeFilter).filter { YueThumbs.info(it.url)?.isNotMedia != true }
+            val groups = groupVariants(items)
+            if (groups.isEmpty()) {
                 listCol.addView(View(act).apply {
                     background = YueIllustrations.heroIllustration(act, YueIllustrations.HeroType.MEDIA, palette)
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, YueTheme.dp(act, 92f)))
@@ -91,8 +106,8 @@ object YueMediaSnifferSheet {
                 })
             } else {
                 val d = dialogRef
-                for (item in items) {
-                    listCol.addView(buildItemRow(act, palette, item, d, callbacks))
+                for (g in groups) {
+                    listCol.addView(buildItemRow(act, palette, g, page, d, callbacks, incognito, scheduleRender))
                 }
             }
         }
@@ -143,17 +158,79 @@ object YueMediaSnifferSheet {
         dlg.setOnDismissListener { registry.onChangedListener = null }
     }
 
+    /** Copies of one video in several qualities share their length: show them as one row. */
+    private fun groupVariants(items: List<MediaSnifferRegistry.MediaItem>): List<List<MediaSnifferRegistry.MediaItem>> {
+        val out = LinkedHashMap<String, MutableList<MediaSnifferRegistry.MediaItem>>()
+        for (it in items) {
+            val dur = durationSec(it)
+            val key = if (it.category == 1 && !it.isHls && dur >= 1.0) "d:${Math.round(dur)}" else "u:${it.url}"
+            out.getOrPut(key) { mutableListOf() }.add(it)
+        }
+        return out.values.map { g ->
+            g.sortedWith(compareByDescending<MediaSnifferRegistry.MediaItem> { height(it) }.thenByDescending { size(it) })
+                // The same file under two links (extra query string) is one choice, not two.
+                .distinctBy { v -> size(v).let { if (it > 0) "${height(v)}:$it" else v.url } }
+        }
+    }
+
+    private fun durationSec(it: MediaSnifferRegistry.MediaItem): Double =
+        if (it.durationSec > 0) it.durationSec else (YueThumbs.info(it.url)?.durationMs ?: 0L) / 1000.0
+
+    private fun height(it: MediaSnifferRegistry.MediaItem): Int {
+        val i = YueThumbs.info(it.url)
+        val w = if (it.width > 0) it.width else i?.width ?: 0
+        val h = if (it.height > 0) it.height else i?.height ?: 0
+        return minOf(w, h).takeIf { it > 0 } ?: h
+    }
+
+    private fun size(it: MediaSnifferRegistry.MediaItem): Long = YueThumbs.info(it.url)?.sizeBytes ?: -1L
+
+    private fun formatDuration(sec: Double): String {
+        val t = sec.toLong()
+        return if (t >= 3600) String.format("%d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60) else String.format("%d:%02d", t / 60, t % 60)
+    }
+
+    /** "1080p • 3:21 • 45.2 MB" from whatever is known so far. */
+    private fun detailLine(item: MediaSnifferRegistry.MediaItem): String {
+        val parts = mutableListOf(item.badge)
+        height(item).takeIf { it > 0 }?.let { parts += "${it}p" }
+        durationSec(item).takeIf { it >= 1.0 }?.let { parts += formatDuration(it) }
+        size(item).takeIf { it > 0 }?.let { parts += vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
+        parts += YueNative.nativeExtractHost(item.url)
+        return parts.filter { it.isNotBlank() }.joinToString(" \u2022 ")
+    }
+
+    /** File name from the video's title when there is one, keeping the link's extension. */
+    private fun niceName(item: MediaSnifferRegistry.MediaItem, page: MediaSnifferRegistry.PageMeta?): String {
+        val title = item.title.ifBlank { if (item.category == 1 || item.category == 2) page?.title.orEmpty() else "" }.trim()
+        if (title.isEmpty()) return item.filename
+        val ext = item.filename.substringAfterLast('.', "").takeIf { it.length in 2..5 }
+            ?: if (item.category == 2) "m4a" else "mp4"
+        return vn.tp.yue.downloads.DownloadCoordinator.sanitizeFileName("${title.take(90)}.$ext")
+    }
+
     private fun buildItemRow(
         act: Activity,
         palette: YueTheme.Palette,
-        item: MediaSnifferRegistry.MediaItem,
+        group: List<MediaSnifferRegistry.MediaItem>,
+        page: MediaSnifferRegistry.PageMeta?,
         dialog: Dialog?,
-        callbacks: Callbacks
+        callbacks: Callbacks,
+        incognito: Boolean,
+        onInfo: () -> Unit
     ): LinearLayout {
+        val item = group.first()
+        val cover = when {
+            item.category == 3 -> item.url
+            item.thumbUrl.isNotBlank() -> item.thumbUrl
+            item.category == 1 || item.category == 2 -> page?.thumbUrl.orEmpty()
+            else -> ""
+        }
+        val name = niceName(item, page)
         val card = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             background = YueTheme.rounded(palette.bg, 14f, act, palette.divider, 1f)
-            setPadding(YueTheme.dp(act, 12f), YueTheme.dp(act, 10f), YueTheme.dp(act, 12f), YueTheme.dp(act, 10f))
+            setPadding(YueTheme.dp(act, 10f), YueTheme.dp(act, 10f), YueTheme.dp(act, 12f), YueTheme.dp(act, 10f))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = YueTheme.dp(act, 8f)
             }
@@ -162,23 +239,56 @@ object YueMediaSnifferSheet {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val badge = YueTheme.text(act, item.badge, 10.5f, palette.accent, medium = true).apply {
-            background = YueTheme.rounded(palette.accentSoft, 8f, act)
-            setPadding(YueTheme.dp(act, 7f), YueTheme.dp(act, 3f), YueTheme.dp(act, 7f), YueTheme.dp(act, 3f))
+        // Thumbnail: the original cover, else a frame from the video, else the type icon.
+        val wide = item.category == 1
+        val thumbW = YueTheme.dp(act, if (wide) 96f else 54f)
+        val thumbH = YueTheme.dp(act, 54f)
+        val thumb = ImageView(act).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            background = YueTheme.rounded(palette.accentSoft, 10f, act)
+            clipToOutline = true
+            val icon = when (item.category) {
+                1 -> YueIcons.VIDEO
+                2 -> YueIcons.AUDIO
+                3 -> YueIcons.IMAGE
+                else -> YueIcons.DOWNLOAD
+            }
+            setImageDrawable(YueIcons.stroke(act, icon, palette.accent, 20f))
+            tag = item.url
         }
+        val showBitmap = { b: android.graphics.Bitmap? ->
+            if (b != null && thumb.tag == item.url) {
+                thumb.scaleType = ImageView.ScaleType.CENTER_CROP
+                thumb.setImageBitmap(b)
+            }
+        }
+        YueThumbs.cached(item.url)?.let(showBitmap) ?: YueThumbs.loadForLink(
+            act, item.url, cover, item.url,
+            isVideo = wide && !item.isHls && item.badge != "DASH",
+            referer = item.pageUrl, incognito = incognito
+        ) { showBitmap(it) }
+        if ((item.category == 1 || item.category == 2) && !item.isHls && YueThumbs.info(item.url) == null) {
+            YueThumbs.probe(act, item.url, item.pageUrl, incognito, isVideo = wide && item.badge != "DASH") { onInfo() }
+        }
+        top.addView(thumb, LinearLayout.LayoutParams(thumbW, thumbH))
+
         val titleCol = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(YueTheme.dp(act, 10f), 0, 0, 0)
-            addView(YueTheme.text(act, item.filename, 13.5f, palette.textPrimary, medium = true).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.MIDDLE
+            addView(YueTheme.text(act, name, 13.5f, palette.textPrimary, medium = true).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
             })
-            addView(YueTheme.text(act, YueNative.nativeExtractHost(item.url), 11.5f, palette.textSecondary).apply {
+            addView(YueTheme.text(act, detailLine(item), 11.5f, palette.textSecondary).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
+            if (group.size > 1) {
+                addView(YueTheme.text(act, act.getString(R.string.media_more_qualities, group.size), 11f, palette.accent, medium = true).apply {
+                    setPadding(0, YueTheme.dp(act, 2f), 0, 0)
+                })
+            }
         }
-        top.addView(badge)
         top.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         card.addView(top)
 
@@ -208,29 +318,51 @@ object YueMediaSnifferSheet {
                 }
             }
         }
-        if (item.category == 1 || item.category == 2) {
-            btnRow.addView(smallBtn(YueIcons.PLAY, act.getString(R.string.media_play), false) {
-                if (item.badge == "DASH") {
-                    YueToast.show(act, act.getString(R.string.media_dash_download_only))
-                } else {
-                    callbacks.onPlay(item)
-                }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = YueTheme.dp(act, 6f) })
-        }
-        btnRow.addView(smallBtn(YueIcons.DOWNLOAD, act.getString(R.string.media_download), true) {
-            if (item.badge == "DASH") {
+        // The chosen copy, named after the video and carrying its original cover for the download list.
+        fun prepared(v: MediaSnifferRegistry.MediaItem) = v.copy(filename = niceName(v, page), thumbUrl = cover)
+        fun download(v: MediaSnifferRegistry.MediaItem) {
+            if (v.badge == "DASH") {
                 YueDialogs.showConfirm(
                     ctx = act,
-                    title = item.filename,
+                    title = name,
                     message = act.getString(R.string.media_dash_download_only),
                     positiveText = act.getString(R.string.media_download),
                     negativeText = act.getString(R.string.cancel),
                     iconPath = YueIcons.WARN,
                     palette = palette,
-                    onPositive = { callbacks.onDownload(item) }
+                    onPositive = { callbacks.onDownload(prepared(v)) }
                 )
             } else {
-                callbacks.onDownload(item)
+                callbacks.onDownload(prepared(v))
+            }
+        }
+        if (item.category == 1 || item.category == 2) {
+            btnRow.addView(smallBtn(YueIcons.PLAY, act.getString(R.string.media_play), false) {
+                if (item.badge == "DASH") {
+                    YueToast.show(act, act.getString(R.string.media_dash_download_only))
+                } else {
+                    callbacks.onPlay(prepared(item))
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = YueTheme.dp(act, 6f) })
+        }
+        btnRow.addView(smallBtn(YueIcons.DOWNLOAD, act.getString(R.string.media_download), true) {
+            if (group.size > 1) {
+                YueDialogs.showActionMenu(
+                    ctx = act,
+                    title = act.getString(R.string.media_pick_quality),
+                    iconPath = YueIcons.VIDEO,
+                    palette = palette,
+                    items = group.map { v ->
+                        val h = height(v)
+                        val label = listOfNotNull(
+                            if (h > 0) "${h}p" else v.badge,
+                            size(v).takeIf { it > 0 }?.let { vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
+                        ).joinToString(" \u2022 ")
+                        YueDialogs.MenuItem(label, YueIcons.DOWNLOAD) { download(v) }
+                    }
+                )
+            } else {
+                download(item)
             }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = YueTheme.dp(act, 6f) })
         btnRow.addView(smallBtn(YueIcons.COPY, act.getString(R.string.copy), false) { callbacks.onCopy(item) },

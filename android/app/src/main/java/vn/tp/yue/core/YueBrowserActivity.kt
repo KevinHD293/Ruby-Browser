@@ -306,6 +306,7 @@ open class YueBrowserActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tabManager = TabManager(isIncognito)
+        installServiceWorkerSniffer()
         bgPlayEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_BG_PLAY, true)
         autoPipEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_PIP, true)
         autoHideToolbarCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, true)
@@ -3278,6 +3279,36 @@ open class YueBrowserActivity : Activity() {
         return null
     }
 
+    /**
+     * Requests a page's service worker makes never reach the tab's WebViewClient, so media
+     * fetched that way (some PWAs) was invisible to the sniffer. Credit them to the tab in front.
+     */
+    private fun installServiceWorkerSniffer() {
+        if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) return
+        runCatching {
+            androidx.webkit.ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                object : androidx.webkit.ServiceWorkerClientCompat() {
+                    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                        val tab = if (::tabManager.isInitialized) tabManager.activeTab() else null
+                        if (tab == null || tab.isNtp) return null
+                        val url = request.url?.toString() ?: return null
+                        var dest = ""
+                        var accept = ""
+                        request.requestHeaders?.forEach { (k, v) ->
+                            if (k.equals("Sec-Fetch-Dest", ignoreCase = true)) dest = v
+                            else if (k.equals("Accept", ignoreCase = true)) accept = v
+                        }
+                        if (dest.equals("image", ignoreCase = true) || accept.startsWith("image/", ignoreCase = true)) return null
+                        if (mediaSnifferRegistry.record(tab.id, tab.url, url, dest, accept)) {
+                            runOnUiThread { refreshToolbarOnly() }
+                        }
+                        return null
+                    }
+                }
+            )
+        }
+    }
+
     protected open fun onPageNavigationStarted(tab: TabManager.BrowserTab, url: String) {
         mediaSnifferRegistry.clearTab(tab.id)
         ShieldsManager.resetTabCount(tab.id)
@@ -3998,9 +4029,9 @@ open class YueBrowserActivity : Activity() {
                 }
                 override fun onDownload(item: MediaSnifferRegistry.MediaItem) {
                     if (item.isHls) {
-                        promptAndStartHlsDownload(item.url, item.filename, item.pageUrl)
+                        promptAndStartHlsDownload(item.url, item.filename, item.pageUrl, item.thumbUrl)
                     } else {
-                        DownloadCoordinator.startDirectDownload(this@YueBrowserActivity, item.url, item.filename, item.pageUrl, "*/*", isIncognito)
+                        DownloadCoordinator.startDirectDownload(this@YueBrowserActivity, item.url, item.filename, item.pageUrl, "*/*", isIncognito, item.thumbUrl)
                     }
                 }
                 override fun onCopy(item: MediaSnifferRegistry.MediaItem) = copyToClipboard(item.url)
@@ -4024,7 +4055,8 @@ open class YueBrowserActivity : Activity() {
                     mediaSnifferRegistry.clearTab(tab.id)
                     refreshToolbarOnly()
                 }
-            }
+            },
+            incognito = isIncognito
         )
     }
 
@@ -4130,7 +4162,7 @@ open class YueBrowserActivity : Activity() {
         )
     }
 
-    private fun promptAndStartHlsDownload(playlistUrl: String, suggestedName: String, refererUrl: String) {
+    private fun promptAndStartHlsDownload(playlistUrl: String, suggestedName: String, refererUrl: String, thumbUrl: String = "") {
         val cookie = if (!isIncognito && playlistUrl.startsWith("https://")) {
             CookieManager.getInstance().getCookie(playlistUrl) ?: ""
         } else ""
@@ -4149,7 +4181,8 @@ open class YueBrowserActivity : Activity() {
                     refererUrl,
                     isIncognito,
                     extraAudioUrl = single?.audioUrl ?: "",
-                    audioOnly = false
+                    audioOnly = false,
+                    thumbUrl = thumbUrl
                 )
                 return@launch
             }
@@ -4159,7 +4192,7 @@ open class YueBrowserActivity : Activity() {
                 menuItems += YueDialogs.MenuItem("${v.label}$kbps", YueIcons.DOWNLOAD) {
                     DownloadCoordinator.startHlsDownload(
                         this@YueBrowserActivity, v.videoUrl, suggestedName, refererUrl, isIncognito,
-                        extraAudioUrl = v.audioUrl, audioOnly = false
+                        extraAudioUrl = v.audioUrl, audioOnly = false, thumbUrl = thumbUrl
                     )
                 }
             }
@@ -4168,7 +4201,7 @@ open class YueBrowserActivity : Activity() {
                 menuItems += YueDialogs.MenuItem(getString(R.string.media_audio_only), YueIcons.AUDIO) {
                     DownloadCoordinator.startHlsDownload(
                         this@YueBrowserActivity, firstAudio, suggestedName, refererUrl, isIncognito,
-                        extraAudioUrl = "", audioOnly = true
+                        extraAudioUrl = "", audioOnly = true, thumbUrl = thumbUrl
                     )
                 }
             }

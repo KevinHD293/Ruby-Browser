@@ -462,6 +462,10 @@ class YueDataProvider : ContentProvider() {
                     put("is_hls", if (extras?.getBoolean("is_hls", false) == true) 1 else 0)
                     put("referer_url", extras?.getString("referer_url") ?: "")
                     put("part_path", extras?.getString("part_path") ?: "")
+                    put("error_code", extras?.getInt("error_code", 0) ?: 0)
+                    // Callers that do not know the cover pass blank: never clear a saved one.
+                    extras?.getString("thumb_path")?.takeIf { it.isNotEmpty() }?.let { put("thumb_path", it) }
+                    extras?.getString("thumb_url")?.takeIf { it.isNotEmpty() }?.let { put("thumb_url", it) }
                 }
                 val updated = db.update("downloads", cv, "external_id = ?", arrayOf(extId.toString()))
                 if (updated == 0) {
@@ -483,8 +487,11 @@ class YueDataProvider : ContentProvider() {
                 val hlsFlags = ArrayList<String>()
                 val referers = ArrayList<String>()
                 val partPaths = ArrayList<String>()
+                val errors = ArrayList<String>()
+                val thumbPaths = ArrayList<String>()
+                val thumbUrls = ArrayList<String>()
                 db.rawQuery(
-                    "SELECT external_id, filename, url, local_uri, mime_type, total_bytes, downloaded_bytes, status, is_hls, referer_url, part_path FROM downloads ORDER BY created_ms DESC LIMIT 200",
+                    "SELECT external_id, filename, url, local_uri, mime_type, total_bytes, downloaded_bytes, status, is_hls, referer_url, part_path, error_code, thumb_path, thumb_url FROM downloads ORDER BY created_ms DESC LIMIT 200",
                     null
                 ).use { c ->
                     while (c.moveToNext()) {
@@ -499,6 +506,9 @@ class YueDataProvider : ContentProvider() {
                         hlsFlags.add(c.getInt(8).toString())
                         referers.add(c.getString(9))
                         partPaths.add(c.getString(10))
+                        errors.add(c.getInt(11).toString())
+                        thumbPaths.add(c.getString(12))
+                        thumbUrls.add(c.getString(13))
                     }
                 }
                 out.putStringArrayList("external_ids", extIds)
@@ -512,6 +522,9 @@ class YueDataProvider : ContentProvider() {
                 out.putStringArrayList("is_hls", hlsFlags)
                 out.putStringArrayList("referer_urls", referers)
                 out.putStringArrayList("part_paths", partPaths)
+                out.putStringArrayList("error_codes", errors)
+                out.putStringArrayList("thumb_paths", thumbPaths)
+                out.putStringArrayList("thumb_urls", thumbUrls)
             }
             METHOD_DELETE_DOWNLOAD -> {
                 val extId = extras?.getLong("external_id", 0L) ?: 0L

@@ -266,12 +266,21 @@ class BackgroundMediaController(
                 val hint = obj.optString("hintType", "")
                 val hls = obj.optBoolean("confirmedHls", false)
                 if (url.isNotEmpty()) {
+                    if (isMainFrame) {
+                        snifferRegistry.setPageMeta(tab.id, obj.optString("pageThumb", "").take(2048), obj.optString("pageTitle", "").take(200))
+                    }
                     val added = snifferRegistry.record(
                         tabId = tab.id,
                         pageUrl = tab.url,
                         url = url,
                         secFetchDest = hint,
-                        confirmedHls = hls
+                        contentType = obj.optString("ct", "").take(100),
+                        confirmedHls = hls,
+                        thumbUrl = obj.optString("thumb", "").take(2048).takeIf { it.startsWith("http") }.orEmpty(),
+                        title = obj.optString("title", "").take(200),
+                        width = obj.optInt("w", 0).coerceIn(0, 16384),
+                        height = obj.optInt("h", 0).coerceIn(0, 16384),
+                        durationSec = obj.optDouble("dur", 0.0).takeIf { it.isFinite() && it > 0 && it < 360_000 } ?: 0.0
                     )
                     if (added) callbacks.onSniffedMediaAdded(tab)
                 }
