@@ -92,6 +92,9 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 is_hls INTEGER NOT NULL DEFAULT 0,
                 referer_url TEXT NOT NULL DEFAULT '',
                 part_path TEXT NOT NULL DEFAULT '',
+                error_code INTEGER NOT NULL DEFAULT 0,
+                thumb_path TEXT NOT NULL DEFAULT '',
+                thumb_url TEXT NOT NULL DEFAULT '',
                 created_ms INTEGER NOT NULL
             )
             """.trimIndent()
@@ -208,6 +211,16 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 db.execSQL("UPDATE adblock_subscriptions SET name = 'AdGuard Mobile Ads' WHERE name = 'AdGuard Mobile Ads (Via)'")
             }
         }
+        if (oldVersion < 7) {
+            val v7Cols = arrayOf(
+                "ALTER TABLE downloads ADD COLUMN error_code INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE downloads ADD COLUMN thumb_path TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE downloads ADD COLUMN thumb_url TEXT NOT NULL DEFAULT ''"
+            )
+            for (sql in v7Cols) {
+                runCatching { db.execSQL(sql) }
+            }
+        }
     }
 
     private fun seedDefaultShortcuts(db: SQLiteDatabase) {
@@ -264,6 +277,6 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "yue_browser.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
     }
 }

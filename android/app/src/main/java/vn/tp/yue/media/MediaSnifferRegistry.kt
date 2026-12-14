@@ -19,10 +19,29 @@ class MediaSnifferRegistry {
         val filename: String,
         val pageUrl: String,
         val isHls: Boolean,
-        val capturedAtMs: Long = System.currentTimeMillis()
+        val capturedAtMs: Long = System.currentTimeMillis(),
+        /** The video's own cover (poster, og:image, JSON-LD thumbnail); blank when the page gave none. */
+        val thumbUrl: String = "",
+        val title: String = "",
+        val width: Int = 0,
+        val height: Int = 0,
+        val durationSec: Double = 0.0,
+        val contentType: String = ""
     )
 
+    /** Cover and title of the page itself, the fallback for links that came without their own. */
+    data class PageMeta(val thumbUrl: String, val title: String)
+
     private val byTab = ConcurrentHashMap<Int, LinkedHashMap<String, MediaItem>>()
+    private val pageMeta = ConcurrentHashMap<Int, PageMeta>()
+
+    fun setPageMeta(tabId: Int, thumbUrl: String, title: String) {
+        if (thumbUrl.isBlank() && title.isBlank()) return
+        val old = pageMeta[tabId]
+        pageMeta[tabId] = PageMeta(thumbUrl.ifBlank { old?.thumbUrl.orEmpty() }, title.ifBlank { old?.title.orEmpty() })
+    }
+
+    fun pageMetaFor(tabId: Int): PageMeta? = pageMeta[tabId]
 
     @Volatile
     var onChangedListener: ((Int) -> Unit)? = null
@@ -34,13 +53,34 @@ class MediaSnifferRegistry {
         secFetchDest: String = "",
         acceptHeader: String = "",
         contentType: String = "",
-        confirmedHls: Boolean = false
+        confirmedHls: Boolean = false,
+        thumbUrl: String = "",
+        title: String = "",
+        width: Int = 0,
+        height: Int = 0,
+        durationSec: Double = 0.0
     ): Boolean {
         val meta = YueNative.classifyMedia(url, secFetchDest, acceptHeader, contentType, confirmedHls) ?: return false
+        // A download waiting for a fresh link checks every media link the page loads, repeats included.
+        if (meta.category != 3 && meta.badge != "HLS") vn.tp.yue.downloads.LinkRefresher.onSniffed(url, pageUrl)
         val map = byTab.computeIfAbsent(tabId) { LinkedHashMap() }
         synchronized(map) {
             val existing = map[url]
-            if (existing != null && existing.priority >= meta.priority) return false
+            if (existing != null && existing.priority >= meta.priority) {
+                // Same link seen again: keep the better details (a cover or size often comes later).
+                val merged = existing.copy(
+                    thumbUrl = existing.thumbUrl.ifBlank { thumbUrl },
+                    title = existing.title.ifBlank { title },
+                    width = if (existing.width > 0) existing.width else width,
+                    height = if (existing.height > 0) existing.height else height,
+                    durationSec = if (existing.durationSec > 0) existing.durationSec else durationSec,
+                    contentType = existing.contentType.ifBlank { contentType }
+                )
+                if (merged == existing) return false
+                map[url] = merged
+                onChangedListener?.invoke(tabId)
+                return false
+            }
             map[url] = MediaItem(
                 url = url,
                 category = meta.category,
@@ -48,7 +88,13 @@ class MediaSnifferRegistry {
                 priority = meta.priority,
                 filename = meta.filename,
                 pageUrl = pageUrl,
-                isHls = meta.badge == "HLS" || confirmedHls
+                isHls = meta.badge == "HLS" || confirmedHls,
+                thumbUrl = thumbUrl.ifBlank { existing?.thumbUrl.orEmpty() },
+                title = title.ifBlank { existing?.title.orEmpty() },
+                width = width,
+                height = height,
+                durationSec = durationSec,
+                contentType = contentType
             )
             while (map.size > MAX_PER_TAB) {
                 val oldestKey = map.entries.firstOrNull()?.key ?: break
@@ -75,6 +121,7 @@ class MediaSnifferRegistry {
 
     fun clearTab(tabId: Int) {
         byTab.remove(tabId)
+        pageMeta.remove(tabId)
         onChangedListener?.invoke(tabId)
     }
 

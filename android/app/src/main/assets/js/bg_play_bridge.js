@@ -412,20 +412,103 @@
   }
 
   // 4. Disguised HLS (#EXTM3U) & Multi-Media Sniffer (deduplicated fetch/XHR wrappers)
-  function reportSniffed(url, hintType, confirmedHls) {
+  function metaContent(sel) {
+    var m = document.querySelector(sel);
+    return m ? (m.getAttribute('content') || m.getAttribute('href') || '') : '';
+  }
+
+  // The page's own cover and title: the fallback thumbnail and name for what it plays.
+  function pageMeta() {
+    var thumb = metaContent('meta[property="og:image"], meta[property="og:image:url"], meta[name="twitter:image"], link[rel="image_src"]');
+    var title = metaContent('meta[property="og:title"], meta[name="twitter:title"]') || document.title || '';
+    return { thumb: thumb ? (absUrl(thumb) || '') : '', title: String(title).trim().slice(0, 160) };
+  }
+
+  function reportSniffed(url, hintType, confirmedHls, extra) {
     if (!url || typeof url !== 'string') return;
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       try { url = new URL(url, location.href).href; } catch (_) { return; }
     }
-    var key = (confirmedHls ? 'H:' : 'M:') + url;
+    extra = extra || {};
+    // Once without details and once more when a cover or size turns up later.
+    var key = (confirmedHls ? 'H:' : 'M:') + (extra.thumb || extra.w ? 'D:' : '') + url;
     if (seenMediaUrls[key]) return;
     seenMediaUrls[key] = 1;
+    var pm = pageMeta();
     post({
       type: 'SNIFF_MEDIA',
       url: url,
       hintType: hintType || '',
-      confirmedHls: !!confirmedHls
+      confirmedHls: !!confirmedHls,
+      ct: extra.ct || '',
+      thumb: extra.thumb ? (absUrl(extra.thumb) || '') : '',
+      title: extra.title || '',
+      w: extra.w || 0,
+      h: extra.h || 0,
+      dur: extra.dur || 0,
+      pageThumb: pm.thumb,
+      pageTitle: pm.title
     });
+  }
+
+  // A response that says it is audio or video is media, whatever its link looks like.
+  // Range answers (206) are players feeding MSE buffers piece by piece: not a whole file.
+  function reportByType(url, ct, status) {
+    if (!url || status === 206) return;
+    ct = (ct || '').toLowerCase();
+    if (ct.indexOf('video/') === 0 || ct.indexOf('audio/') === 0 || ct.indexOf('dash+xml') >= 0) {
+      reportSniffed(url, ct.indexOf('audio/') === 0 ? 'audio' : 'video', false, { ct: ct.split(';')[0] });
+    }
+  }
+
+  function isoDurationSec(v) {
+    var m = /^P(?:T)?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$/i.exec(String(v || ''));
+    if (!m) return 0;
+    return (Number(m[1] || 0) * 3600) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
+  }
+
+  // og:video, twitter:player:stream and JSON-LD VideoObject: many sites list the real file here
+  // even when the player itself streams through a blob.
+  function probeMetaMedia() {
+    var pm = pageMeta();
+    var tags = document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"], meta[property="og:audio"]');
+    for (var i = 0; i < tags.length; i++) {
+      var u = absUrl(tags[i].getAttribute('content') || '');
+      if (u && /^https?:/.test(u)) {
+        var isAudio = (tags[i].getAttribute('property') || '') === 'og:audio';
+        reportSniffed(u, isAudio ? 'audio' : 'video', isLikelyHlsPath(u), { thumb: pm.thumb, title: pm.title });
+      }
+    }
+    var lds = document.querySelectorAll('script[type="application/ld+json"]');
+    for (var j = 0; j < lds.length && j < 12; j++) {
+      var data;
+      try { data = JSON.parse(lds[j].textContent || ''); } catch (_) { continue; }
+      var queue = [data];
+      var guard = 0;
+      while (queue.length && guard++ < 200) {
+        var o = queue.shift();
+        if (!o || typeof o !== 'object') continue;
+        if (Array.isArray(o)) { for (var a = 0; a < o.length; a++) queue.push(o[a]); continue; }
+        if (o['@graph']) queue.push(o['@graph']);
+        if (o.video) queue.push(o.video);
+        var type = String(o['@type'] || '');
+        if (/VideoObject|AudioObject/i.test(type) && typeof o.contentUrl === 'string') {
+          var cu = absUrl(o.contentUrl);
+          var th = o.thumbnailUrl;
+          if (Array.isArray(th)) th = th[0];
+          if (th && typeof th === 'object') th = th.url || th.contentUrl || '';
+          if (cu && /^https?:/.test(cu)) {
+            reportSniffed(cu, /Audio/i.test(type) ? 'audio' : 'video', isLikelyHlsPath(cu), {
+              thumb: typeof th === 'string' ? th : pm.thumb,
+              title: String(o.name || pm.title || '').slice(0, 160),
+              w: Number(o.width) || 0,
+              h: Number(o.height) || 0,
+              dur: isoDurationSec(o.duration)
+            });
+          }
+        }
+      }
+    }
   }
 
   try {
@@ -439,6 +522,7 @@
           p.then(function (resp) {
             try {
               var ct = ((resp.headers && resp.headers.get('content-type')) || '').toLowerCase();
+              reportByType(resp.url || reqUrl, ct, resp.status);
               if (ct.indexOf('mpegurl') >= 0 || isLikelyHlsPath(reqUrl)) {
                 resp.clone().text().then(function (txt) {
                   if (txt && txt.trimStart().startsWith('#EXTM3U')) {
@@ -462,6 +546,9 @@
         this.__yueHooked = true;
         this.addEventListener('load', function () {
           try {
+            reportByType(this.responseURL || this.__yueUrl, this.getResponseHeader('content-type'), this.status);
+          } catch (_) {}
+          try {
             if (!this.responseType || this.responseType === 'text') {
               var txt = this.responseText;
               if (txt && txt.length >= 7 && txt.trimStart().startsWith('#EXTM3U')) {
@@ -481,9 +568,19 @@
       var u = els[i].currentSrc || els[i].src || '';
       if (u && (u.startsWith('http://') || u.startsWith('https://'))) {
         var hint = els[i].tagName === 'AUDIO' ? 'audio' : 'video';
-        reportSniffed(u, hint, isLikelyHlsPath(u));
+        // A <source> carries no poster or size: read them from its <video>.
+        var media = els[i].tagName === 'SOURCE' ? els[i].parentElement : els[i];
+        var ex = {};
+        if (media && media.tagName === 'VIDEO') {
+          ex.thumb = media.getAttribute('poster') || '';
+          ex.w = media.videoWidth || 0;
+          ex.h = media.videoHeight || 0;
+        }
+        if (media && isFinite(media.duration) && media.duration > 0) ex.dur = media.duration;
+        reportSniffed(u, hint, isLikelyHlsPath(u), ex);
       }
     }
+    try { probeMetaMedia(); } catch (_) {}
     var imgs = document.querySelectorAll('img');
     var imgCount = 0;
     for (var j = 0; j < imgs.length && imgCount < 30; j++) {

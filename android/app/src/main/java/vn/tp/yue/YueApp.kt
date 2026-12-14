@@ -27,7 +27,11 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
         isIncognitoProcess = detectIncognitoProcess()
         ShieldsManager.initAsync(this)
         if (!isIncognitoProcess) {
-            onForegroundEntered = { ctx -> YueDnsVpnService.ensureStartedIfForeground(ctx) }
+            onForegroundEntered = { ctx ->
+                YueDnsVpnService.ensureStartedIfForeground(ctx)
+                // Downloads that waited for the network go on as soon as Yue is back in front.
+                Thread { runCatching { vn.tp.yue.downloads.DownloadNetwork.resumeWaiting(ctx, fromUser = true) } }.start()
+            }
             onBackgroundSettled = { ctx -> YueDnsVpnService.stopCleanly(ctx) }
         }
         registerActivityLifecycleCallbacks(this)

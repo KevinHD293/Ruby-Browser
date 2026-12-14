@@ -126,6 +126,8 @@ pub fn classify_resource(
         });
     }
 
+    // Query hints are often percent-encoded (`mime=video%2Fmp4`).
+    let hint_url = lower_url.replace("%2f", "/").replace("%3d", "=").replace("%26", "&");
     let dest = sec_fetch_dest.trim().to_ascii_lowercase();
     let accept = accept_header.trim().to_ascii_lowercase();
     let ctype = content_type.trim().to_ascii_lowercase();
@@ -176,8 +178,12 @@ pub fn classify_resource(
     if dest == "video"
         || ctype.starts_with("video/")
         || accept.starts_with("video/")
-        || lower_url.contains("mime=video/")
-        || lower_url.contains("mime_type=video_")
+        || hint_url.contains("mime=video/")
+        || hint_url.contains("mime_type=video")
+        || hint_url.contains("type=video/")
+        // Douyin / TikTok and Xiaohongshu CDNs serve videos without a file extension.
+        || path_lower.contains("/video/tos/")
+        || (hint_url.contains("xhscdn.com") && path_lower.contains("/stream/"))
     {
         return Some(SniffResult {
             category: CAT_VIDEO,
@@ -206,7 +212,12 @@ pub fn classify_resource(
             });
         }
     }
-    if dest == "audio" || ctype.starts_with("audio/") || accept.starts_with("audio/") {
+    if dest == "audio"
+        || ctype.starts_with("audio/")
+        || accept.starts_with("audio/")
+        || hint_url.contains("mime=audio/")
+        || hint_url.contains("mime_type=audio")
+    {
         return Some(SniffResult {
             category: CAT_AUDIO,
             badge: "AUDIO",
@@ -310,6 +321,24 @@ mod tests {
 
         let sub = classify_resource("https://sub.example.com/vi.vtt", "", "", "", false).unwrap();
         assert_eq!((sub.category, sub.badge), (CAT_OTHER, "VTT"));
+    }
+
+    #[test]
+    fn classifies_extensionless_cdn_video_and_encoded_hints() {
+        let enc = classify_resource("https://cdn.example.com/play?id=7&mime=video%2Fmp4", "", "", "", false).unwrap();
+        assert_eq!((enc.category, enc.badge), (CAT_VIDEO, "VIDEO"));
+
+        let tos = classify_resource("https://v26.example.com/abc/video/tos/cn/tos-cn-ve-15/oQ8x/?a=1", "", "", "", false).unwrap();
+        assert_eq!(tos.category, CAT_VIDEO);
+
+        let xhs = classify_resource("https://sns-video-bd.xhscdn.com/stream/110/259/01e5a1b2c3", "", "", "", false).unwrap();
+        assert_eq!(xhs.category, CAT_VIDEO);
+
+        let ct = classify_resource("https://media.example.com/f/9a8b7c", "", "", "video/mp4", false).unwrap();
+        assert_eq!(ct.category, CAT_VIDEO);
+
+        let aud = classify_resource("https://media.example.com/a/1?mime=audio%2Fmp4", "", "", "", false).unwrap();
+        assert_eq!(aud.category, CAT_AUDIO);
     }
 
     #[test]

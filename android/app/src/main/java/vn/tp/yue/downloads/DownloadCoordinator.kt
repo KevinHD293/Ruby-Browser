@@ -43,6 +43,8 @@ object DownloadCoordinator {
     const val STATUS_FAILED = 2
     const val STATUS_PAUSED = 3
     const val STATUS_QUEUED = 4
+    /** Stopped by the network (offline, or Wi-Fi only on mobile data); goes on by itself when it allows. */
+    const val STATUS_WAITING = 5
 
     data class LiveProgress(
         val percent: Int,
@@ -77,7 +79,11 @@ object DownloadCoordinator {
 
     fun recordOrUpsert(ctx: Context, rec: YuePrefsClient.DownloadRecord, incognito: Boolean) {
         if (incognito) {
-            incognitoRecords[rec.externalId] = rec
+            val old = incognitoRecords[rec.externalId]
+            incognitoRecords[rec.externalId] = if (old == null) rec else rec.copy(
+                thumbPath = rec.thumbPath.ifEmpty { old.thumbPath },
+                thumbUrl = rec.thumbUrl.ifEmpty { old.thumbUrl }
+            )
         } else {
             YuePrefsClient.upsertDownload(ctx, rec)
         }
@@ -86,6 +92,36 @@ object DownloadCoordinator {
     fun deleteRecord(ctx: Context, taskId: Long) {
         incognitoRecords.remove(taskId)
         YuePrefsClient.deleteDownload(ctx, taskId)
+        vn.tp.yue.media.YueThumbs.forget(thumbFile(ctx, taskId).absolutePath)
+    }
+
+    fun thumbFile(ctx: Context, taskId: Long): File = File(vn.tp.yue.media.YueThumbs.thumbDir(ctx), "$taskId.thumb")
+
+    /**
+     * Thumbnail for a finished download: the page's original cover when the link had one,
+     * else one made from the file itself (video frame, cover art, image, app icon, PDF page).
+     * Saved for the downloads list except in incognito. Call before the file is moved away.
+     */
+    fun makeThumb(ctx: Context, taskId: Long, file: File, name: String, mime: String, incognito: Boolean): Pair<String, android.graphics.Bitmap?> {
+        val app = ctx.applicationContext
+        val rec = runCatching { findRecordById(app, taskId) }.getOrNull()
+        var bmp: android.graphics.Bitmap? = null
+        val cover = rec?.thumbUrl.orEmpty()
+        if (cover.startsWith("http")) {
+            bmp = vn.tp.yue.media.YueThumbs.fetchImageNow(app, cover, rec?.refererUrl.orEmpty(), incognito)
+        }
+        if (bmp == null) bmp = vn.tp.yue.media.YueThumbs.fromLocalFile(app, file, mime, name)
+        if (bmp == null || incognito) return "" to bmp
+        val out = thumbFile(app, taskId)
+        return (if (vn.tp.yue.media.YueThumbs.save(bmp, out)) out.absolutePath else "") to bmp
+    }
+
+    /** Removes saved thumbnails whose download is gone from the list. */
+    fun pruneThumbs(ctx: Context, records: List<YuePrefsClient.DownloadRecord>) {
+        val keep = records.mapTo(HashSet()) { "${it.externalId}.thumb" }
+        vn.tp.yue.media.YueThumbs.thumbDir(ctx).listFiles()?.forEach { f ->
+            if (f.name !in keep) vn.tp.yue.media.YueThumbs.forget(f.absolutePath)
+        }
     }
 
     fun findRecordById(ctx: Context, taskId: Long): YuePrefsClient.DownloadRecord? =
@@ -109,7 +145,8 @@ object DownloadCoordinator {
         filename: String,
         refererUrl: String,
         mimeType: String,
-        incognito: Boolean
+        incognito: Boolean,
+        thumbUrl: String = ""
     ) {
         if (url.startsWith("data:", ignoreCase = true)) {
             saveDataUriDownload(ctx, url, filename, refererUrl, incognito)
@@ -140,7 +177,8 @@ object DownloadCoordinator {
                 status = STATUS_QUEUED,
                 isHls = false,
                 refererUrl = refererUrl,
-                partPath = partFile.absolutePath
+                partPath = partFile.absolutePath,
+                thumbUrl = thumbUrl
             ),
             incognito
         )
@@ -168,7 +206,8 @@ object DownloadCoordinator {
         refererUrl: String,
         incognito: Boolean,
         extraAudioUrl: String = "",
-        audioOnly: Boolean = false
+        audioOnly: Boolean = false,
+        thumbUrl: String = ""
     ) {
         val appCtx = ctx.applicationContext
         val taskId = -nextTaskId()
@@ -191,7 +230,8 @@ object DownloadCoordinator {
                 status = STATUS_QUEUED,
                 isHls = true,
                 refererUrl = refererUrl,
-                partPath = ""
+                partPath = "",
+                thumbUrl = thumbUrl
             ),
             incognito
         )
@@ -261,7 +301,11 @@ object DownloadCoordinator {
             return
         }
         val partFile = File(rec.partPath.ifEmpty { File(partDir(appCtx), "dl_${rec.externalId}.part").absolutePath })
-        recordOrUpsert(appCtx, rec.copy(status = STATUS_QUEUED, partPath = partFile.absolutePath), effectiveIncognito)
+        if (DownloadNetwork.base(rec.errorCode) == DownloadNetwork.ERR_CHANGED) {
+            // The server's copy changed: the saved part belongs to the old file.
+            YueDownloadService.cleanupPartFilesStatic(partFile)
+        }
+        recordOrUpsert(appCtx, rec.copy(status = STATUS_QUEUED, partPath = partFile.absolutePath, errorCode = 0), effectiveIncognito)
         launchServiceIntent(
             appCtx,
             Intent(appCtx, YueDownloadService::class.java).apply {
@@ -645,7 +689,7 @@ object DownloadCoordinator {
         }
     }
 
-    fun postCompletedNotification(ctx: Context, taskId: Long, filename: String, fileUri: Uri, mime: String) {
+    fun postCompletedNotification(ctx: Context, taskId: Long, filename: String, fileUri: Uri, mime: String, largeIcon: android.graphics.Bitmap? = null) {
         val appCtx = ctx.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (Build.VERSION.SDK_INT >= 26) {
@@ -679,6 +723,7 @@ object DownloadCoordinator {
             .setContentText(appCtx.getString(R.string.download_notif_complete))
             .setContentIntent(pi)
             .setAutoCancel(true)
+            .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
             .build()
         try {
             nm.notify(9200 + ((taskId and 0x3FFF).toInt()), notif)
@@ -697,10 +742,15 @@ object DownloadCoordinator {
     }
 
     /** Toast for a download that stopped with an error; View opens the downloads list, where Retry resumes it. */
-    fun showFailedToast(ctx: Context, filename: String) {
+    fun showFailedToast(ctx: Context, filename: String, errorCode: Int = 0) {
         val appCtx = ctx.applicationContext
+        val text = if (DownloadNetwork.base(errorCode) in 1..8) {
+            appCtx.getString(R.string.download_toast_failed_reason, DownloadNetwork.reasonText(appCtx, errorCode), filename)
+        } else {
+            appCtx.getString(R.string.download_toast_failed, filename)
+        }
         YueToast.show(
-            appCtx, appCtx.getString(R.string.download_toast_failed, filename), YueToast.Kind.ERROR,
+            appCtx, text, YueToast.Kind.ERROR,
             actionLabel = appCtx.getString(R.string.download_toast_view)
         ) {
             runCatching {

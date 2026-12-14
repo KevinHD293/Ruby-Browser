@@ -57,6 +57,7 @@ object YuePrefsClient {
     const val KEY_SAVE_PASSWORDS = "save_passwords"      // "1" or "0"
     const val KEY_AUTOFILL_MODE = "autofill_mode"        // 0=Yue only, 1=Hybrid (default), 2=3rd-party only
     const val KEY_DOWNLOAD_CONFIRM = "download_confirm"  // "1" or "0"
+    const val KEY_DOWNLOAD_WIFI_ONLY = "download_wifi_only"
     const val KEY_DOWNLOAD_THREADS = "download_threads"  // 1, 4 (default), 8
     const val KEY_VIDEO_GESTURES = "video_gestures"      // "1" or "0"
     const val KEY_FS_AUTO_ROTATE = "fs_auto_rotate"      // "1" or "0": rotate to the video's shape in fullscreen
@@ -164,7 +165,13 @@ object YuePrefsClient {
         val status: Int, // 0=running, 1=completed, 2=failed, 3=paused, 4=queued
         val isHls: Boolean,
         val refererUrl: String = "",
-        val partPath: String = ""
+        val partPath: String = "",
+        /** DownloadCoordinator.ERR_* plus HTTP status * 100; 0 when there is no error. */
+        val errorCode: Int = 0,
+        /** Small cached JPEG of the file's original cover; kept when an update leaves it blank. */
+        val thumbPath: String = "",
+        /** Where the original cover came from (poster, og:image…); kept when an update leaves it blank. */
+        val thumbUrl: String = ""
     )
 
     private fun call(ctx: Context, method: String, arg: String? = null, extras: Bundle? = null): Bundle? {
@@ -505,6 +512,9 @@ object YuePrefsClient {
             putBoolean("is_hls", rec.isHls)
             putString("referer_url", rec.refererUrl)
             putString("part_path", rec.partPath)
+            putInt("error_code", rec.errorCode)
+            putString("thumb_path", rec.thumbPath)
+            putString("thumb_url", rec.thumbUrl)
         }
         call(ctx, YueDataProvider.METHOD_UPSERT_DOWNLOAD, null, b)
     }
@@ -522,6 +532,9 @@ object YuePrefsClient {
         val hlsFlags = b.getStringArrayList("is_hls") ?: return emptyList()
         val referers = b.getStringArrayList("referer_urls") ?: emptyList()
         val partPaths = b.getStringArrayList("part_paths") ?: emptyList()
+        val errors = b.getStringArrayList("error_codes") ?: emptyList()
+        val thumbPaths = b.getStringArrayList("thumb_paths") ?: emptyList()
+        val thumbUrls = b.getStringArrayList("thumb_urls") ?: emptyList()
         return ids.indices.map { i ->
             DownloadRecord(
                 externalId = ids[i].toLongOrNull() ?: 0L,
@@ -534,7 +547,10 @@ object YuePrefsClient {
                 status = statuses.getOrNull(i)?.toIntOrNull() ?: 0,
                 isHls = hlsFlags.getOrNull(i) == "1",
                 refererUrl = referers.getOrElse(i) { "" },
-                partPath = partPaths.getOrElse(i) { "" }
+                partPath = partPaths.getOrElse(i) { "" },
+                errorCode = errors.getOrNull(i)?.toIntOrNull() ?: 0,
+                thumbPath = thumbPaths.getOrElse(i) { "" },
+                thumbUrl = thumbUrls.getOrElse(i) { "" }
             )
         }
     }

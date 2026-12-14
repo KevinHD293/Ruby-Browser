@@ -1807,6 +1807,19 @@ class YueSettingsActivity : Activity() {
         ) { checked ->
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_DOWNLOAD_CONFIRM, checked)
         })
+        appendToCard(card, buildSwitchRow(
+            YueIcons.WIFI,
+            getString(R.string.download_wifi_only_title),
+            getString(R.string.download_wifi_only_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_DOWNLOAD_WIFI_ONLY, false)
+        ) { checked ->
+            YuePrefsClient.putBool(this, YuePrefsClient.KEY_DOWNLOAD_WIFI_ONLY, checked)
+            // Turning it off lets downloads waiting for Wi-Fi go on now.
+            if (!checked) {
+                val appCtx = applicationContext
+                Thread { runCatching { vn.tp.yue.downloads.DownloadNetwork.resumeWaiting(appCtx, fromUser = true) } }.start()
+            }
+        })
         val curThreads = YuePrefsClient.getInt(this, YuePrefsClient.KEY_DOWNLOAD_THREADS, 4)
         val threadOpts = listOf(
             1 to getString(R.string.download_threads_off),
