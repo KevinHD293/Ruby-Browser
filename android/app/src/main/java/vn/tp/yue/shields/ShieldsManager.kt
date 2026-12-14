@@ -68,7 +68,8 @@ object ShieldsManager {
     private fun scheduleAutoUpdateIfStale(appCtx: Context) {
         val lastMs = YuePrefsClient.getLong(appCtx, YuePrefsClient.KEY_SHIELDS_LAST_UPDATE_MS, 0L)
         val now = System.currentTimeMillis()
-        if (now - lastMs < AUTO_UPDATE_INTERVAL_MS) return
+        // A list turned on (or added by an update) but never downloaded also starts an update.
+        if (now - lastMs < AUTO_UPDATE_INTERVAL_MS && !hasMissingEnabledList(appCtx)) return
         Thread({
             try {
                 Thread.sleep(7_000L)
@@ -235,6 +236,7 @@ object ShieldsManager {
 
         perTabBlocked.computeIfAbsent(tabId) { AtomicInteger(0) }.incrementAndGet()
         if (!incognito) {
+            ShieldsStats.record(request.url?.host.orEmpty(), pageHost)
             val delta = pendingBlockedDelta.incrementAndGet()
             val now = System.currentTimeMillis()
             if (delta >= 8 || (now - lastFlushMs) > 3_000L) {
@@ -245,6 +247,7 @@ object ShieldsManager {
                     statsExecutor.execute {
                         val total = YuePrefsClient.getLong(appCtx, YuePrefsClient.KEY_SHIELDS_TOTAL_BLOCKED, 0L)
                         YuePrefsClient.putLong(appCtx, YuePrefsClient.KEY_SHIELDS_TOTAL_BLOCKED, total + toFlush)
+                        ShieldsStats.flush(appCtx)
                     }
                 }
             }
@@ -293,7 +296,9 @@ object ShieldsManager {
             if (!sub.url.startsWith("https://") || YueNative.nativeIsLoopbackOrPrivate(sub.url)) {
                 continue
             }
-            val text = downloadTextSafe(sub.url, maxBytes = 5 * 1024 * 1024) ?: continue
+            // Built-in lists can be large (AdGuard Base is ~7 MB); added lists stay smaller.
+            val cap = if (sub.builtin) 24 * 1024 * 1024 else 10 * 1024 * 1024
+            val text = downloadTextSafe(sub.url, maxBytes = cap) ?: continue
             val outFile = File(listsDir, "sub_${sub.id}.txt")
             writeAtomic(outFile, text.toByteArray(Charsets.UTF_8))
             val ruleCount = YueNative.nativeAdblockCountValidRules(text)
@@ -339,6 +344,11 @@ object ShieldsManager {
         return total + customCount
     }
 
+    fun hasMissingEnabledList(ctx: Context): Boolean {
+        val dir = File(ctx.filesDir, "shields/lists")
+        return YuePrefsClient.loadSubscriptions(ctx).any { it.enabled && !File(dir, "sub_${it.id}.txt").isFile }
+    }
+
     fun deleteSubscriptionFile(ctx: Context, subId: Long) {
         runCatching { File(ctx.filesDir, "shields/lists/sub_$subId.txt").delete() }
     }
@@ -350,6 +360,7 @@ object ShieldsManager {
             statsExecutor.execute {
                 val total = YuePrefsClient.getLong(appCtx, YuePrefsClient.KEY_SHIELDS_TOTAL_BLOCKED, 0L)
                 YuePrefsClient.putLong(appCtx, YuePrefsClient.KEY_SHIELDS_TOTAL_BLOCKED, total + toFlush)
+                ShieldsStats.flush(appCtx)
             }
         }
     }

@@ -134,6 +134,7 @@ class YueShieldsActivity : Activity() {
             addView(info)
         }
         bodyCol.addView(heroCard)
+        bodyCol.addView(buildStatsCard())
 
         val togglesCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -146,34 +147,41 @@ class YueShieldsActivity : Activity() {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_SHIELDS_ENABLED, it)
             ShieldsManager.invalidateCaches(this)
             YuePrefsClient.bumpShieldsGeneration(this)
+            vn.tp.yue.dns.YueDnsVpnService.applyNativeOptions(this)
         }
         addToggleTo(togglesCard, getString(R.string.shields_aggressive), YuePrefsClient.getBool(this, YuePrefsClient.KEY_SHIELDS_AGGRESSIVE, false)) { checked ->
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_SHIELDS_AGGRESSIVE, checked)
             ShieldsManager.invalidateCaches(this)
             val subs = YuePrefsClient.loadSubscriptions(this)
             for (s in subs) {
-                if (s.url.contains("easyprivacy") || s.url.contains("filters/3.txt") || s.url.contains("annoyances")) {
+                // Tracking Protection (filters/3) is left alone: it needs ~60 MB of memory.
+                if (s.url.contains("easyprivacy") || s.url.contains("filters/17.txt") || s.url.contains("annoyances")) {
                     YuePrefsClient.toggleSubscription(this, s.id, checked)
                 }
             }
-            scope.launch(Dispatchers.IO) { ShieldsManager.rebuildFromAllSourcesSync(this@YueShieldsActivity) }
-            renderBody()
+            afterListsChanged()
         }
         addToggleTo(togglesCard, getString(R.string.shields_cookie_notices), YuePrefsClient.getBool(this, YuePrefsClient.KEY_SHIELDS_COOKIE_BLOCK, true)) { checked ->
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_SHIELDS_COOKIE_BLOCK, checked)
             val subs = YuePrefsClient.loadSubscriptions(this)
             for (s in subs) {
-                if (s.url.contains("cookiemonster") || s.name.contains("Cookie", ignoreCase = true)) {
+                if (s.url.contains("cookiemonster") || s.url.contains("filters/18.txt") || s.name.contains("Cookie", ignoreCase = true)) {
                     YuePrefsClient.toggleSubscription(this, s.id, checked)
                 }
             }
-            scope.launch(Dispatchers.IO) { ShieldsManager.rebuildFromAllSourcesSync(this@YueShieldsActivity) }
-            renderBody()
+            afterListsChanged()
         }
         addToggleTo(togglesCard, getString(R.string.shields_clean_urls), YuePrefsClient.getBool(this, YuePrefsClient.KEY_SHIELDS_CLEAN_URLS, true)) {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_SHIELDS_CLEAN_URLS, it)
         }
+        addToggleTo(togglesCard, getString(R.string.shields_uncloak), YuePrefsClient.getBool(this, YuePrefsClient.KEY_SHIELDS_UNCLOAK, true)) {
+            YuePrefsClient.putBool(this, YuePrefsClient.KEY_SHIELDS_UNCLOAK, it)
+            vn.tp.yue.dns.YueDnsVpnService.applyNativeOptions(this)
+        }
         bodyCol.addView(togglesCard)
+        bodyCol.addView(YueTheme.text(this, getString(R.string.shields_uncloak_desc), 12f, palette.textSecondary).apply {
+            setPadding(YueTheme.dp(this@YueShieldsActivity, 8f), YueTheme.dp(this@YueShieldsActivity, 6f), YueTheme.dp(this@YueShieldsActivity, 8f), 0)
+        })
 
         // Custom Filter List Subscriptions section
         val subHeader = LinearLayout(this).apply {
@@ -234,7 +242,7 @@ class YueShieldsActivity : Activity() {
                 YueTheme.tintSwitch(this, palette)
                 setOnCheckedChangeListener { _, checked ->
                     YuePrefsClient.toggleSubscription(this@YueShieldsActivity, sub.id, checked)
-                    scope.launch(Dispatchers.IO) { ShieldsManager.rebuildFromAllSourcesSync(this@YueShieldsActivity) }
+                    afterListsChanged(rerender = false)
                 }
             })
             bodyCol.addView(row)
@@ -283,6 +291,99 @@ class YueShieldsActivity : Activity() {
         bodyCol.addView(saveBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = YueTheme.dp(this@YueShieldsActivity, 10f)
         })
+    }
+
+    /** Rebuilds from the files on disk; downloads first when a list that is now on was never fetched. */
+    private fun afterListsChanged(rerender: Boolean = true) {
+        scope.launch(Dispatchers.IO) {
+            val missing = ShieldsManager.hasMissingEnabledList(this@YueShieldsActivity)
+            if (!missing) ShieldsManager.rebuildFromAllSourcesSync(this@YueShieldsActivity)
+            launch(Dispatchers.Main) {
+                if (missing) triggerSyncNow() else if (rerender && !isFinishing) renderBody()
+            }
+        }
+    }
+
+    private fun buildStatsCard(): View {
+        val snap = ShieldsStats.load(this)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = YueTheme.rounded(YueTheme.settingsCard(palette), 20f, this@YueShieldsActivity)
+            setPadding(YueTheme.dp(this@YueShieldsActivity, 16f), YueTheme.dp(this@YueShieldsActivity, 14f),
+                YueTheme.dp(this@YueShieldsActivity, 16f), YueTheme.dp(this@YueShieldsActivity, 14f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = YueTheme.dp(this@YueShieldsActivity, 12f)
+            }
+        }
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val cal = java.util.Calendar.getInstance()
+        val last7 = (6 downTo 0).map { back ->
+            val c = cal.clone() as java.util.Calendar
+            c.add(java.util.Calendar.DAY_OF_YEAR, -back)
+            val key = fmt.format(c.time)
+            c to (snap.days.firstOrNull { it.first == key }?.second ?: 0L)
+        }
+        val today = last7.last().second
+        val week = last7.sumOf { it.second }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(YueTheme.text(this, getString(R.string.shields_stats_title), 15f, palette.textPrimary, medium = true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(smallChip(getString(R.string.shields_stats_reset)) {
+            ShieldsStats.reset(this)
+            renderBody()
+        })
+        card.addView(head)
+        val uncloaked = runCatching { YueNative.nativeDnsUncloakedCount() }.getOrDefault(0L)
+        card.addView(YueTheme.text(this, getString(R.string.shields_stats_summary, today, week) +
+            (if (uncloaked > 0) " · " + getString(R.string.shields_stats_uncloaked, uncloaked) else ""),
+            12.5f, palette.textSecondary).apply {
+            setPadding(0, YueTheme.dp(this@YueShieldsActivity, 4f), 0, YueTheme.dp(this@YueShieldsActivity, 10f))
+        })
+        // Seven small bars, one per day.
+        val maxV = (last7.maxOfOrNull { it.second } ?: 0L).coerceAtLeast(1L)
+        val bars = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+        }
+        val dayFmt = java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault())
+        for ((c, v) in last7) {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+            }
+            val h = (56f * v / maxV).coerceAtLeast(if (v > 0) 4f else 2f)
+            col.addView(View(this).apply {
+                background = YueTheme.rounded(if (v > 0) palette.accent else palette.divider, 4f, this@YueShieldsActivity)
+            }, LinearLayout.LayoutParams(YueTheme.dp(this, 14f), YueTheme.dp(this, h)))
+            col.addView(YueTheme.text(this, dayFmt.format(c.time), 10.5f, palette.textSecondary).apply {
+                setPadding(0, YueTheme.dp(this@YueShieldsActivity, 4f), 0, 0)
+            })
+            bars.addView(col, LinearLayout.LayoutParams(0, YueTheme.dp(this, 80f), 1f))
+        }
+        card.addView(bars)
+        fun topList(titleRes: Int, items: List<Pair<String, Long>>) {
+            if (items.isEmpty()) return
+            card.addView(YueTheme.text(this, getString(titleRes), 13f, palette.textPrimary, medium = true).apply {
+                setPadding(0, YueTheme.dp(this@YueShieldsActivity, 12f), 0, YueTheme.dp(this@YueShieldsActivity, 4f))
+            })
+            for ((name, n) in items.take(5)) {
+                card.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, YueTheme.dp(this@YueShieldsActivity, 2f), 0, YueTheme.dp(this@YueShieldsActivity, 2f))
+                    addView(YueTheme.text(this@YueShieldsActivity, name, 12.5f, palette.textSecondary).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.MIDDLE
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(YueTheme.text(this@YueShieldsActivity, n.toString(), 12.5f, palette.accent, medium = true))
+                })
+            }
+        }
+        topList(R.string.shields_stats_top_hosts, snap.topHosts)
+        topList(R.string.shields_stats_top_sites, snap.topSites)
+        return card
     }
 
     private fun smallChip(label: String, click: () -> Unit): View {

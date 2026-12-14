@@ -407,6 +407,23 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsSetOptions<'
 }
 
 #[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsSetUncloak<'a>(
+    _env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    on: jboolean,
+) {
+    let _ = catch_unwind(|| dns_vpn::set_uncloak(on != 0));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsUncloakedCount<'a>(
+    _env: JNIEnv<'a>,
+    _class: JClass<'a>,
+) -> jlong {
+    catch_unwind(dns_vpn::uncloaked_count).unwrap_or(0) as jlong
+}
+
+#[no_mangle]
 pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsQueryLog<'a>(
     mut env: JNIEnv<'a>,
     _class: JClass<'a>,

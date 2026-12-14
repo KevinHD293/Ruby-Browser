@@ -23,6 +23,7 @@ object YuePrefsClient {
     const val KEY_SHIELDS_COOKIE_BLOCK = "shields_cookie_block"
     const val KEY_SHIELDS_CLEAN_URLS = "shields_clean_urls"
     const val KEY_SHIELDS_TOTAL_BLOCKED = "shields_total_blocked"
+    const val KEY_SHIELDS_UNCLOAK = "shields_uncloak"
     const val KEY_BG_PLAY = "bg_play"
     const val KEY_AUTO_PIP = "auto_pip"
     const val KEY_DNS_ENABLED = "dns_enabled"

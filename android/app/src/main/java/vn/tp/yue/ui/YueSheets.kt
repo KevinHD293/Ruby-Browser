@@ -1092,6 +1092,8 @@ object YueSheets {
         onShareUrl: () -> Unit = {},
         onShowQr: () -> Unit = {},
         onOpenSiteControls: () -> Unit = {},
+        blockedOnPage: Int = -1,
+        onHideElement: (() -> Unit)? = null,
         onSiteSettingsChanged: () -> Unit
     ) {
         if (act.isFinishing || act.isDestroyed) return
@@ -1178,8 +1180,15 @@ object YueSheets {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, YueTheme.dp(act, 8f), 0, YueTheme.dp(act, 8f))
             }
-            shieldRow.addView(YueTheme.text(act, act.getString(R.string.shields_on_site, host), 14f, palette.textPrimary, medium = true),
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            shieldRow.addView(LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(YueTheme.text(act, act.getString(R.string.shields_on_site, host), 14f, palette.textPrimary, medium = true))
+                if (blockedOnPage >= 0 && !siteSetting.shieldsDisabled) {
+                    addView(YueTheme.text(act, act.getString(R.string.shields_blocked_on_page, blockedOnPage), 12f, palette.textSecondary).apply {
+                        setPadding(0, YueTheme.dp(act, 2f), 0, 0)
+                    })
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             val sw = Switch(act).apply {
                 isChecked = !siteSetting.shieldsDisabled
                 YueTheme.tintSwitch(this, palette)
@@ -1193,6 +1202,13 @@ object YueSheets {
             shieldRow.setOnClickListener { sw.toggle() }
             shieldRow.addView(sw)
             col.addView(shieldRow)
+
+            if (onHideElement != null && !siteSetting.shieldsDisabled) {
+                col.addView(makeActionRow(act, palette, YueIcons.WARN, act.getString(R.string.shields_hide_element)) {
+                    dialog?.dismiss()
+                    onHideElement()
+                })
+            }
 
             // Granular Site Controls + Cookie Viewer/Editor
             col.addView(makeActionRow(act, palette, YueIcons.SLIDERS, act.getString(R.string.site_controls_title)) {

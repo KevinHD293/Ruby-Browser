@@ -311,6 +311,10 @@ class YueDnsVpnService : VpnService() {
                     YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_DNS_FALLBACK, true),
                     YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_DNS_QUERY_LOG, false)
                 )
+                YueNative.nativeDnsSetUncloak(
+                    YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_SHIELDS_ENABLED, true) &&
+                        YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_SHIELDS_UNCLOAK, true)
+                )
             }
         }
 

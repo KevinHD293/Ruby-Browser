@@ -892,4 +892,15 @@
     <string name="dns_log_count">%1$d lookups</string>
     <string name="dns_log_clear">Clear</string>
     <string name="dns_status_fallback">· %1$s via backup</string>
+    <string name="shields_uncloak">Uncloak hidden trackers</string>
+    <string name="shields_uncloak_desc">Some sites hide a tracker behind their own address (CNAME cloaking). With Secure DNS on, Yue checks where each name really points and blocks it when the target is on a block list.</string>
+    <string name="shields_stats_title">Statistics</string>
+    <string name="shields_stats_reset">Reset</string>
+    <string name="shields_stats_summary">%1$d blocked today · %2$d in 7 days</string>
+    <string name="shields_stats_uncloaked">%1$d hidden trackers stopped</string>
+    <string name="shields_stats_top_hosts">Most blocked</string>
+    <string name="shields_stats_top_sites">Sites with the most blocks</string>
+    <string name="shields_blocked_on_page">%1$d ads and trackers blocked on this page</string>
+    <string name="shields_hide_element">Hide an element on this page</string>
+    <string name="dns_log_cname">Hidden tracker</string>
 </resources>

@@ -585,6 +585,8 @@ open class YueBrowserActivity : Activity() {
                     onCopyUrl = { if (!tab.isNtp) copyLinkWithPreference(tab.url) },
                     onShareUrl = { if (!tab.isNtp) shareUrl(tab.url, tab.title) },
                     onShowQr = { if (!tab.isNtp) QrMatrixEncoder.showQrDialog(this@YueBrowserActivity, tab.url, tab.title, palette) },
+                    blockedOnPage = getActiveTabBlockedCount(tab),
+                    onHideElement = { onToggleElementBlocker() },
                     onOpenSiteControls = {
                         if (!tab.isNtp) {
                             YueSiteControlsSheet.show(this@YueBrowserActivity, palette, tab.url, isIncognito) { reloadNeeded ->

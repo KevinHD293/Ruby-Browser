@@ -21,6 +21,47 @@ static QUERIES_FAIL: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_TUNNEL: Lazy<Mutex<Option<ActiveTunnel>>> = Lazy::new(|| Mutex::new(None));
 static FALLBACK_ENABLED: AtomicBool = AtomicBool::new(true);
 static LOG_ENABLED: AtomicBool = AtomicBool::new(false);
+static UNCLOAK_ENABLED: AtomicBool = AtomicBool::new(false);
+static UNCLOAKED: AtomicU64 = AtomicU64::new(0);
+
+/// Turns on checking CNAME targets against the ad-block lists (set from Shields).
+pub fn set_uncloak(on: bool) {
+    UNCLOAK_ENABLED.store(on, Ordering::Relaxed);
+}
+
+pub fn uncloaked_count() -> u64 {
+    UNCLOAKED.load(Ordering::Relaxed)
+}
+
+/// Last two labels, or three for short second-level parts like co.uk / com.vn (good enough to tell sites apart).
+fn site_of(host: &str) -> &str {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.len() <= 2 {
+        return host;
+    }
+    let sld = parts[parts.len() - 2];
+    let keep = if sld.len() <= 3 && parts[parts.len() - 1].len() == 2 { 3 } else { 2 };
+    let skip: usize = parts[..parts.len() - keep].iter().map(|p| p.len() + 1).sum();
+    &host[skip..]
+}
+
+/// A tracker hidden behind the site's own name: some CNAME target on another site is on a block list.
+fn cloaked_tracker(qname: &str, resp: &[u8]) -> Option<String> {
+    if !UNCLOAK_ENABLED.load(Ordering::Relaxed) || qname.is_empty() {
+        return None;
+    }
+    let own = site_of(qname);
+    for target in packet::extract_cname_targets(resp) {
+        if site_of(&target) == own {
+            continue;
+        }
+        let verdict = crate::adblock_engine::check_request(&format!("https://{target}/"), &format!("https://{qname}/"), "other");
+        if !verdict.is_empty() {
+            return Some(target);
+        }
+    }
+    None
+}
 const LOG_CAP: usize = 300;
 /// Recent lookups, memory only, filled only while the user has the log turned on.
 static QUERY_LOG: Lazy<Mutex<VecDeque<String>>> = Lazy::new(|| Mutex::new(VecDeque::with_capacity(LOG_CAP)));
@@ -360,8 +401,15 @@ fn run_poll_loop<F>(
                 let dns_resp = match resolved {
                     Some(bytes) => {
                         QUERIES_OK.fetch_add(1, Ordering::Relaxed);
-                        record_query(&query.payload, classify_answer(&bytes), ms);
-                        Some(bytes)
+                        let qname = packet::extract_qname_lower(&query.payload).unwrap_or_default();
+                        if cloaked_tracker(&qname, &bytes).is_some() {
+                            UNCLOAKED.fetch_add(1, Ordering::Relaxed);
+                            record_query(&query.payload, "cname", ms);
+                            packet::build_nxdomain_reply(&query.payload)
+                        } else {
+                            record_query(&query.payload, classify_answer(&bytes), ms);
+                            Some(bytes)
+                        }
                     }
                     None => {
                         QUERIES_FAIL.fetch_add(1, Ordering::Relaxed);
@@ -429,5 +477,14 @@ mod log_tests {
         assert!(log.contains("\texample.com\tAAAA\tok\t12"), "{log}");
         set_options(true, false);
         assert!(query_log().is_empty());
+    }
+
+    #[test]
+    fn site_grouping() {
+        assert_eq!(site_of("metrics.shop.com"), "shop.com");
+        assert_eq!(site_of("a.b.example.co.uk"), "example.co.uk");
+        assert_eq!(site_of("tin.vnexpress.net"), "vnexpress.net");
+        assert_eq!(site_of("x.com.vn"), "x.com.vn");
+        assert_eq!(site_of("localhost"), "localhost");
     }
 }

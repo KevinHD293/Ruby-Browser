@@ -357,6 +357,7 @@ class YueSecureDnsActivity : Activity() {
             val status = p[3]
             val (label, color) = when (status) {
                 "blocked" -> getString(R.string.dns_log_blocked) to palette.danger
+                "cname" -> getString(R.string.dns_log_cname) to palette.danger
                 "nx" -> getString(R.string.dns_log_nx) to palette.textSecondary
                 "err" -> getString(R.string.dns_log_err) to palette.danger
                 else -> "${p[4]} ms" to palette.accent
@@ -381,12 +382,6 @@ class YueSecureDnsActivity : Activity() {
             isVerticalScrollBarEnabled = false
             addView(col)
         }
-        val maxH = (resources.displayMetrics.heightPixels * 0.55f).toInt()
-        val frame = object : android.widget.FrameLayout(this) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
-            }
-        }.apply { addView(scroll) }
         YueDialogs.showStyledDialog(
             ctx = this,
             palette = palette,
@@ -394,7 +389,7 @@ class YueSecureDnsActivity : Activity() {
             subtitle = getString(R.string.dns_log_count, lines.size),
             iconPath = YueIcons.DNS,
             asBottomSheet = true,
-            body = frame,
+            body = scroll,
             actions = listOf(
                 YueDialogs.DialogAction(getString(R.string.dns_log_clear)) { runCatching { YueNative.nativeDnsClearLog() } },
                 YueDialogs.DialogAction(getString(R.string.done), YueDialogs.ActionRole.PRIMARY)

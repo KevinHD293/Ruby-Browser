@@ -892,4 +892,15 @@
     <string name="dns_log_count">%1$d lượt tra cứu</string>
     <string name="dns_log_clear">Xoá</string>
     <string name="dns_status_fallback">· %1$s qua dự phòng</string>
+    <string name="shields_uncloak">Bóc tracker ẩn</string>
+    <string name="shields_uncloak_desc">Một số trang giấu tracker sau chính địa chỉ của họ (CNAME cloaking). Khi bật DNS bảo mật, Yue kiểm tra tên thật sự trỏ tới đâu và chặn nếu đích nằm trong danh sách chặn.</string>
+    <string name="shields_stats_title">Thống kê</string>
+    <string name="shields_stats_reset">Đặt lại</string>
+    <string name="shields_stats_summary">%1$d đã chặn hôm nay · %2$d trong 7 ngày</string>
+    <string name="shields_stats_uncloaked">%1$d tracker ẩn bị chặn</string>
+    <string name="shields_stats_top_hosts">Bị chặn nhiều nhất</string>
+    <string name="shields_stats_top_sites">Trang bị chặn nhiều nhất</string>
+    <string name="shields_blocked_on_page">Đã chặn %1$d quảng cáo và tracker trên trang này</string>
+    <string name="shields_hide_element">Ẩn một phần tử trên trang này</string>
+    <string name="dns_log_cname">Tracker ẩn</string>
 </resources>

@@ -241,6 +241,23 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 runCatching { db.execSQL(sql) }
             }
         }
+        if (oldVersion < 9) {
+            // AdGuard lists (uBlock syntax builds). Base + EasyList is on; the rest are opt-in.
+            for ((name, url, en) in ADGUARD_V9) {
+                val cv = ContentValues().apply {
+                    put("name", name)
+                    put("url", url)
+                    put("enabled", en)
+                    put("builtin", 1)
+                    put("rule_count", 0)
+                    put("last_updated_ms", 0L)
+                }
+                db.insertWithOnConflict("adblock_subscriptions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            runCatching {
+                db.execSQL("UPDATE adblock_subscriptions SET name = 'AdGuard Tracking Protection (large)' WHERE url = 'https://filters.adtidy.org/extension/ublock/filters/3.txt'")
+            }
+        }
     }
 
     private fun seedDefaultShortcuts(db: SQLiteDatabase) {
@@ -280,8 +297,8 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             Sub("EasyList (Global Ads)", "https://easylist.to/easylist/easylist.txt", 0),
             Sub("EasyPrivacy (Trackers)", "https://easylist.to/easylist/easyprivacy.txt", 0),
             Sub("uBlock Annoyances", "https://ublockorigin.github.io/uAssets/filters/annoyances-others.txt", 0),
-            Sub("AdGuard Tracking Protection", "https://filters.adtidy.org/extension/ublock/filters/3.txt", 0)
-        )
+            Sub("AdGuard Tracking Protection (large)", "https://filters.adtidy.org/extension/ublock/filters/3.txt", 0)
+        ) + ADGUARD_V9.map { Sub(it.first, it.second, it.third) }
         for (s in subs) {
             val cv = ContentValues().apply {
                 put("name", s.name)
@@ -297,6 +314,14 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "yue_browser.db"
-        private const val DB_VERSION = 8
+        private const val DB_VERSION = 9
+
+        private val ADGUARD_V9 = listOf(
+            Triple("AdGuard Base + EasyList", "https://filters.adtidy.org/extension/ublock/filters/2.txt", 1),
+            Triple("AdGuard URL Tracking", "https://filters.adtidy.org/extension/ublock/filters/17.txt", 0),
+            Triple("AdGuard Annoyances", "https://filters.adtidy.org/extension/ublock/filters/14.txt", 0),
+            Triple("AdGuard Social Media", "https://filters.adtidy.org/extension/ublock/filters/4.txt", 0),
+            Triple("AdGuard Cookie Notices", "https://filters.adtidy.org/extension/ublock/filters/18.txt", 0)
+        )
     }
 }
