@@ -185,6 +185,10 @@ class YueSameOriginXhrBridge(
 
                 val code = conn.responseCode
                 val statusText = conn.responseMessage ?: ""
+                if (code == 403 || code == 429 || code == 503 || !conn.getHeaderField("cf-mitigated").isNullOrEmpty()) {
+                    // Bot/WAF challenges (e.g. Cloudflare TLS fingerprint) must replay on Chromium's native stack.
+                    return FALLBACK_JSON
+                }
 
                 if (code in 300..399 && code != 304) {
                     val location = conn.getHeaderField("Location")

@@ -234,6 +234,10 @@ class BackgroundMediaController(
                 tab.isMediaPlaying = playing
                 val realVideo = isVideo && vw >= 120 && vh >= 80
                 tab.isVideoPlaying = playing && realVideo
+                if (realVideo) {
+                    val vb = obj.optInt("videoBottomCss", 0)
+                    if (vb > 0) tab.inlineVideoBottomCss = vb
+                }
                 if (playing) {
                     tab.lastMediaPlayingMs = System.currentTimeMillis()
                     if (realVideo) {

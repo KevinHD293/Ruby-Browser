@@ -4,3 +4,26 @@
 ! Homepage: https://github.com/doccosau/Yue-Browser
 !
 ! Add rules below (uBlock Origin / adblock-rust syntax). Push with scripts/push_worker_rules.py.
+
+! --- Shopee affiliate popups, third-party redirects & Nettruyen ad containers ---
+||s.shopee.vn^$third-party
+||s.shopee.vn^$popup
+||shope.ee^$third-party
+||shope.ee^$popup
+||shp.ee^$third-party
+||shp.ee^$popup
+||shopee.vn/universal-link$third-party
+||shopee.vn^$popup
+||shopee.vn^$subdocument
+||go.isclix.com^$third-party
+||click.accesstrade.vn^$third-party
+||fast.accesstrade.com.vn^$third-party
+~shopee.vn,~s.shopee.vn##a[href*="s.shopee.vn"]
+~shopee.vn,~s.shopee.vn##a[href*="shope.ee"]
+~shopee.vn,~s.shopee.vn##a[href*="shp.ee"]
+~shopee.vn,~s.shopee.vn##a[href*="shopee.vn/universal-link"]
+~shopee.vn,~s.shopee.vn##a[href*="go.isclix.com"]
+~shopee.vn,~s.shopee.vn##iframe[src*="shopee.vn"]
+~shopee.vn,~s.shopee.vn##.ads_insert_shop
+~shopee.vn,~s.shopee.vn##.ad_info
+~shopee.vn,~s.shopee.vn##.nt-ads

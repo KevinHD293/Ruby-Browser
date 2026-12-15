@@ -173,7 +173,13 @@ object YueMotion {
                     content.alpha = 1f - t
                 }
                 addListener(object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                        reset()
+                    }
                     override fun onAnimationEnd(animation: Animator) {
+                        if (cancelled) return
                         action()
                         content.translationX = -edge * w * 0.06f
                         content.scaleX = 0.97f

@@ -201,6 +201,8 @@ open class YueBrowserActivity : Activity() {
     private var lastPipParamsKey = ""
     private var launchingInternalActivity = false
     private var isActivityResumed = false
+    private var lastBackgroundedAtMs = 0L
+    private val lastSpaVideoKey = HashMap<Int, String>()
     @Volatile
     private var bgPlayEnabledCache = true
     @Volatile
@@ -835,9 +837,9 @@ open class YueBrowserActivity : Activity() {
         inlineVideoCapsule = buildInlineVideoCapsule()
         browserFrame.addView(inlineVideoCapsule, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
         ).apply {
-            bottomMargin = YueTheme.dp(this@YueBrowserActivity, 10f)
+            topMargin = YueTheme.dp(this@YueBrowserActivity, 232f)
         })
 
         eqDrawer = vn.tp.yue.media.YueFullscreenEqDrawer(this, object : vn.tp.yue.media.YueFullscreenEqDrawer.Callbacks {
@@ -1459,7 +1461,8 @@ open class YueBrowserActivity : Activity() {
         tabManager.activeTab()?.let { tabManager.captureThumbnail(it) }
         val target = tabManager.selectTab(index) ?: return
         toolbarHost.resetScrollVisibility()
-        if (!target.isNtp && target.webView == null) {
+        if (!target.isNtp && (target.webView == null || target.needsRendererReload)) {
+            target.needsRendererReload = false
             attachAndLoadTab(target, target.url)
         }
         refreshUi()
@@ -1590,7 +1593,7 @@ open class YueBrowserActivity : Activity() {
             javaScriptCanOpenWindowsAutomatically = true
             allowFileAccess = false
             allowContentAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             mediaPlaybackRequiresUserGesture = blockAutoplayCache
             userAgentString = UserAgentManager.resolveFor(this@YueBrowserActivity, tab.url, tab.desktopMode)
             if (Build.VERSION.SDK_INT >= 26) {
@@ -1650,6 +1653,19 @@ open class YueBrowserActivity : Activity() {
                         return true
                     }
                     val srcHost = YueNative.nativeExtractHost(tab.url)
+                    val reqHost = YueNative.nativeExtractHost(reqUrl)
+                    val isAdOrPlayerHijack = request.isForMainFrame && srcHost.isNotEmpty() &&
+                        reqHost.isNotEmpty() && reqHost != srcHost && !isPopupAuthUrl(reqUrl) &&
+                        ShieldsManager.isShieldsActiveFor(this@YueBrowserActivity, tab.url) && (
+                        YueNative.nativeAdblockCheckRequest(reqUrl, tab.url, "document").isNotEmpty() ||
+                            YueNative.nativeAdblockCheckRequest(reqUrl, tab.url, "popup").isNotEmpty() ||
+                            (tab.isVideoPlaying && view.hitTestResult?.type == WebView.HitTestResult.UNKNOWN_TYPE)
+                        )
+                    if (isAdOrPlayerHijack) {
+                        view.stopLoading()
+                        closeTransientEmptyPopupTab(tab)
+                        return true
+                    }
                     if (ExternalAppLauncher.maybeHandleHttpAppLink(
                             activity = this@YueBrowserActivity,
                             url = reqUrl,
@@ -1786,12 +1802,19 @@ open class YueBrowserActivity : Activity() {
             }
 
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                // Recover gracefully without crashing the browser process if OS kills renderer under extreme RAM pressure
+                // Recover gracefully without crashing the browser process if OS kills renderer under extreme RAM pressure.
+                // If the activity is currently stopped/backgrounded, defer reload until onResume() so the new WebView
+                // attaches to a live visible window surface instead of rendering a blank white frame.
                 val targetUrl = tab.url
                 tabManager.destroyTabWebView(tab) { onBeforeWebViewDestroy(it) }
-                if (!isFinishing && !isDestroyed && tab.id == tabManager.activeTab()?.id && !tab.isNtp && targetUrl.isNotEmpty()) {
+                if (!isFinishing && !isDestroyed && isActivityResumed &&
+                    tab.id == tabManager.activeTab()?.id && !tab.isNtp && targetUrl.isNotEmpty()
+                ) {
+                    tab.needsRendererReload = false
                     attachAndLoadTab(tab, targetUrl)
                     refreshUi()
+                } else if (!tab.isNtp && targetUrl.isNotEmpty()) {
+                    tab.needsRendererReload = true
                 }
                 return true
             }
@@ -1919,6 +1942,23 @@ open class YueBrowserActivity : Activity() {
                 }
                 val hitResult = view.hitTestResult
                 val hitAnchorUrl = hitResult?.extra
+                val hitType = hitResult?.type ?: WebView.HitTestResult.UNKNOWN_TYPE
+                if (ShieldsManager.isShieldsActiveFor(this@YueBrowserActivity, tab.url) && !siteAllowed) {
+                    // Block invisible JS window.open() overlays on <video>/player taps (gambling/ad hijacks).
+                    val isExplicitAnchor = hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                        hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                    if (tab.isVideoPlaying || !isExplicitAnchor) {
+                        if (hitAnchorUrl.isNullOrBlank() || !isPopupAuthUrl(hitAnchorUrl)) {
+                            return false
+                        }
+                    }
+                    if (!hitAnchorUrl.isNullOrBlank() &&
+                        (YueNative.nativeAdblockCheckRequest(hitAnchorUrl, tab.url, "document").isNotEmpty() ||
+                            YueNative.nativeAdblockCheckRequest(hitAnchorUrl, tab.url, "popup").isNotEmpty())
+                    ) {
+                        return false
+                    }
+                }
                 if (!hitAnchorUrl.isNullOrBlank() && UserscriptAssetStore.isUserscriptUrlCandidate(hitAnchorUrl)) {
                     promptInstallUserscriptInBrowser(hitAnchorUrl)
                     return false
@@ -2807,17 +2847,27 @@ open class YueBrowserActivity : Activity() {
             val active = tabManager.activeTab()
             if (active != null && active.isNtp) {
                 refreshUi()
-            } else if (active != null && active.manualDesktopOverride == null && active.url.startsWith("http") &&
-                // Rotating for a fullscreen video (or PiP) must not reload the page into desktop mode:
-                // the reload would end the fullscreen video.
-                activeCustomView == null && !isInPictureInPictureMode
-            ) {
-                val host = YueNative.nativeExtractHost(active.url)
-                val site = if (host.isNotEmpty()) YuePrefsClient.getSiteSetting(this, host) else YuePrefsClient.SiteSetting()
-                val nextDesktop = resolveDesktopMode(site.rememberDesktop, null)
-                if (nextDesktop != active.desktopMode) {
-                    active.desktopMode = nextDesktop
-                    reloadActiveTabWithFreshUa()
+            } else if (active != null) {
+                if (active.manualDesktopOverride == null && active.url.startsWith("http") &&
+                    // Rotating for a fullscreen video (or PiP) must not reload the page into desktop mode:
+                    // the reload would end the fullscreen video.
+                    activeCustomView == null && !isInPictureInPictureMode
+                ) {
+                    val host = YueNative.nativeExtractHost(active.url)
+                    val site = if (host.isNotEmpty()) YuePrefsClient.getSiteSetting(this, host) else YuePrefsClient.SiteSetting()
+                    val nextDesktop = resolveDesktopMode(site.rememberDesktop, null)
+                    if (nextDesktop != active.desktopMode) {
+                        active.desktopMode = nextDesktop
+                        reloadActiveTabWithFreshUa()
+                    }
+                }
+                refreshUi()
+                active.webView?.post {
+                    if (!isDestroyed && active.id == tabManager.activeTab()?.id) {
+                        syncBrowserFrameMargins()
+                        active.webView?.requestLayout()
+                        active.webView?.invalidate()
+                    }
                 }
             }
             if (::tabSwitcher.isInitialized && tabSwitcher.visibility == View.VISIBLE) {
@@ -2894,6 +2944,13 @@ open class YueBrowserActivity : Activity() {
         basePalette = YueTheme.resolve(this, isIncognito, overrideUiMode)
         currentPreset = effectiveLayoutPreset()
         toolbarHost.resetScrollVisibility()
+        if (::swipeRefresh.isInitialized) {
+            swipeRefresh.animate().cancel()
+            swipeRefresh.alpha = 1f
+            swipeRefresh.translationX = 0f
+            swipeRefresh.scaleX = 1f
+            swipeRefresh.scaleY = 1f
+        }
         applyResolvedPalette(computeEffectivePalette())
         if (Build.VERSION.SDK_INT >= 33) {
             val forceDarkWeb = YuePrefsClient.getBool(this, YuePrefsClient.KEY_FORCE_DARK_WEB, true)
@@ -2964,6 +3021,16 @@ open class YueBrowserActivity : Activity() {
                 } else {
                     refreshRuntimeSettingCaches()
                     applyLiveAppearance()
+                    val active = tabManager.activeTab()
+                    if (active != null && active.manualDesktopOverride == null && active.url.startsWith("http")) {
+                        val host = YueNative.nativeExtractHost(active.url)
+                        val site = if (host.isNotEmpty()) YuePrefsClient.getSiteSetting(this, host) else YuePrefsClient.SiteSetting()
+                        val nextDesktop = resolveDesktopMode(site.rememberDesktop, null)
+                        if (nextDesktop != active.desktopMode) {
+                            active.desktopMode = nextDesktop
+                            reloadActiveTabWithFreshUa()
+                        }
+                    }
                 }
                 if (!openUrl.isNullOrEmpty()) {
                     openNewTab(openUrl)
@@ -3147,14 +3214,57 @@ open class YueBrowserActivity : Activity() {
                 refreshToolbarOnly()
             }
         }
-        val activeWv = tabManager.activeTab()?.webView
-        activeWv?.onResume()
-        bgMediaController.sendControl(activeWv, "ENTER_FG")
-        if (!isInPictureInPictureMode) {
-            applyPipChromeVisibility(inPip = false)
-            bgMediaController.sendControl(activeWv, "FS_PIP", "{active:false,resume:false}")
-        }
         tabManager.ensureTimersResumed()
+        val activeTab = tabManager.activeTab()
+        if (activeTab != null && !activeTab.isNtp && activeTab.url.isNotEmpty() &&
+            (activeTab.needsRendererReload || activeTab.webView == null)
+        ) {
+            activeTab.needsRendererReload = false
+            attachAndLoadTab(activeTab, activeTab.url)
+            refreshUi()
+        } else {
+            val activeWv = activeTab?.webView
+            if (activeWv != null) {
+                activeWv.onResume()
+                activeWv.resumeTimers()
+                activeWv.visibility = View.VISIBLE
+                activeWv.invalidate()
+                val bgDurationMs = if (lastBackgroundedAtMs > 0L) {
+                    android.os.SystemClock.elapsedRealtime() - lastBackgroundedAtMs
+                } else 0L
+                if (bgDurationMs >= 20_000L && activeTab != null && !activeTab.isNtp && activeTab.url.isNotEmpty()) {
+                    // Kick Chromium's GPU compositor to re-rasterize after long backgrounding and verify renderer liveness.
+                    activeWv.post {
+                        if (activeWv.isAttachedToWindow) {
+                            activeWv.scrollBy(0, 1)
+                            activeWv.scrollBy(0, -1)
+                            activeWv.invalidate()
+                        }
+                    }
+                    val expectTabId = activeTab.id
+                    val expectUrl = activeTab.url
+                    activeWv.evaluateJavascript(
+                        "(function(){try{if(!document.documentElement)return 'dead';window.requestAnimationFrame(function(){});return 'ok';}catch(_){return 'dead';}})();"
+                    ) { res ->
+                        if ((res == null || res == "null" || res.contains("dead")) &&
+                            !isFinishing && !isDestroyed &&
+                            tabManager.activeTab()?.id == expectTabId
+                        ) {
+                            tabManager.destroyTabWebView(activeTab) { onBeforeWebViewDestroy(it) }
+                            attachAndLoadTab(activeTab, expectUrl)
+                            refreshUi()
+                        }
+                    }
+                }
+            }
+            val curWv = tabManager.activeTab()?.webView
+            bgMediaController.sendControl(curWv, "ENTER_FG")
+            if (!isInPictureInPictureMode) {
+                applyPipChromeVisibility(inPip = false)
+                bgMediaController.sendControl(curWv, "FS_PIP", "{active:false,resume:false}")
+            }
+        }
+        lastBackgroundedAtMs = 0L
         if (tabManager.activeTab()?.isNtp == true) {
             refreshUi()
         }
@@ -3176,6 +3286,9 @@ open class YueBrowserActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations && !launchingInternalActivity) {
+            lastBackgroundedAtMs = android.os.SystemClock.elapsedRealtime()
+        }
         val keepAlive = bgPlayEnabledCache && (tabManager.hasAnyMediaPlaying() || MediaPlaybackService.isSessionActiveInProcess())
         tabManager.pauseAllNonMediaWebViews(freezeTimersIfIdle = !keepAlive && !isInPictureInPictureMode)
         if (keepAlive && !isInPictureInPictureMode && !isChangingConfigurations) {
@@ -3442,6 +3555,7 @@ open class YueBrowserActivity : Activity() {
     }
 
     protected open fun onPageNavigationStarted(tab: TabManager.BrowserTab, url: String) {
+        lastSpaVideoKey.remove(tab.id)
         mediaSnifferRegistry.clearTab(tab.id)
         ShieldsManager.resetTabCount(tab.id)
         YueUserscriptEngine.clearTabTelemetryExceptUrl(tab.id, url)
@@ -3455,7 +3569,13 @@ open class YueBrowserActivity : Activity() {
     }
 
     protected open fun onSpaUrlChanged(tab: TabManager.BrowserTab, url: String) {
-        mediaSnifferRegistry.clearTab(tab.id)
+        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
+        val ytVid = uri?.getQueryParameter("v")?.takeIf { it.isNotEmpty() }
+        val spaKey = ytVid ?: ((uri?.host ?: "") + (uri?.path ?: url))
+        val prevKey = lastSpaVideoKey.put(tab.id, spaKey)
+        if (prevKey != null && prevKey != spaKey) {
+            mediaSnifferRegistry.clearTab(tab.id)
+        }
         val lower = url.lowercase()
         val isWatchRoute = lower.contains("/watch") || lower.contains("/shorts/") || lower.contains("/live/")
         if (!isWatchRoute) {
@@ -3478,12 +3598,20 @@ open class YueBrowserActivity : Activity() {
                     YueUserscriptEngine.dispatchSpaUrlChange(tab.webView, url)
                 }
                 tab.webView?.let { probeTabThemeColor(tab, it, url) }
+                bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
+                vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, url, mediaSnifferRegistry)
             }
         }, 280L)
+        tab.webView?.postDelayed({
+            if (!isFinishing && !isDestroyed && tab.url == url) {
+                bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
+            }
+        }, 1200L)
     }
 
     protected open fun onPageNavigationFinished(tab: TabManager.BrowserTab, wv: WebView, url: String) {
         bgMediaController.injectFallbackIfNeeded(wv)
+        vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, url, mediaSnifferRegistry)
         if (!isInPictureInPictureMode) {
             bgMediaController.sendControl(wv, "FS_PIP", "{active:false,resume:false}")
         }
@@ -3652,19 +3780,35 @@ open class YueBrowserActivity : Activity() {
         val isFloatingZen = currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
         val wantBot = if (isFloatingZen) 0 else botH
 
-        swipeRefresh.animate().cancel()
-        swipeRefresh.translationY = 0f
+        if (swipeRefresh.translationY != 0f) swipeRefresh.translationY = 0f
         if (lp.topMargin != topH || lp.bottomMargin != wantBot) {
             lp.topMargin = topH
             lp.bottomMargin = wantBot
             swipeRefresh.layoutParams = lp
         }
         ntpView.setContentPadding(0, if (isFloatingZen) botH else 0)
+        positionInlineVideoCapsule(topH, botH)
+    }
+
+    private fun positionInlineVideoCapsule(
+        topH: Int = if (topChromeGroup.visibility == View.VISIBLE) topChromeGroup.height else 0,
+        botH: Int = if (toolbarHost.bottomSlot.visibility == View.VISIBLE) toolbarHost.bottomSlot.height else 0
+    ) {
+        if (!::inlineVideoCapsule.isInitialized) return
+        val tab = tabManager.activeTab()
+        val vbCss = tab?.inlineVideoBottomCss ?: 0
+        val videoBottomPx = if (vbCss > 0) {
+            (vbCss * resources.displayMetrics.density).toInt()
+        } else {
+            YueTheme.dp(this, 224f)
+        }
+        val minTop = topH + YueTheme.dp(this, 8f)
+        val frameH = if (browserFrame.height > 0) browserFrame.height else resources.displayMetrics.heightPixels
+        val maxTop = (frameH - botH - YueTheme.dp(this, 52f)).coerceAtLeast(minTop)
+        val wantTop = (topH + videoBottomPx + YueTheme.dp(this, 8f)).coerceIn(minTop, maxTop)
         (inlineVideoCapsule.layoutParams as? FrameLayout.LayoutParams)?.let { clp ->
-            val wantBot = if (isFloatingZen && toolbarHost.isScrollHidden()) 0 else botH
-            val wantMargin = wantBot + YueTheme.dp(this, 8f)
-            if (clp.bottomMargin != wantMargin) {
-                clp.bottomMargin = wantMargin
+            if (clp.topMargin != wantTop) {
+                clp.topMargin = wantTop
                 inlineVideoCapsule.layoutParams = clp
             }
         }
@@ -3773,6 +3917,7 @@ open class YueBrowserActivity : Activity() {
             (tab.isVideoPlaying || tab.isVideoProtected()) &&
             inlineCapsuleDismissedKey != key
         inlineVideoCapsule.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) positionInlineVideoCapsule()
     }
 
     private fun applySitePoliciesToWebView(tab: TabManager.BrowserTab, wv: WebView, url: String) {
@@ -4351,6 +4496,7 @@ open class YueBrowserActivity : Activity() {
     protected open fun onOpenMediaSniffer() {
         val tab = tabManager.activeTab() ?: return
         bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
+        vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, tab.url, mediaSnifferRegistry)
         YueMediaSnifferSheet.show(
             this,
             palette,

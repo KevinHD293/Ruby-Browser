@@ -23,6 +23,7 @@
   }
 
   function isSameOriginTextEligible(xhr) {
+    if (window.__yueSkipXhrBridge) return false;
     var st = xhr.__yueState;
     if (!st || !st.async || st.aborted) return false;
     var rt = xhr.responseType;
@@ -67,11 +68,19 @@
     }
     if (!res || res.fallback) {
       // Network/binary/unsupported fallback -> let native WebView handle it as usual
+      st.bridged = false;
+      window.__yueSkipXhrBridge = true;
       try {
+        var savedRt = xhr.responseType;
+        var savedTo = xhr.timeout;
+        var savedWc = xhr.withCredentials;
         origOpen.apply(xhr, st.openArgs);
+        try { if (savedRt) xhr.responseType = savedRt; } catch (_) {}
+        try { if (savedTo) xhr.timeout = savedTo; } catch (_) {}
+        try { if (savedWc) xhr.withCredentials = savedWc; } catch (_) {}
         for (var k in st.headers) {
           if (Object.prototype.hasOwnProperty.call(st.headers, k)) {
-            origSetHeader.call(xhr, k, st.headers[k]);
+            try { origSetHeader.call(xhr, k, st.headers[k]); } catch (_) {}
           }
         }
         origSend.apply(xhr, st.sendArgs);

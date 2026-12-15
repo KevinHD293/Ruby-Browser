@@ -40,7 +40,9 @@ class TabManager(
         var findActive: Boolean = false,
         var findQuery: String = "",
         var loadErrorDesc: String? = null,
-        var pendingFoldBackParentId: Int = -1
+        var pendingFoldBackParentId: Int = -1,
+        var needsRendererReload: Boolean = false,
+        var inlineVideoBottomCss: Int = 0
     ) {
         val isNtp: Boolean get() = url.equals("yue://newtab", ignoreCase = true) || url.isBlank()
         // A Yue Voice read-aloud session counts as media: the page must keep running in the background

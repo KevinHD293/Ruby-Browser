@@ -728,7 +728,7 @@ class YueDownloadService : Service() {
                 }
                 return false
             }
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(64 * 1024)
             conn.inputStream.use { input ->
                 while (!ctrl.cancelFlag.get() && seg.cur <= seg.end) {
                     val maxRead = ((seg.end - seg.cur) + 1L).coerceAtMost(buf.size.toLong()).toInt()
@@ -779,7 +779,8 @@ class YueDownloadService : Service() {
         knownTotal: Long,
         canResume: Boolean,
         etag: String,
-        ua: String
+        ua: String,
+        reportProgress: Boolean = true
     ): Boolean {
         if (metaFile.exists()) metaFile.delete()
         if (knownTotal > 0L && canResume && partFile.exists() && partFile.length() >= knownTotal) {
@@ -791,7 +792,7 @@ class YueDownloadService : Service() {
             attempt++
             rounds++
             val before = if (partFile.exists()) partFile.length() else 0L
-            if (singleStreamOnce(ctrl, urlStr, filename, mime, partFile, knownTotal, canResume, etag, ua)) return true
+            if (singleStreamOnce(ctrl, urlStr, filename, mime, partFile, knownTotal, canResume, etag, ua, reportProgress)) return true
             // Without ranges a retry starts again from zero, so progress only counts when it is kept.
             if (canResume && partFile.length() > before) attempt = 0
             // Offline: retrying is pointless, the download is parked until the network is back.
@@ -811,7 +812,8 @@ class YueDownloadService : Service() {
         knownTotal: Long,
         canResume: Boolean,
         etag: String,
-        ua: String
+        ua: String,
+        reportProgress: Boolean = true
     ): Boolean {
         var existing = if (canResume && partFile.exists()) partFile.length() else 0L
         if (knownTotal > 0L && existing >= knownTotal) {
@@ -838,7 +840,7 @@ class YueDownloadService : Service() {
             val lastSpeedMs = AtomicLong(System.currentTimeMillis())
             val lastSpeedBps = AtomicLong(0L)
 
-            val buf = ByteArray(16 * 1024)
+            val buf = ByteArray(64 * 1024)
             FileOutputStream(partFile, append).use { out ->
                 conn.inputStream.use { input ->
                     while (!ctrl.cancelFlag.get()) {
@@ -847,7 +849,9 @@ class YueDownloadService : Service() {
                         out.write(buf, 0, n)
                         SpeedLimiter.take(n)
                         val curDone = done.addAndGet(n.toLong())
-                        reportProgressTick(ctrl.taskId, curDone, total, filename, mime, lastSpeedBytes, lastSpeedMs, lastSpeedBps)
+                        if (reportProgress) {
+                            reportProgressTick(ctrl.taskId, curDone, total, filename, mime, lastSpeedBytes, lastSpeedMs, lastSpeedBps)
+                        }
                     }
                 }
                 out.flush()
@@ -894,18 +898,56 @@ class YueDownloadService : Service() {
             DownloadCoordinator.recordOrUpsert(app, record(DownloadCoordinator.STATUS_RUNNING), ctrl.incognito)
             refreshProgressNotification(force = true)
 
-            var ok = true
-            for ((url, part) in listOf(ctrl.url to vPart, ctrl.audioUrl to aPart)) {
-                if (!ok || ctrl.cancelFlag.get()) break
-                val probe = probeRemote(ctrl, url, ctrl.refererUrl, ctrl.incognito, ua)
-                if (probe == null) { ok = false; break }
-                if (probe.totalBytes > 0L && part.length() == probe.totalBytes) continue
-                if (probe.totalBytes > 0L && part.length() > probe.totalBytes) part.delete()
+            val maxThreads = YuePrefsClient.getInt(applicationContext, YuePrefsClient.KEY_DOWNLOAD_THREADS, 4).coerceIn(1, 8)
+            fun downloadDashPart(url: String, part: File, reportProgress: Boolean): Boolean {
+                if (ctrl.cancelFlag.get()) return false
+                val probe = probeRemote(ctrl, url, ctrl.refererUrl, ctrl.incognito, ua) ?: return false
                 val meta = File(dir, "${part.name}.meta")
-                ok = runSingleStreamDownload(
-                    ctrl, probe.finalUrl, name, mime, part, meta, probe.totalBytes, probe.acceptRanges, probe.etag, ua
-                )
+                val isGoogleVideo = url.contains(".googlevideo.com/", ignoreCase = true)
+                if (isGoogleVideo && meta.exists()) {
+                    // Clean up any pre-allocated multi-segment temp from an earlier attempt.
+                    part.delete()
+                    meta.delete()
+                }
+                val loadedSegs = if (!isGoogleVideo) readMeta(meta)?.segments?.takeIf { it.isNotEmpty() } else null
+                if (loadedSegs != null && loadedSegs.all { it.cur > it.end } && part.length() == probe.totalBytes) return true
+                if (loadedSegs == null && probe.totalBytes > 0L && part.length() == probe.totalBytes) return true
+                if (probe.totalBytes > 0L && part.length() > probe.totalBytes) {
+                    part.delete()
+                    meta.delete()
+                }
+                var partOk = false
+                var keptRanged = false
+                if (!isGoogleVideo && probe.acceptRanges && probe.totalBytes >= MULTI_THRESHOLD_BYTES && (maxThreads > 1 || loadedSegs != null)) {
+                    val segs = java.util.concurrent.CopyOnWriteArrayList(loadedSegs ?: buildInitialSegments(probe.totalBytes, maxThreads))
+                    partOk = runMultiSegmentDownload(
+                        ctrl, probe.finalUrl, name, mime, part, meta, probe.totalBytes, probe.etag, ua, segs, maxThreads
+                    )
+                    if (!partOk && !ctrl.cancelFlag.get()) {
+                        if (segs.sumOf { (it.cur - it.start).coerceAtLeast(0L) } > 0L) {
+                            keptRanged = true
+                        } else {
+                            part.delete()
+                            meta.delete()
+                        }
+                    }
+                }
+                if (!partOk && !keptRanged && !ctrl.cancelFlag.get()) {
+                    partOk = runSingleStreamDownload(
+                        ctrl, probe.finalUrl, name, mime, part, meta, probe.totalBytes, probe.acceptRanges, probe.etag, ua, reportProgress
+                    )
+                }
+                return partOk
             }
+
+            // Download video and audio concurrently: 2x faster and avoids YouTube multi-range 403 drops.
+            val audioOk = java.util.concurrent.atomic.AtomicBoolean(false)
+            val audioThread = Thread({
+                audioOk.set(downloadDashPart(ctrl.audioUrl, aPart, reportProgress = false))
+            }, "yue-dash-audio-${ctrl.taskId}").apply { start() }
+            val videoOk = downloadDashPart(ctrl.url, vPart, reportProgress = true)
+            runCatching { audioThread.join() }
+            val ok = videoOk && audioOk.get()
 
             if (ctrl.cancelRequested) {
                 dropTemps = true
@@ -1686,10 +1728,13 @@ class YueDownloadService : Service() {
                 requestMethod = method
                 connectTimeout = 15_000
                 readTimeout = 25_000
-                setRequestProperty("User-Agent", ua)
-                val refHeader = vn.tp.yue.media.SniffRules.refererHeader(referer)
-                if (refHeader.isNotEmpty()) setRequestProperty("Referer", refHeader)
+                val (effUa, effRef) = vn.tp.yue.media.YouTubeExtractor.resolveDownloadHeaders(
+                    current, ua, vn.tp.yue.media.SniffRules.refererHeader(referer)
+                )
+                setRequestProperty("User-Agent", effUa)
+                if (effRef.isNotEmpty()) setRequestProperty("Referer", effRef)
                 if (!incognito && current.startsWith("https://") &&
+                    !current.contains(".googlevideo.com/videoplayback", ignoreCase = true) &&
                     (YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(referer) ||
                         YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(urlStr))
                 ) {
