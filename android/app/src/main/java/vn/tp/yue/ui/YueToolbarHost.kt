@@ -52,7 +52,10 @@ class YueToolbarHost(
 
     val topSlot = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     val bottomSlot = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    var onScrollHiddenChanged: ((Boolean) -> Unit)? = null
     private var scrollHidden = false
+
+    fun isScrollHidden(): Boolean = scrollHidden
 
     private var preset: BrowserLayoutPreset = BrowserLayoutPreset.DEFAULT
 
@@ -423,16 +426,30 @@ class YueToolbarHost(
             val extra = YueTheme.dp(bottomSlot.context, 36f)
             (bottomSlot.height + extra).toFloat().coerceAtLeast(YueTheme.dpF(bottomSlot.context, 120f))
         } else 0f
-        topSlot.animate().translationY(topTarget).setDuration(180L).start()
-        bottomSlot.animate().translationY(botTarget).setDuration(180L).start()
+        val dur = if (hidden) 240L else 280L
+        val interp = if (hidden) YueMotion.STANDARD else YueMotion.DECELERATE
+        topSlot.animate().cancel()
+        bottomSlot.animate().cancel()
+        topSlot.animate().translationY(topTarget).setDuration(dur).setInterpolator(interp).withLayer().start()
+        val botAnim = bottomSlot.animate().translationY(botTarget).setDuration(dur).setInterpolator(interp).withLayer()
+        if (preset == BrowserLayoutPreset.TICH_PHONG_ZEN) {
+            botAnim.alpha(if (hidden) 0f else 1f)
+        } else {
+            bottomSlot.alpha = 1f
+        }
+        botAnim.start()
+        onScrollHiddenChanged?.invoke(hidden)
     }
 
     fun resetScrollVisibility() {
+        val wasHidden = scrollHidden
         scrollHidden = false
         topSlot.animate().cancel()
         bottomSlot.animate().cancel()
         topSlot.translationY = 0f
         bottomSlot.translationY = 0f
+        bottomSlot.alpha = 1f
+        if (wasHidden) onScrollHiddenChanged?.invoke(false)
     }
 
     private fun createSwipeToolbarRow(ctx: Context): LinearLayout {

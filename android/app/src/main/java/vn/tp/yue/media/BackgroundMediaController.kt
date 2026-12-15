@@ -30,6 +30,8 @@ class BackgroundMediaController(
         fun onAutofillFocus(tab: TabManager.BrowserTab, host: String, hasPwd: Boolean)
         /** Size of the video that is fullscreen in [tab] (any frame). */
         fun onFullscreenVideoSize(tab: TabManager.BrowserTab, videoW: Int, videoH: Int) {}
+        /** Captured frame data URL during seek scrub in fullscreen. */
+        fun onFullscreenVideoPreview(tab: TabManager.BrowserTab, dataUrl: String) {}
     }
 
     data class TopPageMediaMeta(
@@ -260,6 +262,10 @@ class BackgroundMediaController(
                 val w = obj.optInt("w", 0)
                 val h = obj.optInt("h", 0)
                 if (w in 1..16384 && h in 1..16384) callbacks.onFullscreenVideoSize(tab, w, h)
+            }
+            "FS_PREVIEW" -> {
+                val img = obj.optString("img", "")
+                if (img.startsWith("data:image/")) callbacks.onFullscreenVideoPreview(tab, img)
             }
             "SNIFF_MEDIA" -> {
                 val url = obj.optString("url", "")
