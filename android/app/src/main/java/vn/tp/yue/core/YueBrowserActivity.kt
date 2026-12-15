@@ -142,6 +142,18 @@ open class YueBrowserActivity : Activity() {
     private lateinit var errorHomeBtn: TextView
     private lateinit var ntpView: YueNtpView
     protected lateinit var fullscreenVideoContainer: YueVideoGestureOverlay
+    private lateinit var eqDrawer: vn.tp.yue.media.YueFullscreenEqDrawer
+    private lateinit var inlineVideoCapsule: LinearLayout
+    private var inlineCapsuleDismissedKey = ""
+    private var inlineSpeedIndex = 2
+    private var inlineSleepMin = 0
+    private val inlineSleepRunnable = Runnable {
+        inlineSleepMin = 0
+        bgMediaController.sendControl(tabManager.activeTab()?.webView, "PAUSE", "stop")
+        MediaPlaybackService.stopCleanly(this)
+        YueToast.show(this, getString(R.string.fs_sleep_timer_done))
+        refreshInlineVideoCapsule()
+    }
     private lateinit var tabSwitcher: YueTabSwitcherView
     private lateinit var omniboxOverlay: YueOmniboxOverlay
     // Predictive back (Android 13+/14+) and the finger-tracking page swipe it shares with edge gestures
@@ -188,12 +200,14 @@ open class YueBrowserActivity : Activity() {
     private var pipEnteringFromFullscreen = false
     private var lastPipParamsKey = ""
     private var launchingInternalActivity = false
+    private var isActivityResumed = false
     @Volatile
     private var bgPlayEnabledCache = true
     @Volatile
     private var autoPipEnabledCache = true
     @Volatile
     private var autoHideToolbarCache = true
+    private var scrollHideCooldownUntilMs = 0L
     @Volatile
     private var openNewTabOnBlankCache = true
     @Volatile
@@ -363,8 +377,24 @@ open class YueBrowserActivity : Activity() {
                         if (activeCustomView != null && tab.id == tabManager.activeTab()?.id) {
                             pipVideoW = videoW
                             pipVideoH = videoH
+                            fullscreenVideoContainer.setVideoAspect(videoW, videoH)
                             fsOrientationFromVideo = true
                             applyFullscreenOrientation(videoW, videoH)
+                        }
+                    }
+                }
+
+                override fun onFullscreenVideoPreview(tab: TabManager.BrowserTab, dataUrl: String) {
+                    val comma = dataUrl.indexOf(',')
+                    if (comma < 0) return
+                    val b64 = dataUrl.substring(comma + 1)
+                    val bytes = try { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) } catch (_: Exception) { return }
+                    val bmp = try { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (_: Exception) { null } ?: return
+                    runOnUiThread {
+                        if (activeCustomView != null && tab.id == tabManager.activeTab()?.id) {
+                            fullscreenVideoContainer.updateSeekPreview(bmp)
+                        } else {
+                            bmp.recycle()
                         }
                     }
                 }
@@ -665,6 +695,10 @@ open class YueBrowserActivity : Activity() {
             }
         })
         toolbarHost.rebuild(this, currentPreset, palette)
+        toolbarHost.onScrollHiddenChanged = { _ ->
+            scrollHideCooldownUntilMs = android.os.SystemClock.uptimeMillis() + 300L
+            syncBrowserFrameMargins(animate = true)
+        }
 
         findBar = buildFindBar()
         translateBar = buildTranslateBar()
@@ -737,13 +771,28 @@ open class YueBrowserActivity : Activity() {
         fullscreenVideoContainer = YueVideoGestureOverlay(this, object : YueVideoGestureOverlay.Host {
             private fun ctl(cmd: String, arg: String) = bgMediaController.sendControl(tabManager.activeTab()?.webView, cmd, arg)
             override fun onSeekBySeconds(seconds: Int) = ctl("SEEK_BY", seconds.toString())
+            override fun onSeekToSeconds(seconds: Long) = ctl("SEEK_TO", seconds.toString())
+            override fun onRequestSeekPreview() = ctl("SEEK_PREVIEW", "null")
+            override fun onTogglePlayPause() = ctl("TOGGLE", "null")
+            override fun getPlaybackPositionMs(): Pair<Long, Long> {
+                val m = bgMediaController.latestMedia
+                return if (m != null && m.tabId == tabManager.activeTab()?.id) m.positionMs to m.durationMs else 0L to 0L
+            }
             override fun onToggleRotation() = toggleFullscreenRotation()
             override fun onPip() { enterVideoPipNow(fromAuto = false) }
             override fun hasDownloads(): Boolean = tabManager.activeTab()?.let { getActiveTabMediaCount(it) > 0 } == true
             override fun onDownload() = onOpenMediaSniffer()
             override fun onSetRate(rate: Float) = ctl("SET_RATE", rate.toString())
             override fun onHoldFastPlay(active: Boolean) = ctl("HOLD_RATE", active.toString())
-            override fun onSetFill(fill: Boolean) = ctl("SET_FIT", fill.toString())
+            override fun onSetCueSafe(safe: Boolean) = ctl("SET_FIT", safe.toString())
+            override fun onBackgroundAudio() {
+                tabManager.activeTab()?.let { switchPipToBackgroundAudio(it) }
+            }
+            override fun onOpenEq() = openEqDrawerFromVideo()
+            override fun onSleepTimerExpired() {
+                bgMediaController.sendControl(tabManager.activeTab()?.webView, "PAUSE", "stop")
+                MediaPlaybackService.stopCleanly(this@YueBrowserActivity)
+            }
         }).apply {
             gesturesEnabled = videoGesturesCache
             setBackgroundColor(Color.BLACK)
@@ -783,10 +832,50 @@ open class YueBrowserActivity : Activity() {
         })
         WindowInsetsControllerCompat.applySystemInsets(omniboxOverlay, applyTop = true, applyBottom = true)
 
+        inlineVideoCapsule = buildInlineVideoCapsule()
+        browserFrame.addView(inlineVideoCapsule, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        ).apply {
+            bottomMargin = YueTheme.dp(this@YueBrowserActivity, 10f)
+        })
+
+        eqDrawer = vn.tp.yue.media.YueFullscreenEqDrawer(this, object : vn.tp.yue.media.YueFullscreenEqDrawer.Callbacks {
+            override fun onApplyPatch(patch: org.json.JSONObject) {
+                tabManager.activeTab()?.webView?.evaluateJavascript(
+                    "if(window.__yueEqNative){window.__yueEqNative.apply($patch);}",
+                    null
+                )
+            }
+            override fun onOpenStore() {
+                if (activeCustomView != null) {
+                    try { activeCustomCallback?.onCustomViewHidden() } catch (_: RuntimeException) {}
+                }
+                prepareForInternalActivity()
+                startActivity(Intent(this@YueBrowserActivity, YueExtensionsStoreActivity::class.java))
+            }
+            override fun onOpenManager() {
+                val tab = tabManager.activeTab()
+                if (activeCustomView != null) {
+                    try { activeCustomCallback?.onCustomViewHidden() } catch (_: RuntimeException) {}
+                }
+                prepareForInternalActivity()
+                startActivity(Intent(this@YueBrowserActivity, YueUserscriptsActivity::class.java).apply {
+                    putExtra(YueUserscriptsActivity.EXTRA_ACTIVE_URL, tab?.url ?: "")
+                    putExtra(YueUserscriptsActivity.EXTRA_ACTIVE_TAB_ID, tab?.id ?: -1)
+                })
+            }
+            override fun onDismissed() {}
+        })
+        WindowInsetsControllerCompat.applySystemInsets(eqDrawer, applyTop = true, applyBottom = true)
+
         rootStack.addView(mainColumn, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         rootStack.addView(fullscreenVideoContainer, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        rootStack.addView(eqDrawer, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         rootStack.addView(tabSwitcher, FrameLayout.LayoutParams(
@@ -864,6 +953,7 @@ open class YueBrowserActivity : Activity() {
     /** What back does inside the browser; false = nothing left (leave the app). */
     private fun performInAppBack(): Boolean {
         when {
+            eqDrawer.visibility == View.VISIBLE -> eqDrawer.dismiss()
             omniboxOverlay.visibility == View.VISIBLE -> omniboxOverlay.hide()
             tabSwitcher.visibility == View.VISIBLE -> tabSwitcher.hide()
             findBar.visibility == View.VISIBLE -> {
@@ -1125,8 +1215,10 @@ open class YueBrowserActivity : Activity() {
         tab.translateShowOriginal = false
         tab.translateFailed = false
         if (translateBar.visibility != View.VISIBLE) {
+            toolbarHost.resetScrollVisibility()
             translateBar.visibility = View.VISIBLE
             vn.tp.yue.ui.YueMotion.barIn(translateBar, fromTop = true)
+            syncBrowserFrameMargins()
         }
         if (translateScriptJs.isNotEmpty()) {
             wv.evaluateJavascript(
@@ -1249,6 +1341,7 @@ open class YueBrowserActivity : Activity() {
         tab?.translateShowOriginal = false
         if (tab == null || tab.id == tabManager.activeTab()?.id) {
             translateBar.visibility = View.GONE
+            syncBrowserFrameMargins()
         }
         if (restore) {
             tab?.webView?.evaluateJavascript(
@@ -1264,6 +1357,7 @@ open class YueBrowserActivity : Activity() {
         if (tab == null || tab.id == tabManager.activeTab()?.id) {
             findBar.visibility = View.GONE
             findCountTv.text = ""
+            syncBrowserFrameMargins()
         }
         tab?.webView?.clearMatches()
     }
@@ -1930,6 +2024,7 @@ open class YueBrowserActivity : Activity() {
                 activeCustomView = view
                 activeCustomCallback = callback
                 rememberScrollForFullscreen()
+                fullscreenVideoContainer.setVideoAspect(pipVideoW, pipVideoH)
                 fullscreenVideoContainer.showVideo(view)
                 fullscreenVideoContainer.visibility = View.VISIBLE
                 // CRITICAL: NEVER set mainColumn.visibility = View.GONE during fullscreen!
@@ -2241,6 +2336,7 @@ open class YueBrowserActivity : Activity() {
         } else if (!active.findActive) {
             findCountTv.text = ""
         }
+        if (!autoHideToolbarCache) toolbarHost.resetScrollVisibility()
         syncBrowserFrameMargins()
         refreshToolbarOnly()
     }
@@ -2264,6 +2360,7 @@ open class YueBrowserActivity : Activity() {
             shieldsActive = shieldsOn
         )
         toolbarHost.updateTabStrip(this, tabManager.tabs, tabManager.activeIndex)
+        refreshInlineVideoCapsule()
     }
 
     private fun handleToolbarBack() {
@@ -2492,8 +2589,10 @@ open class YueBrowserActivity : Activity() {
                 onTranslate = { startPageTranslation() },
                 onFindInPage = {
                     tab.findActive = true
+                    toolbarHost.resetScrollVisibility()
                     findBar.visibility = View.VISIBLE
                     vn.tp.yue.ui.YueMotion.barIn(findBar, fromTop = true)
+                    syncBrowserFrameMargins()
                     findInput.requestFocus()
                 },
                 onShields = { onOpenShields() },
@@ -2774,6 +2873,10 @@ open class YueBrowserActivity : Activity() {
         findCloseBtn.background = YueTheme.ripple(this, Color.TRANSPARENT, 19f, palette.isDark)
         refreshErrorOverlayPalette()
         toolbarHost.rebuild(this, currentPreset, palette)
+        toolbarHost.onScrollHiddenChanged = { _ ->
+            scrollHideCooldownUntilMs = android.os.SystemClock.uptimeMillis() + 300L
+            syncBrowserFrameMargins(animate = true)
+        }
         toolbarHost.resetScrollVisibility()
     }
 
@@ -2790,6 +2893,7 @@ open class YueBrowserActivity : Activity() {
     private fun applyLiveAppearance(overrideUiMode: Int? = null) {
         basePalette = YueTheme.resolve(this, isIncognito, overrideUiMode)
         currentPreset = effectiveLayoutPreset()
+        toolbarHost.resetScrollVisibility()
         applyResolvedPalette(computeEffectivePalette())
         if (Build.VERSION.SDK_INT >= 33) {
             val forceDarkWeb = YuePrefsClient.getBool(this, YuePrefsClient.KEY_FORCE_DARK_WEB, true)
@@ -2989,6 +3093,7 @@ open class YueBrowserActivity : Activity() {
                 t.webView?.importantForAutofill = resolveWebViewAutofillImportance()
             }
         }
+        if (!autoHideToolbarCache) toolbarHost.resetScrollVisibility()
         syncBrowserFrameMargins()
     }
 
@@ -3009,6 +3114,7 @@ open class YueBrowserActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         launchingInternalActivity = false
         val curGen = YuePrefsClient.getLong(this, YuePrefsClient.KEY_SHIELDS_GENERATION, 0L)
         if (seenShieldsGen < 0L) {
@@ -3058,6 +3164,7 @@ open class YueBrowserActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
+        isActivityResumed = false
         ShieldsManager.flushPendingStatsSync(this)
         // Gesture-bar quick-switch / Recents / split-screen can bypass onUserLeaveHint():
         // ALWAYS arm background playback + MediaSession right here on onPause() (unless navigating inside Yue)!
@@ -3071,6 +3178,10 @@ open class YueBrowserActivity : Activity() {
         super.onStop()
         val keepAlive = bgPlayEnabledCache && (tabManager.hasAnyMediaPlaying() || MediaPlaybackService.isSessionActiveInProcess())
         tabManager.pauseAllNonMediaWebViews(freezeTimersIfIdle = !keepAlive && !isInPictureInPictureMode)
+        if (keepAlive && !isInPictureInPictureMode && !isChangingConfigurations) {
+            val mediaTab = tabManager.tabs.firstOrNull { it.isMediaProtected() } ?: tabManager.activeTab()
+            bgMediaController.sendControl(mediaTab?.webView, "ENTER_BG_WINDOW")
+        }
     }
 
     override fun onUserLeaveHint() {
@@ -3133,7 +3244,8 @@ open class YueBrowserActivity : Activity() {
             toolbarHost.bottomSlot.visibility = View.VISIBLE
             mainColumn.visibility = View.VISIBLE
             mainColumn.requestApplyInsets()
-            syncBrowserFrameMargins()
+            if (!autoHideToolbarCache) toolbarHost.resetScrollVisibility()
+        syncBrowserFrameMargins()
         }
     }
 
@@ -3155,6 +3267,14 @@ open class YueBrowserActivity : Activity() {
             bgMediaController.sendControl(tabManager.activeTab()?.webView, "SET_PIP_GUARD", "false")
             bgMediaController.sendControl(tabManager.activeTab()?.webView, "FS_PIP", "{active:false,resume:false}")
             applyPipChromeVisibility(inPip = false)
+            // When the user closes the PiP window (X), the activity stays stopped instead of resuming:
+            // pause playback cleanly so audio does not keep running in the background.
+            rootStack.postDelayed({
+                if (!isDestroyed && !isChangingConfigurations && !isInPictureInPictureMode && !isActivityResumed) {
+                    bgMediaController.sendControl(tabManager.activeTab()?.webView, "PAUSE", "stop")
+                    MediaPlaybackService.stopCleanly(this)
+                }
+            }, 450L)
         } else {
             bgMediaController.sendControl(tabManager.activeTab()?.webView, "SET_PIP_GUARD", "true")
             // Only inject O(1) inline video mask when NOT using native fullscreen SurfaceView
@@ -3522,21 +3642,137 @@ open class YueBrowserActivity : Activity() {
         wv.evaluateJavascript("if(window.__yueFillLogin){window.__yueFillLogin($uJson,$pJson);}", null)
     }
 
-    private fun syncBrowserFrameMargins() {
+    private fun canAutoHideCurrentBars(): Boolean =
+        autoHideToolbarCache && currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
+
+    private fun syncBrowserFrameMargins(@Suppress("UNUSED_PARAMETER") animate: Boolean = false) {
         val lp = swipeRefresh.layoutParams as? FrameLayout.LayoutParams ?: return
         val topH = if (topChromeGroup.visibility == View.VISIBLE) topChromeGroup.height else 0
         val botH = if (toolbarHost.bottomSlot.visibility == View.VISIBLE) toolbarHost.bottomSlot.height else 0
         val isFloatingZen = currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
-        val wantTopMargin = if (autoHideToolbarCache) 0 else topH
-        val wantBotMargin = if (autoHideToolbarCache || isFloatingZen) 0 else botH
-        if (lp.topMargin != wantTopMargin || lp.bottomMargin != wantBotMargin) {
-            lp.topMargin = wantTopMargin
-            lp.bottomMargin = wantBotMargin
+        val wantBot = if (isFloatingZen) 0 else botH
+
+        swipeRefresh.animate().cancel()
+        swipeRefresh.translationY = 0f
+        if (lp.topMargin != topH || lp.bottomMargin != wantBot) {
+            lp.topMargin = topH
+            lp.bottomMargin = wantBot
             swipeRefresh.layoutParams = lp
         }
-        val ntpPadTop = if (autoHideToolbarCache) topH else 0
-        val ntpPadBot = if (autoHideToolbarCache || isFloatingZen) botH else 0
-        ntpView.setContentPadding(ntpPadTop, ntpPadBot)
+        ntpView.setContentPadding(0, if (isFloatingZen) botH else 0)
+        (inlineVideoCapsule.layoutParams as? FrameLayout.LayoutParams)?.let { clp ->
+            val wantBot = if (isFloatingZen && toolbarHost.isScrollHidden()) 0 else botH
+            val wantMargin = wantBot + YueTheme.dp(this, 8f)
+            if (clp.bottomMargin != wantMargin) {
+                clp.bottomMargin = wantMargin
+                inlineVideoCapsule.layoutParams = clp
+            }
+        }
+    }
+
+    private fun openEqDrawerFromVideo() {
+        val tab = tabManager.activeTab()
+        val eqScript = YuePrefsClient.loadUserscripts(this).firstOrNull {
+            it.name.contains("Yue EQ", ignoreCase = true)
+        }
+        if (eqScript == null) {
+            eqDrawer.show(vn.tp.yue.media.YueFullscreenEqDrawer.EqStatus.NOT_INSTALLED, null)
+            return
+        }
+        if (!eqScript.enabled || tab?.webView == null) {
+            eqDrawer.show(vn.tp.yue.media.YueFullscreenEqDrawer.EqStatus.DISABLED_OR_OLD, null)
+            return
+        }
+        tab.webView?.evaluateJavascript(
+            "(function(){try{return window.__yueEqNative?JSON.stringify(window.__yueEqNative.get()):'';}catch(_){return '';}})();"
+        ) { raw ->
+            val jsonStr = try { org.json.JSONTokener(raw ?: "\"\"").nextValue()?.toString().orEmpty() } catch (_: Exception) { "" }
+            val obj = if (jsonStr.startsWith("{")) try { org.json.JSONObject(jsonStr) } catch (_: Exception) { null } else null
+            if (obj != null) {
+                eqDrawer.show(vn.tp.yue.media.YueFullscreenEqDrawer.EqStatus.READY, obj)
+            } else {
+                eqDrawer.show(vn.tp.yue.media.YueFullscreenEqDrawer.EqStatus.DISABLED_OR_OLD, null)
+            }
+        }
+    }
+
+    private fun buildInlineVideoCapsule(): LinearLayout {
+        val speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        fun speedText(r: Float) = if (r == r.toInt().toFloat()) "${r.toInt()}x" else "${r}x"
+        lateinit var speedTv: TextView
+        lateinit var timerBtn: ImageView
+
+        fun pillIcon(path: String, descRes: Int, click: () -> Unit): ImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(YueIcons.stroke(this@YueBrowserActivity, path, Color.WHITE, 18f))
+            background = YueTheme.ripple(this@YueBrowserActivity, Color.TRANSPARENT, 18f, true)
+            contentDescription = getString(descRes)
+            layoutParams = LinearLayout.LayoutParams(YueTheme.dp(this@YueBrowserActivity, 36f), YueTheme.dp(this@YueBrowserActivity, 36f))
+            setOnClickListener { click() }
+        }
+
+        speedTv = YueTheme.text(this, "1x", 12f, Color.WHITE, medium = true).apply {
+            gravity = Gravity.CENTER
+            minWidth = YueTheme.dp(this@YueBrowserActivity, 38f)
+            background = YueTheme.ripple(this@YueBrowserActivity, Color.TRANSPARENT, 18f, true)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, YueTheme.dp(this@YueBrowserActivity, 36f))
+            setOnClickListener {
+                inlineSpeedIndex = (inlineSpeedIndex + 1) % speeds.size
+                val rate = speeds[inlineSpeedIndex]
+                text = speedText(rate)
+                bgMediaController.sendControl(tabManager.activeTab()?.webView, "SET_RATE", rate.toString())
+                YueToast.show(this@YueBrowserActivity, speedText(rate))
+            }
+        }
+        val pipBtn = pillIcon(YueIcons.PIP, R.string.fs_ctrl_pip) { enterVideoPipNow(fromAuto = false) }
+        val bgBtn = pillIcon(YueIcons.HEADPHONES, R.string.fs_ctrl_bg_audio) {
+            tabManager.activeTab()?.let { switchPipToBackgroundAudio(it) }
+        }
+        timerBtn = pillIcon(YueIcons.CLOCK, R.string.fs_ctrl_timer) {
+            rootStack.removeCallbacks(inlineSleepRunnable)
+            inlineSleepMin = when (inlineSleepMin) { 0 -> 15; 15 -> 30; 30 -> 60; else -> 0 }
+            if (inlineSleepMin > 0) {
+                rootStack.postDelayed(inlineSleepRunnable, inlineSleepMin * 60_000L)
+                timerBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CLOCK, Color.parseColor("#64B5F6"), 18f))
+                YueToast.show(this, getString(R.string.fs_sleep_timer_on, inlineSleepMin))
+            } else {
+                timerBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CLOCK, Color.WHITE, 18f))
+                YueToast.show(this, getString(R.string.fs_sleep_timer_off))
+            }
+        }
+        val eqBtn = pillIcon(YueIcons.SLIDERS, R.string.fs_ctrl_eq) { openEqDrawerFromVideo() }
+        val dlBtn = pillIcon(YueIcons.DOWNLOAD, R.string.fs_ctrl_download) { onOpenMediaSniffer() }
+        val closeBtn = pillIcon(YueIcons.CLOSE, R.string.close) {
+            val t = tabManager.activeTab()
+            inlineCapsuleDismissedKey = if (t != null) "${t.id}:${t.url}" else ""
+            inlineVideoCapsule.visibility = View.GONE
+        }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = YueTheme.rounded(Color.parseColor("#D0121418"), 20f, this@YueBrowserActivity)
+            val p = YueTheme.dp(this@YueBrowserActivity, 4f)
+            setPadding(p, 0, p, 0)
+            visibility = View.GONE
+            addView(speedTv)
+            addView(pipBtn)
+            addView(bgBtn)
+            addView(timerBtn)
+            addView(eqBtn)
+            addView(dlBtn)
+            addView(closeBtn)
+        }
+    }
+
+    private fun refreshInlineVideoCapsule() {
+        if (!::inlineVideoCapsule.isInitialized) return
+        val tab = tabManager.activeTab()
+        val key = if (tab != null) "${tab.id}:${tab.url}" else ""
+        val show = tab != null && !tab.isNtp && activeCustomView == null &&
+            (tab.isVideoPlaying || tab.isVideoProtected()) &&
+            inlineCapsuleDismissedKey != key
+        inlineVideoCapsule.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     private fun applySitePoliciesToWebView(tab: TabManager.BrowserTab, wv: WebView, url: String) {
@@ -3566,7 +3802,8 @@ open class YueBrowserActivity : Activity() {
         val canHideBars = { findBar.visibility != View.VISIBLE && translateBar.visibility != View.VISIBLE }
         wv.setOnScrollChangeListener { _, scrollX, scrollY, _, oldScrollY ->
             if (activeCustomView == null) lastPageScroll[wv] = intArrayOf(scrollX, scrollY)
-            if (!autoHideToolbarCache || tab.isNtp || activeCustomView != null || tab.id != tabManager.activeTab()?.id) return@setOnScrollChangeListener
+            if (!canAutoHideCurrentBars() || tab.isNtp || activeCustomView != null || tab.id != tabManager.activeTab()?.id) return@setOnScrollChangeListener
+            if (android.os.SystemClock.uptimeMillis() < scrollHideCooldownUntilMs) return@setOnScrollChangeListener
             val dy = scrollY - oldScrollY
             if (scrollY <= 8 || dy < -18) {
                 toolbarHost.setScrollHidden(false)
@@ -3596,7 +3833,7 @@ open class YueBrowserActivity : Activity() {
                     edgeStartY = ev.y
                     edgeRawX = ev.rawX
                     edgeRawY = ev.rawY
-                    lastMoveY = ev.y
+                    lastMoveY = ev.rawY
                     accumScrollDy = 0f
                     edgeActive = if (edgeGesturesCache) {
                         when {
@@ -3620,13 +3857,15 @@ open class YueBrowserActivity : Activity() {
                             pageSwipe.progress((abs(dx) / (view.width * 0.4f)).coerceIn(0f, 1f) * if (wantsDir) 1f else 0f)
                         }
                     }
-                    if (autoHideToolbarCache && !tab.isNtp && activeCustomView == null && tab.id == tabManager.activeTab()?.id) {
-                        val stepDy = lastMoveY - ev.y
-                        lastMoveY = ev.y
+                    if (canAutoHideCurrentBars() && !tab.isNtp && activeCustomView == null && tab.id == tabManager.activeTab()?.id) {
+                        val stepDy = lastMoveY - ev.rawY
+                        lastMoveY = ev.rawY
                         accumScrollDy = if ((accumScrollDy > 0f && stepDy < 0f) || (accumScrollDy < 0f && stepDy > 0f)) stepDy else accumScrollDy + stepDy
-                        val totalDx = abs(ev.x - edgeStartX)
-                        val totalDy = abs(ev.y - edgeStartY)
-                        if (edgeActive == 0 && totalDy > totalDx * 1.15f) {
+                        val totalDx = abs(ev.rawX - edgeRawX)
+                        val totalDy = abs(ev.rawY - edgeRawY)
+                        if (edgeActive == 0 && totalDy > totalDx * 1.15f &&
+                            android.os.SystemClock.uptimeMillis() >= scrollHideCooldownUntilMs
+                        ) {
                             if (accumScrollDy > hideTriggerPx && canHideBars()) {
                                 toolbarHost.setScrollHidden(true)
                                 accumScrollDy = 0f

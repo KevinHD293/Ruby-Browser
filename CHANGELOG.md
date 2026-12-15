@@ -1,5 +1,23 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.0.9`
+
+Sửa lỗi che khuất nội dung web trên mọi bố cục, tối ưu cuộn mượt trên YouTube, nâng cấp trình phát video kiểu YouTube native và tích hợp bảng Yue EQ trực tiếp khi xem video.
+
+- **Bố cục & Cuộn trang mượt mà:**
+  - Sửa triệt để lỗi thanh công cụ che khuất phần đầu/đáy trang web (như header và nút tìm kiếm YouTube ở bố cục **Cổ điển**, **Chia đôi**, **Tab trên**) và tránh cộng dồn padding trên Trang tab mới.
+  - Giữ kích thước `WebView` ổn định khi cuộn (hết giật và hết nhân đôi hiệu ứng ẩn header trên YouTube); viên thuốc nổi **Yue UI Thanh nổi** vẫn tự ẩn/hiện mượt bằng GPU (`YueMotion`).
+- **Trình phát video toàn màn hình & Thanh con nhộng:**
+  - **Phóng tràn khung (Pinch-to-fill)** mượt bằng GPU trên `videoView` (khắc phục hoàn toàn lỗi đen màn hình, hết xung đột giữa chụm 2 ngón với vuốt tua) và tự đẩy phụ đề lên vùng an toàn.
+  - **Tua (Seek) chuẩn YouTube native:** vuốt ngang tua trực tiếp kèm thumbnail xem trước, đường sóng cong Bezier mượt và mốc thời gian `mm:ss / mm:ss`; tự mở rộng biên độ tua cho video dài (`>= 20 phút`); chạm đúp trái/phải (`« 10s` / `10s »`) kèm vầng cung lan tỏa, chạm đúp giữa để Phát/Tạm dừng.
+  - **Thanh công cụ con nhộng** dời ra chính giữa phía trên khi toàn màn hình (không đè nút Cài đặt/CC/Cast của YouTube) và tự hiện dạng viên thuốc gọn ở phía dưới khi đang phát video ngoài trang; bổ sung **Nghe âm thanh nền 1 chạm**, **Hẹn giờ tắt** (15/30/60 phút), **Nút tải xuống / bắt link video** (kèm quét MP4 trực tiếp trên YouTube nếu khả dụng), và giữ nguyên tốc độ phát khi qua tập mới.
+  - **Bảng Yue EQ trượt cạnh phải (~50% màn hình):** chỉnh trực tiếp 10 dải tần, Preset, Psycho Bass, LUFS, Tăng độ lớn và Âm vòm 3D ngay khi đang xem video (hoặc nhắc cài từ Kho nếu chưa có), đồng bộ với **Yue EQ `1.2.2`**.
+- **PiP & Chạy nền:**
+  - Đóng cửa sổ PiP (`X`) là dừng hẳn video thay vì tiếp tục phát ngầm.
+  - Gia cố chạy nền khi tắt PiP và thoát ra màn hình chính (kể cả từ chế độ toàn màn hình); đồng bộ lại trạng thái icon khóa ban đầu trên trình phát.
+
+---
+
 ## `v1.0.8`
 
 Xem video toàn màn hình thật sự, trình tải xuống bền bỉ hơn, dấu trang có thư mục và đọc offline, cùng DNS bảo mật và Shields được nâng cấp.

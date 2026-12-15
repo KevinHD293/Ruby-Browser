@@ -473,6 +473,37 @@
   // even when the player itself streams through a blob.
   // Bilibili-style DASH: the page keeps every quality in window.__playinfo__, video and audio as
   // separate whole files. Report each video quality with the best audio so both can be merged.
+  function probeYouTubeFormats() {
+    var h = location.hostname || '';
+    if (h !== 'youtube.com' && h.slice(-12) !== '.youtube.com') return;
+    var pr = window.ytInitialPlayerResponse;
+    if (!pr) {
+      var mp = document.getElementById('movie_player');
+      if (mp && typeof mp.getPlayerResponse === 'function') {
+        try { pr = mp.getPlayerResponse(); } catch (_) {}
+      }
+    }
+    var sd = pr && pr.streamingData;
+    if (!sd || !Array.isArray(sd.formats)) return;
+    var vd = pr.videoDetails || {};
+    var dur = Number(vd.lengthSeconds) || 0;
+    var thumb = '';
+    var thumbs = vd.thumbnail && vd.thumbnail.thumbnails;
+    if (Array.isArray(thumbs) && thumbs.length) thumb = thumbs[thumbs.length - 1].url || '';
+    for (var i = 0; i < sd.formats.length; i++) {
+      var f = sd.formats[i];
+      if (!f || !f.url || f.signatureCipher || f.cipher) continue;
+      if (String(f.url).indexOf('sabr=1') >= 0 || String(f.url).indexOf('ump=1') >= 0) continue;
+      reportSniffed(f.url, 'video', false, {
+        w: f.width || 0,
+        h: f.height || 0,
+        dur: dur,
+        thumb: thumb,
+        title: vd.title || document.title || ''
+      });
+    }
+  }
+
   function probeDashPlayinfo() {
     var info = window.__playinfo__;
     var dash = info && ((info.data && info.data.dash) || info.dash || (info.result && info.result.dash));
@@ -626,6 +657,7 @@
     }
     try { probeMetaMedia(); } catch (_) {}
     try { probeDashPlayinfo(); } catch (_) {}
+    try { probeYouTubeFormats(); } catch (_) {}
     var imgs = document.querySelectorAll('img');
     var imgCount = 0;
     for (var j = 0; j < imgs.length && imgCount < 30; j++) {
@@ -777,7 +809,7 @@
 
   // Fill mode: the video covers the whole screen (cropping the edges). The page's own inline
   // values are saved and put back exactly, since players such as YouTube size the element inline.
-  var FIT_PROPS = ['object-fit', 'width', 'height', 'left', 'top', 'transform'];
+  var FIT_PROPS = ['object-fit', 'width', 'height', 'max-width', 'max-height', 'left', 'top', 'transform'];
   var fitEl = null;
   var fitSaved = null;
   function clearFill() {
@@ -808,13 +840,33 @@
     v.style.setProperty('object-fit', 'cover', 'important');
     v.style.setProperty('width', '100%', 'important');
     v.style.setProperty('height', '100%', 'important');
+    v.style.setProperty('max-width', 'none', 'important');
+    v.style.setProperty('max-height', 'none', 'important');
     v.style.setProperty('left', '0', 'important');
     v.style.setProperty('top', '0', 'important');
     v.style.setProperty('transform', 'none', 'important');
   }
 
+  var cueSafeEl = null;
+  function setCueSafe(on) {
+    if (!on) {
+      if (cueSafeEl && cueSafeEl.parentNode) cueSafeEl.parentNode.removeChild(cueSafeEl);
+      cueSafeEl = null;
+      return;
+    }
+    if (!cueSafeEl) {
+      cueSafeEl = document.createElement('style');
+      cueSafeEl.id = '__yueCueSafe';
+      cueSafeEl.textContent =
+        'video::cue{line:-3 !important;}' +
+        '.ytp-caption-window-container,.vjs-text-track-display,.jw-captions{bottom:12% !important;}';
+      (document.head || document.documentElement).appendChild(cueSafeEl);
+    }
+  }
+
   var holdEl = null;
   var holdPrevRate = 1;
+  var preferredRate = 1;
   function setHoldFast(on) {
     if (on) {
       var v = fullscreenVideo();
@@ -831,6 +883,7 @@
   var onFsChange = function () {
     if (!(document.fullscreenElement || document.webkitFullscreenElement)) {
       clearFill();
+      setCueSafe(false);
       setHoldFast(false);
       return;
     }
@@ -838,10 +891,15 @@
   };
   document.addEventListener('fullscreenchange', onFsChange, true);
   document.addEventListener('webkitfullscreenchange', onFsChange, true);
-  // Next video in a playlist while still fullscreen: report the new shape.
+  // Next video in a playlist while still fullscreen: report the new shape and keep user speed.
   document.addEventListener('loadedmetadata', function (ev) {
     var t = ev && ev.target;
-    if (t && t.tagName === 'VIDEO' && fullscreenVideo() === t) reportFullscreenVideo();
+    if (t && t.tagName === 'VIDEO' && fullscreenVideo() === t) {
+      if (preferredRate !== 1) {
+        try { t.playbackRate = preferredRate; } catch (_) {}
+      }
+      reportFullscreenVideo();
+    }
   }, true);
 
   // 6. Control API invoked exclusively from Kotlin via evaluateJavascript
@@ -854,6 +912,45 @@
     return list[0] || null;
   }
 
+  function asBool(v) {
+    return v === true || v === 'true' || v === 1;
+  }
+
+  var previewCanvas = null;
+  var lastPreviewAt = 0;
+  function captureSeekPreview(v, immediate) {
+    if (!v || v.tagName !== 'VIDEO' || !(v.videoWidth > 0 && v.videoHeight > 0)) return;
+    var sendFrame = function () {
+      var now = Date.now();
+      if (!immediate && (now - lastPreviewAt) < 85) return;
+      lastPreviewAt = now;
+      try {
+        if (!previewCanvas) previewCanvas = document.createElement('canvas');
+        var w = 240;
+        var h = Math.max(72, Math.round((v.videoHeight / v.videoWidth) * w));
+        if (previewCanvas.width !== w || previewCanvas.height !== h) {
+          previewCanvas.width = w;
+          previewCanvas.height = h;
+        }
+        var ctx = previewCanvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(v, 0, 0, w, h);
+        var url = previewCanvas.toDataURL('image/jpeg', 0.72);
+        if (url && url.length > 64) post({ type: 'FS_PREVIEW', img: url });
+      } catch (_) {}
+    };
+    if (immediate) {
+      sendFrame();
+      return;
+    }
+    var onSeeked = function () {
+      v.removeEventListener('seeked', onSeeked);
+      sendFrame();
+    };
+    v.addEventListener('seeked', onSeeked);
+    setTimeout(sendFrame, 85);
+  }
+
   window.__yueControl = function (cmd, arg, fromFwd) {
     if (!fromFwd && isTop && window.frames && window.frames.length) {
       for (var f = 0; f < window.frames.length; f++) {
@@ -862,13 +959,13 @@
     }
     var el = findTargetMedia();
     switch (cmd) {
-      case 'SET_BG': bgEnabled = !!arg; break;
+      case 'SET_BG': bgEnabled = asBool(arg); break;
       case 'ENTER_FG':
         inBackground = false;
         pipGuard = false;
         break;
       case 'SET_PIP_GUARD':
-        pipGuard = !!arg;
+        pipGuard = asBool(arg);
         break;
       case 'ENTER_BG_WINDOW':
         inBackground = true;
@@ -895,18 +992,25 @@
         }
         break;
       case 'SEEK_BY':
-        if (el && isFinite(el.currentTime)) {
-          var nextT = Math.max(0, el.currentTime + (Number(arg) || 0));
-          if (isFinite(el.duration) && el.duration > 0) nextT = Math.min(el.duration, nextT);
-          el.currentTime = nextT;
+        var seekEl = fullscreenVideo() || el;
+        if (seekEl && isFinite(seekEl.currentTime)) {
+          var nextT = Math.max(0, seekEl.currentTime + (Number(arg) || 0));
+          if (isFinite(seekEl.duration) && seekEl.duration > 0) nextT = Math.min(seekEl.duration, nextT);
+          seekEl.currentTime = nextT;
         }
         break;
       case 'SEEK_TO':
-        if (el && isFinite(el.currentTime)) {
+        var seekToEl = fullscreenVideo() || el;
+        if (seekToEl && isFinite(seekToEl.currentTime)) {
           var targetT = Math.max(0, Number(arg) || 0);
-          if (isFinite(el.duration) && el.duration > 0) targetT = Math.min(el.duration, targetT);
-          el.currentTime = targetT;
+          if (isFinite(seekToEl.duration) && seekToEl.duration > 0) targetT = Math.min(seekToEl.duration, targetT);
+          seekToEl.currentTime = targetT;
+          captureSeekPreview(seekToEl, false);
         }
+        break;
+      case 'SEEK_PREVIEW':
+        var pvEl = fullscreenVideo() || el;
+        if (pvEl) captureSeekPreview(pvEl, true);
         break;
       case 'NEXT':
         var nextBtn = document.querySelector('.ytp-next-button, button[aria-label*="Next"], button[aria-label*="Tiếp"], button[aria-label*="Sau"], button[title*="Next"], button[title*="Tiếp"], [data-action="next"], .next-btn, .btn-next');
@@ -926,18 +1030,19 @@
         reportFullscreenVideo();
         break;
       case 'SET_RATE':
-        var rv = fullscreenVideo();
+        var rv = fullscreenVideo() || el;
         var rate = Number(arg);
         if (rv && isFinite(rate) && rate >= 0.25 && rate <= 4) {
+          preferredRate = rate;
           try { rv.playbackRate = rate; } catch (_) {}
           if (holdEl === rv) holdPrevRate = rate;
         }
         break;
       case 'HOLD_RATE':
-        setHoldFast(!!arg);
+        setHoldFast(asBool(arg));
         break;
       case 'SET_FIT':
-        setFill(!!arg);
+        setCueSafe(asBool(arg));
         break;
     }
   };
