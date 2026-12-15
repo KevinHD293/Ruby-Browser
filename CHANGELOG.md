@@ -1,5 +1,22 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.0`
+
+Nâng cấp tải video YouTube chất lượng cao, chặn chuyển hướng quảng cáo ẩn trên trình phát phim, sửa lỗi tương thích web Cloudflare/player mã hóa và khắc phục triệt để các lỗi trắng màn hình.
+
+- **Tải video YouTube & Trình bắt media:**
+  - Hỗ trợ lấy và tải video YouTube 360p–1080p MP4 trực tiếp (`visitorData` + `VISIONOS` / `ANDROID_VR` / `IOS`), lọc bỏ link WebView dễ lỗi 403/hết hạn.
+  - Tải song song luồng hình + tiếng cho YouTube DASH, tăng buffer đọc lên `64 KB` và chuyển nút **Tải** sang **1 chạm tải ngay chất lượng cao nhất** (nhấn giữ để chọn độ phân giải khác).
+- **Chặn quảng cáo & Link ẩn trên player:**
+  - Thêm bảo vệ 2 lớp khi Shields bật: tự vô hiệu hóa lớp phủ `<a>`/`<div>` trong suốt đè lên `<video>`, chặn `window.open()` và chuyển hướng `location.href` sang trang cờ bạc/quảng cáo khi chạm tua/dừng.
+  - Cập nhật hotfix chặn quảng cáo trên các trang truyện (Nettruyen/Shopee).
+- **Sửa lỗi & Tương thích trang web:**
+  - Sửa lỗi trắng màn hình khi vuốt Back trên trang đọc truyện (Nettruyen) và khi quay lại trình duyệt sau thời gian dài chạy nền.
+  - Sửa lỗi không hiển thị nội dung khi phóng to/thu nhỏ cửa sổ hoặc chuyển qua lại giữa chế độ máy tính/màn hình rộng trên tablet.
+  - Khắc phục lỗi không phát được video trên các trang dùng Cloudflare và player chống hook (như `hoathinh3d.si`), vẫn giữ nguyên đọc truyện mượt trên STV.
+
+---
+
 ## `v1.0.9`
 
 Sửa lỗi che khuất nội dung web trên mọi bố cục, tối ưu cuộn mượt trên YouTube, nâng cấp trình phát video kiểu YouTube native và tích hợp bảng Yue EQ trực tiếp khi xem video.

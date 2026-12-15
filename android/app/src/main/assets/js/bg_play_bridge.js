@@ -296,6 +296,13 @@
     var isVideo = el && el.tagName === 'VIDEO';
     var w = isVideo ? (el.videoWidth || 0) : 0;
     var h = isVideo ? (el.videoHeight || 0) : 0;
+    var vb = 0;
+    if (isVideo && el.getBoundingClientRect) {
+      try {
+        var r = el.getBoundingClientRect();
+        if (r && r.height > 40 && r.bottom > 0) vb = Math.round(r.bottom);
+      } catch (_) {}
+    }
     post({
       type: 'MEDIA_STATE',
       isTop: isTop,
@@ -309,6 +316,7 @@
       positionMs: pos,
       videoW: w,
       videoH: h,
+      videoBottomCss: vb,
       src: bestMediaUrl(el)
     });
   }
@@ -473,34 +481,51 @@
   // even when the player itself streams through a blob.
   // Bilibili-style DASH: the page keeps every quality in window.__playinfo__, video and audio as
   // separate whole files. Report each video quality with the best audio so both can be merged.
-  function probeYouTubeFormats() {
-    var h = location.hostname || '';
-    if (h !== 'youtube.com' && h.slice(-12) !== '.youtube.com') return;
-    var pr = window.ytInitialPlayerResponse;
-    if (!pr) {
-      var mp = document.getElementById('movie_player');
-      if (mp && typeof mp.getPlayerResponse === 'function') {
-        try { pr = mp.getPlayerResponse(); } catch (_) {}
+  function probePlatformMedia() {
+    var h = (location.hostname || '').toLowerCase();
+    var isTarget = h.indexOf('facebook.com') >= 0 || h.indexOf('fb.watch') >= 0 ||
+      h.indexOf('instagram.com') >= 0 || h.indexOf('threads.net') >= 0 ||
+      h.indexOf('tiktok.com') >= 0 || h.indexOf('douyin.com') >= 0 ||
+      h.indexOf('xiaohongshu.com') >= 0 || h.indexOf('xhslink.com') >= 0 || h.indexOf('rednote') >= 0 ||
+      h.indexOf('weibo.com') >= 0 || h.indexOf('kuaishou.com') >= 0 ||
+      h.indexOf('pinterest.') >= 0 || h.indexOf('reddit.com') >= 0 ||
+      h.indexOf('vimeo.com') >= 0 || h.indexOf('dailymotion.com') >= 0 ||
+      h.indexOf('soundcloud.com') >= 0 || h.indexOf('bandcamp.com') >= 0 ||
+      h.indexOf('zingmp3.vn') >= 0 || h.indexOf('nhaccuatui.com') >= 0;
+    if (!isTarget) return;
+    var vidRx = /"(?:playable_url_quality_hd|playable_url|browser_native_hd_url|browser_native_sd_url|video_url|playAddr|downloadAddr|masterUrl|originUrl|mp4_url|hls_url|fallback_url|stream_url)"\s*:\s*"(https?:[^"]+)"/g;
+    var audRx = /"(?:audio_url|mp3_url|m4a_url|flac_url|track_url|320|128)"\s*:\s*"(https?:[^"]+)"/g;
+    var imgRx = /"(?:urlDefault|urlPre|origin_url|display_url)"\s*:\s*"(https?:[^"]+)"/g;
+    var scripts = document.querySelectorAll('script:not([src])');
+    var seen = 0;
+    for (var i = 0; i < scripts.length && seen < 20; i++) {
+      var txt = scripts[i].textContent || '';
+      if (txt.length < 40 || txt.length > 450000) continue;
+      var scan = function (rx, hint) {
+        rx.lastIndex = 0;
+        var m;
+        while ((m = rx.exec(txt)) !== null && seen < 20) {
+          var raw = m[1].replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&').replace(/\\\//g, '/');
+          if (raw.indexOf('http') === 0) {
+            reportSniffed(raw, hint, isLikelyHlsPath(raw), { title: document.title || '' });
+            seen++;
+          }
+        }
+      };
+      if (txt.indexOf('playable_url') >= 0 || txt.indexOf('video_url') >= 0 ||
+          txt.indexOf('browser_native_') >= 0 || txt.indexOf('playAddr') >= 0 ||
+          txt.indexOf('masterUrl') >= 0 || txt.indexOf('originUrl') >= 0 ||
+          txt.indexOf('fallback_url') >= 0 || txt.indexOf('mp4_url') >= 0 ||
+          txt.indexOf('hls_url') >= 0) {
+        scan(vidRx, 'video');
       }
-    }
-    var sd = pr && pr.streamingData;
-    if (!sd || !Array.isArray(sd.formats)) return;
-    var vd = pr.videoDetails || {};
-    var dur = Number(vd.lengthSeconds) || 0;
-    var thumb = '';
-    var thumbs = vd.thumbnail && vd.thumbnail.thumbnails;
-    if (Array.isArray(thumbs) && thumbs.length) thumb = thumbs[thumbs.length - 1].url || '';
-    for (var i = 0; i < sd.formats.length; i++) {
-      var f = sd.formats[i];
-      if (!f || !f.url || f.signatureCipher || f.cipher) continue;
-      if (String(f.url).indexOf('sabr=1') >= 0 || String(f.url).indexOf('ump=1') >= 0) continue;
-      reportSniffed(f.url, 'video', false, {
-        w: f.width || 0,
-        h: f.height || 0,
-        dur: dur,
-        thumb: thumb,
-        title: vd.title || document.title || ''
-      });
+      if (txt.indexOf('audio_url') >= 0 || txt.indexOf('mp3_url') >= 0 ||
+          txt.indexOf('m4a_url') >= 0 || txt.indexOf('"320"') >= 0 || txt.indexOf('"128"') >= 0) {
+        scan(audRx, 'audio');
+      }
+      if (txt.indexOf('urlDefault') >= 0 || txt.indexOf('display_url') >= 0 || txt.indexOf('origin_url') >= 0) {
+        scan(imgRx, 'image');
+      }
     }
   }
 
@@ -657,13 +682,21 @@
     }
     try { probeMetaMedia(); } catch (_) {}
     try { probeDashPlayinfo(); } catch (_) {}
-    try { probeYouTubeFormats(); } catch (_) {}
+    try { probePlatformMedia(); } catch (_) {}
     var imgs = document.querySelectorAll('img');
     var imgCount = 0;
-    for (var j = 0; j < imgs.length && imgCount < 30; j++) {
+    for (var j = 0; j < imgs.length && imgCount < 35; j++) {
       var im = imgs[j];
-      var imgUrl = im.currentSrc || im.src || '';
-      if ((im.naturalWidth >= 240 && im.naturalHeight >= 180) && imgUrl && imgUrl.startsWith('http')) {
+      var lazy = im.getAttribute('data-original') || im.getAttribute('data-src') || im.getAttribute('data-lazy-src') || '';
+      var imgUrl = lazy || im.currentSrc || im.src || '';
+      if (im.srcset) {
+        var parts = im.srcset.split(',');
+        var lastPart = parts[parts.length - 1].trim().split(/\s+/)[0];
+        if (lastPart && lastPart.indexOf('http') === 0) imgUrl = lastPart;
+      }
+      var rect = im.getBoundingClientRect ? im.getBoundingClientRect() : null;
+      var bigEnough = (im.naturalWidth >= 240 && im.naturalHeight >= 180) || (rect && rect.width >= 200 && rect.height >= 160);
+      if (bigEnough && imgUrl && imgUrl.startsWith('http')) {
         reportSniffed(imgUrl, 'image', false);
         imgCount++;
       }

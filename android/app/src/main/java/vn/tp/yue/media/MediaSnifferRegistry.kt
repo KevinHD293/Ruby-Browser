@@ -60,8 +60,10 @@ class MediaSnifferRegistry {
         title: String = "",
         width: Int = 0,
         height: Int = 0,
-        durationSec: Double = 0.0
+        durationSec: Double = 0.0,
+        fromExtractor: Boolean = false
     ): Boolean {
+        if (!fromExtractor && url.contains(".googlevideo.com/videoplayback", ignoreCase = true)) return false
         if (SniffRules.shouldIgnore(pageUrl, url, durationSec)) return false
         val meta = YueNative.classifyMedia(url, secFetchDest, acceptHeader, contentType, confirmedHls) ?: return false
         // A download waiting for a fresh link checks every media link the page loads, repeats included.

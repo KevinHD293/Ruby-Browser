@@ -347,8 +347,11 @@ object YueMediaSnifferSheet {
                 }
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = YueTheme.dp(act, 6f) })
         }
-        btnRow.addView(smallBtn(YueIcons.DOWNLOAD, act.getString(R.string.media_download), true) {
-            if (group.size > 1) {
+        val dlBtn = smallBtn(YueIcons.DOWNLOAD, act.getString(R.string.media_download), true) {
+            download(item)
+        }
+        if (group.size > 1) {
+            dlBtn.setOnLongClickListener {
                 YueDialogs.showActionMenu(
                     ctx = act,
                     title = act.getString(R.string.media_pick_quality),
@@ -363,10 +366,10 @@ object YueMediaSnifferSheet {
                         YueDialogs.MenuItem(label, YueIcons.DOWNLOAD) { download(v) }
                     }
                 )
-            } else {
-                download(item)
+                true
             }
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = YueTheme.dp(act, 6f) })
+        }
+        btnRow.addView(dlBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = YueTheme.dp(act, 6f) })
         btnRow.addView(smallBtn(YueIcons.COPY, act.getString(R.string.copy), false) { callbacks.onCopy(item) },
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = YueTheme.dp(act, 6f) })
         btnRow.addView(smallBtn(YueIcons.EXTERNAL, act.getString(R.string.media_external), false) { callbacks.onOpenExternal(item) },

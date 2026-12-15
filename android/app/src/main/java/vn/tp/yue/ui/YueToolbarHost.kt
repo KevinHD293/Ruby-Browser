@@ -447,6 +447,7 @@ class YueToolbarHost(
         topSlot.animate().cancel()
         bottomSlot.animate().cancel()
         topSlot.translationY = 0f
+        topSlot.alpha = 1f
         bottomSlot.translationY = 0f
         bottomSlot.alpha = 1f
         if (wasHidden) onScrollHiddenChanged?.invoke(false)

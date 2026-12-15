@@ -41,7 +41,7 @@ object YueThumbs {
     ) {
         /** A page or an API answer that only looked like media. */
         val isNotMedia: Boolean
-            get() = contentType.startsWith("text/") || contentType.contains("json") || contentType.contains("xml") && !contentType.contains("dash")
+            get() = httpCode in 200..299 && (contentType.startsWith("text/") || contentType.contains("json") || contentType.contains("xml") && !contentType.contains("dash"))
     }
 
     private const val THUMB_PX = 320

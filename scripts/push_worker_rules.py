@@ -38,7 +38,7 @@ def main() -> int:
             if kind == "sniff":
                 json.loads(body)
             req = urllib.request.Request(url, data=body, method="PUT",
-                                         headers={"Content-Type": "text/plain; charset=utf-8"})
+                                         headers={"Content-Type": "text/plain; charset=utf-8", "User-Agent": "YueHubAdmin/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 print(kind, r.status, r.read().decode())
