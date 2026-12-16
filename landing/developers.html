@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      var s = localStorage.getItem('yue-color-scheme');
+      if (s === 'light' || s === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = s;
+      }
+    } catch (e) {}
+  </script>
+  <title>Yue Browser Developers — Theme (.yth) &amp; Extension (.user.js) SDK</title>
+  <meta name="description" content="Tài liệu dành cho nhà phát triển Yue Browser: hướng dẫn tạo gói giao diện .yth (JSON/ZIP + WebP + Frosted Glass) và viết tiện ích mở rộng .user.js với GM_* APIs.">
+  <link rel="canonical" href="https://doccosau.github.io/Yue-Browser/developers.html">
+  <meta name="theme-color" content="#2D6A70">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@0,600;1,500;1,600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #F3F5F1;
+      --bg-paper: #FAFBF9;
+      --bg-inset: #E7ECE8;
+      --code-bg: #111923;
+      --code-fg: #E6EDF3;
+      --text: #131D22;
+      --text-2: #4A5860;
+      --text-3: #718088;
+      --line: rgba(19, 29, 34, 0.11);
+      --line-strong: rgba(19, 29, 34, 0.22);
+      --accent: #2D6A70;
+      --accent-2: #3B838A;
+      --accent-on: #FFFFFF;
+      --accent-wash: rgba(45, 106, 112, 0.08);
+      --accent-glow: rgba(45, 106, 112, 0.22);
+      --font-sans: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-serif: 'Playfair Display', Georgia, serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+        --bg: #0F1723;
+        --bg-paper: #141E2D;
+        --bg-inset: #1A2738;
+        --code-bg: #090E15;
+        --code-fg: #E6EDF3;
+        --text: #EEF2F5;
+        --text-2: #A5B3C0;
+        --text-3: #758696;
+        --line: rgba(238, 242, 245, 0.10);
+        --line-strong: rgba(238, 242, 245, 0.20);
+        --accent: #56B4BC;
+        --accent-2: #6EC8D0;
+        --accent-on: #0B141A;
+        --accent-wash: rgba(86, 180, 188, 0.12);
+        --accent-glow: rgba(86, 180, 188, 0.26);
+      }
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+      --bg: #0F1723;
+      --bg-paper: #141E2D;
+      --bg-inset: #1A2738;
+      --code-bg: #090E15;
+      --code-fg: #E6EDF3;
+      --text: #EEF2F5;
+      --text-2: #A5B3C0;
+      --text-3: #758696;
+      --line: rgba(238, 242, 245, 0.10);
+      --line-strong: rgba(238, 242, 245, 0.20);
+      --accent: #56B4BC;
+      --accent-2: #6EC8D0;
+      --accent-on: #0B141A;
+      --accent-wash: rgba(86, 180, 188, 0.12);
+      --accent-glow: rgba(86, 180, 188, 0.26);
+    }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 200;
+      opacity: 0.028;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; color: inherit; cursor: pointer; background: none; border: none; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .wrap { width: min(1140px, calc(100% - 40px)); margin-inline: auto; }
+
+    /* Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 64px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1rem; letter-spacing: -0.01em; }
+    .brand-moon {
+      width: 32px; height: 32px; border-radius: 9px;
+      display: grid; place-items: center;
+      background: var(--accent-wash); color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    }
+    .nav { display: flex; align-items: center; gap: 24px; font-size: 0.9rem; color: var(--text-2); }
+    .nav a:hover, .nav a[aria-current="page"] { color: var(--accent); font-weight: 600; }
+    @media (max-width: 820px) { .nav { display: none; } }
+    .topbar-right { display: flex; align-items: center; gap: 8px; }
+    .util-btn {
+      height: 36px; padding: 0 12px; border-radius: 8px;
+      border: 1px solid var(--line-strong); background: var(--bg-paper);
+      font-size: 0.82rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .util-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .top-dl {
+      height: 36px; padding: 0 16px; border-radius: 8px;
+      background: var(--accent); color: var(--accent-on);
+      font-size: 0.84rem; font-weight: 600; display: inline-flex; align-items: center;
+    }
+
+    /* Hero */
+    .dev-hero {
+      padding: 52px 0 38px;
+      border-bottom: 1px solid var(--line);
+    }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+    .dev-h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2rem, 4vw, 3.1rem);
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+    }
+    .dev-h1 em { font-family: var(--font-serif); font-style: italic; color: var(--accent); font-weight: 600; }
+    .dev-lead { margin: 0; max-width: 720px; color: var(--text-2); font-size: 1.02rem; }
+
+    /* Accessible Tabs */
+    .sdk-tabs { padding: 28px 0 72px; }
+    .tablist {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 28px;
+      scrollbar-width: none;
+    }
+    .tablist::-webkit-scrollbar { display: none; }
+    .tablist [role="tab"] {
+      position: relative;
+      flex: none;
+      padding: 12px 18px;
+      font-weight: 600;
+      font-size: 0.96rem;
+      color: var(--text-2);
+      white-space: nowrap;
+    }
+    .tablist [role="tab"]:hover { color: var(--text); }
+    .tablist [role="tab"][aria-selected="true"] { color: var(--accent); }
+    .tablist [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+
+    .panel-grid {
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      gap: 32px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .panel-grid { grid-template-columns: 1fr; gap: 20px; }
+    }
+    .toc {
+      position: sticky;
+      top: 84px;
+      background: var(--bg-paper);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    @media (max-width: 900px) { .toc { position: static; } }
+    .toc-title {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-3);
+      margin: 0 0 10px;
+    }
+    .toc a {
+      display: block;
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 0.88rem;
+      color: var(--text-2);
+    }
+    .toc a:hover { background: var(--accent-wash); color: var(--accent); }
+
+    .doc-card {
+      background: var(--bg-paper);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 26px 28px;
+      margin-bottom: 22px;
+    }
+    @media (max-width: 640px) { .doc-card { padding: 20px 18px; } }
+    .doc-card h2 {
+      margin: 0 0 12px;
+      font-size: 1.32rem;
+      letter-spacing: -0.015em;
+    }
+    .doc-card h3 { margin: 20px 0 8px; font-size: 1.02rem; }
+    .doc-card p, .doc-card li { color: var(--text-2); font-size: 0.95rem; }
+    .doc-card ul, .doc-card ol { padding-left: 20px; margin: 8px 0 12px; }
+    code.inline {
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      background: var(--bg-inset);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--accent);
+    }
+
+    /* Schema Table */
+    .table-wrap { overflow-x: auto; margin: 14px 0; border: 1px solid var(--line); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; text-align: left; }
+    th, td { padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { background: var(--bg-inset); font-weight: 600; color: var(--text); }
+    tr:last-child td { border-bottom: none; }
+    td code { font-family: var(--font-mono); font-size: 0.84em; color: var(--accent); }
+
+    /* Code block + accessible copy button */
+    .code-shell {
+      position: relative;
+      margin: 14px 0 4px;
+      border-radius: 12px;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .code-shell pre {
+      margin: 0;
+      padding: 18px 56px 18px 18px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.58;
+    }
+    .copy-wrap {
+      position: absolute;
+      inset-block-start: 10px;
+      inset-inline-end: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .copy-button {
+      min-inline-size: 32px;
+      min-block-size: 32px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.10);
+      color: #E6EDF3;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: 0.76rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background-color 0.15s;
+    }
+    .copy-button:hover { background: rgba(255, 255, 255, 0.18); }
+    .copy-button[data-copied] { background: #1C7C59; border-color: #34D399; color: #FFFFFF; }
+    .copy-tip {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: #A7F3D0;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    .copy-button[data-copied] + .copy-tip,
+    .copy-button[data-failed] + .copy-tip { opacity: 1; }
+
+    .badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .pill-tag {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-wash);
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 28px 0 40px;
+      color: var(--text-3);
+      font-size: 0.86rem;
+    }
+    .footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px; align-items: center; }
+    .footer-links { display: flex; gap: 18px; }
+    .footer-links a:hover { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a href="index.html" class="brand">
+        <span class="brand-moon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </span>
+        <span>Yue Browser</span>
+      </a>
+
+      <nav class="nav" aria-label="Điều hướng">
+        <a href="index.html" data-i18n="nav_home">Trang chủ</a>
+        <a href="developers.html" aria-current="page" data-i18n="nav_dev">Nhà phát triển</a>
+        <a href="https://github.com/doccosau/Yue-Browser/tree/main/themes" target="_blank" rel="noopener">themes/</a>
+        <a href="https://github.com/doccosau/Yue-Browser/tree/main/extensions" target="_blank" rel="noopener">extensions/</a>
+      </nav>
+
+      <div class="topbar-right">
+        <button type="button" class="util-btn" id="theme-toggle" aria-label="Chuyển sáng/tối">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button type="button" class="util-btn" id="lang-toggle">EN</button>
+        <a href="index.html#download" class="top-dl" data-i18n="nav_dl">Tải APK</a>
+      </div>
+    </div>
+  </header>
+
+  <section class="dev-hero">
+    <div class="wrap">
+      <div class="eyebrow">YUE ECOSYSTEM SDK • v1.1</div>
+      <h1 class="dev-h1" data-i18n-html="dev_h1">Xây dựng <em>Giao diện (.yth)</em> &amp; <em>Tiện ích (.user.js)</em> cho Yue Browser.</h1>
+      <p class="dev-lead" data-i18n="dev_lead">
+        Trang tài liệu chính thức dành cho nhà phát triển và cộng đồng muốn tự thiết kế chủ đề màu sắc, đóng gói ảnh nền, kích hoạt hiệu ứng kính mờ hoặc viết userscript chạy trên Yue Browser.
+      </p>
+    </div>
+  </section>
+
+  <main class="wrap sdk-tabs">
+    <div class="tablist" role="tablist" aria-label="Yue SDK Sections">
+      <button type="button" role="tab" id="tab-theme" aria-selected="true" data-i18n="tab_theme">Theme SDK (.yth)</button>
+      <button type="button" role="tab" id="tab-ext" aria-selected="false" data-i18n="tab_ext">Extension SDK (.user.js)</button>
+    </div>
+
+    <!-- PANEL 1: THEME SDK -->
+    <section role="tabpanel" id="panel-theme" aria-labelledby="tab-theme" tabindex="0">
+      <div class="panel-grid">
+        <aside class="toc">
+          <p class="toc-title" data-i18n="toc_title">Mục lục Theme SDK</p>
+          <a href="#theme-formats" data-i18n="toc_t1">1. Hai định dạng gói .yth</a>
+          <a href="#theme-schema" data-i18n="toc_t2">2. Cấu trúc manifest.json</a>
+          <a href="#theme-patterns" data-i18n="toc_t3">3. Họa tiết &amp; Kính mờ</a>
+          <a href="#theme-example" data-i18n="toc_t4">4. Mẫu hoàn chỉnh</a>
+          <a href="#theme-test" data-i18n="toc_t5">5. Test &amp; Phát hành</a>
+        </aside>
+
+        <div>
+          <article class="doc-card" id="theme-formats">
+            <h2 data-i18n="t_fmt_h2">1. Hai định dạng gói .yth</h2>
+            <p data-i18n="t_fmt_p">Yue Theme Engine hỗ trợ cả tệp JSON thuần lẫn gói ZIP có đính kèm ảnh nền nghệ thuật (khuyên dùng ảnh WebP 1080×2400 để nhẹ và nét nhất):</p>
+            <ul>
+              <li><code class="inline">my-theme.yth</code> (<strong>JSON</strong>): Chỉ chứa thông tin màu sắc, hiệu ứng và họa tiết vector có sẵn.</li>
+              <li><code class="inline">my-theme.yth</code> (<strong>ZIP Bundle</strong>): Nén <code class="inline">manifest.json</code> cùng <code class="inline">wallpaper.webp</code> (hoặc PNG/JPG) vào cùng một tệp ZIP và đổi đuôi thành <code class="inline">.yth</code>.</li>
+            </ul>
+          </article>
+
+          <article class="doc-card" id="theme-schema">
+            <h2 data-i18n="t_sch_h2">2. Cấu trúc manifest.json</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-i18n="th_field">Trường</th>
+                    <th data-i18n="th_type">Kiểu</th>
+                    <th data-i18n="th_desc">Mô tả</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>schemaVersion</code></td><td>Int</td><td data-i18n="td_sv">Luôn đặt là <code>1</code>.</td></tr>
+                  <tr><td><code>id</code>, <code>name</code>, <code>author</code>, <code>version</code></td><td>String</td><td data-i18n="td_meta">Định danh duy nhất (slug chữ thường, vd <code>jade-classic</code>), tên hiển thị, tác giả và phiên bản semver.</td></tr>
+                  <tr><td><code>isDark</code></td><td>Boolean</td><td data-i18n="td_dark"><code>true</code> cho giao diện tối, <code>false</code> cho giao diện sáng (tự chỉnh thanh trạng thái &amp; Algorithmic Darkening).</td></tr>
+                  <tr><td><code>useBaseUiColors</code></td><td>Boolean</td><td data-i18n="td_base">Nếu <code>true</code>, giữ nguyên màu UI gốc của Yue (hữu ích cho gói chỉ bật hiệu ứng Kính mờ).</td></tr>
+                  <tr><td><code>colors.*</code></td><td>#HEX</td><td data-i18n="td_colors">10 mã màu: <code>bg</code>, <code>toolbarBg</code>, <code>surface</code>, <code>pillBg</code>, <code>divider</code>, <code>textPrimary</code>, <code>textSecondary</code>, <code>accent</code>, <code>accentSoft</code>, <code>danger</code>.</td></tr>
+                  <tr><td><code>effects.honorLiquidGlass</code></td><td>Boolean</td><td data-i18n="td_glass"><code>true</code> để bật hiệu ứng <strong>Kính mờ (Frosted Glass)</strong> phần cứng trên thanh công cụ, trang chủ, menu, cài đặt và hộp thoại.</td></tr>
+                  <tr><td><code>effects.toolbarAlpha</code> / <code>blurRadius</code> / <code>pillRadiusDp</code></td><td>Int / Float</td><td data-i18n="td_eff">Độ đục thanh công cụ (0–255), bán kính mờ (px) và độ bo góc ô địa chỉ (dp).</td></tr>
+                  <tr><td><code>ntp.wallpaper</code> &amp; <code>ntp.scrimAlpha</code></td><td>String / Int</td><td data-i18n="td_wp">Tên file ảnh trong gói ZIP (vd <code>"wallpaper.webp"</code>) và lớp phủ tối bảo vệ độ tương phản chữ (<code>0–180</code>).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" id="theme-patterns">
+            <h2 data-i18n="t_pat_h2">3. Họa tiết vector Cổ Phong (tuỳ chọn)</h2>
+            <p data-i18n="t_pat_p">Ngoài ảnh nền trong ZIP, bạn có thể khai báo <code class="inline">ntp.pattern</code> để vẽ thêm họa tiết vector sắc nét lên nền Trang chủ, Cài đặt, Menu và Thanh công cụ:</p>
+            <div class="badge-row">
+              <span class="pill-tag">jade-cloud</span>
+              <span class="pill-tag">ink-mountain</span>
+              <span class="pill-tag">imperial-frame</span>
+              <span class="pill-tag">crimson-seal</span>
+              <span class="pill-tag">starlight-mist</span>
+              <span class="pill-tag">zen-ripple</span>
+              <span class="pill-tag">tet-blossom</span>
+              <span class="pill-tag">lunar-orbit</span>
+              <span class="pill-tag">prism-sheen</span>
+            </div>
+          </article>
+
+          <article class="doc-card" id="theme-example">
+            <h2 data-i18n="t_ex_h2">4. Mẫu manifest.json hoàn chỉnh</h2>
+            <div class="code-shell">
+              <div class="copy-wrap">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-yth" aria-label="Sao chép manifest.json">Copy</button>
+                <span class="copy-tip" role="status"></span>
+              </div>
+              <pre><code id="code-yth">{
+  "schemaVersion": 1,
+  "id": "moonlight-jade",
+  "name": "Nguyệt Ngọc",
+  "author": "Your Name",
+  "version": "1.0.0",
+  "description": "Giao diện ngọc bích ánh trăng tối giản cho Yue Browser.",
+  "isDark": false,
+  "useBaseUiColors": false,
+  "colors": {
+    "bg": "#F2F7F6",
+    "toolbarBg": "#FAFCFC",
+    "surface": "#FFFFFF",
+    "pillBg": "#E2EEEC",
+    "divider": "#CBE0DC",
+    "textPrimary": "#102424",
+    "textSecondary": "#496968",
+    "accent": "#2D6A70",
+    "accentSoft": "#242D6A70",
+    "danger": "#B64838"
+  },
+  "effects": {
+    "honorLiquidGlass": false,
+    "toolbarAlpha": 255,
+    "blurRadius": 0,
+    "pillRadiusDp": 20
+  },
+  "ntp": {
+    "useLunarHalo": true,
+    "pattern": "jade-cloud",
+    "patternAlpha": 36,
+    "wallpaper": "wallpaper.webp",
+    "scrimAlpha": 0
+  }
+}</code></pre>
+            </div>
+          </article>
+
+          <article class="doc-card" id="theme-test">
+            <h2 data-i18n="t_test_h2">5. Cách thử nghiệm &amp; Đưa lên Kho giao diện</h2>
+            <ol>
+              <li data-i18n-html="t_step1">Đóng gói <code class="inline">manifest.json</code> (và <code class="inline">wallpaper.webp</code> nếu có) thành file <code class="inline">ten-theme.yth</code>.</li>
+              <li data-i18n-html="t_step2">Trên điện thoại, mở <strong>Cài đặt → Giao diện → Kho giao diện → Nhập gói (.yth)</strong> để kiểm tra trực tiếp.</li>
+              <li data-i18n-html="t_step3">Muốn chia sẻ cho toàn bộ người dùng Yue Browser, tạo Pull Request thêm file vào thư mục <code class="inline">themes/</code> trên GitHub của dự án.</li>
+            </ol>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 2: EXTENSION SDK -->
+    <section role="tabpanel" id="panel-ext" aria-labelledby="tab-ext" hidden>
+      <div class="panel-grid">
+        <aside class="toc">
+          <p class="toc-title" data-i18n="toc_ext_title">Mục lục Extension SDK</p>
+          <a href="#ext-headers" data-i18n="toc_e1">1. Metadata ==UserScript==</a>
+          <a href="#ext-gm" data-i18n="toc_e2">2. GM_* APIs được hỗ trợ</a>
+          <a href="#ext-example" data-i18n="toc_e3">3. Script mẫu chuẩn Yue</a>
+          <a href="#ext-publish" data-i18n="toc_e4">4. Cài đặt &amp; Chia sẻ</a>
+        </aside>
+
+        <div>
+          <article class="doc-card" id="ext-headers">
+            <h2 data-i18n="e_hdr_h2">1. Metadata ==UserScript==</h2>
+            <p data-i18n="e_hdr_p">Yue Browser hỗ trợ chuẩn Userscript (<code class="inline">.user.js</code>) tương thích Tampermonkey / Violentmonkey với các thẻ metadata sau:</p>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-i18n="th_tag">Thẻ</th>
+                    <th data-i18n="th_desc">Ý nghĩa</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>@name</code>, <code>@version</code>, <code>@author</code>, <code>@description</code></td><td data-i18n="ed_meta">Thông tin hiển thị trong Trình quản lý Tiện ích &amp; Kho tiện ích.</td></tr>
+                  <tr><td><code>@match</code>, <code>@include</code>, <code>@exclude</code></td><td data-i18n="ed_match">Quy tắc URL kích hoạt script (hỗ trợ wildcard <code class="inline">*</code> và regex).</td></tr>
+                  <tr><td><code>@run-at</code></td><td data-i18n="ed_runat"><code>document-start</code> (trước khi trang dựng DOM), <code>document-end</code>, hoặc <code>document-idle</code>.</td></tr>
+                  <tr><td><code>@grant</code></td><td data-i18n="ed_grant">Khai báo các hàm <code>GM_*</code> hoặc <code>unsafeWindow</code> cần dùng.</td></tr>
+                  <tr><td><code>@icon</code></td><td data-i18n="ed_icon">URL icon của tiện ích (Yue tự cache để hiển thị mượt trong menu).</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" id="ext-gm">
+            <h2 data-i18n="e_gm_h2">2. GM_* APIs được hỗ trợ</h2>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>API</th>
+                    <th data-i18n="th_desc">Chức năng trong YueUserscriptEngine</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code>GM_getValue</code> / <code>GM_setValue</code> / <code>GM_deleteValue</code> / <code>GM_listValues</code></td><td data-i18n="gm_store">Lưu trữ cấu hình riêng bền vững cho từng script (tự đồng bộ vào bộ nhớ nội bộ của Yue).</td></tr>
+                  <tr><td><code>GM_addStyle(css)</code></td><td data-i18n="gm_style">Tiêm CSS tuỳ chỉnh vào trang web hiện tại.</td></tr>
+                  <tr><td><code>GM_xmlhttpRequest(details)</code></td><td data-i18n="gm_xhr">Gửi request HTTP/HTTPS xuyên origin thông qua tầng mạng gốc của Yue.</td></tr>
+                  <tr><td><code>GM_registerMenuCommand(label, fn)</code></td><td data-i18n="gm_menu">Tạo nút tuỳ chỉnh ngay trong sheet Tiện ích của trình duyệt khi chạm vào biểu tượng tiện ích.</td></tr>
+                  <tr><td><code>GM_notification</code>, <code>GM_setClipboard</code>, <code>GM_info</code>, <code>unsafeWindow</code></td><td data-i18n="gm_misc">Hiện thông báo toast Yue, sao chép clipboard, đọc metadata script và truy cập đối tượng window trang.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="doc-card" id="ext-example">
+            <h2 data-i18n="e_ex_h2">3. Script mẫu chuẩn Yue (.user.js)</h2>
+            <div class="code-shell">
+              <div class="copy-wrap">
+                <button type="button" class="copy-button" command="--copy" commandfor="code-ext" aria-label="Sao chép script mẫu">Copy</button>
+                <span class="copy-tip" role="status"></span>
+              </div>
+              <pre><code id="code-ext">// ==UserScript==
+// @name         Yue Reader Clean Mode
+// @namespace    https://doccosau.github.io/Yue-Browser/
+// @version      1.0.0
+// @description  Làm dịu nền đọc bài viết và thêm nút bật/tắt trong menu Yue.
+// @author       Your Name
+// @match        *://*/*
+// @run-at       document-end
+// @grant        GM_addStyle
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_registerMenuCommand
+// ==/UserScript==
+
+(function () {
+  'use strict';
+  const KEY = 'warm_bg';
+  let enabled = GM_getValue(KEY, false);
+
+  function apply() {
+    if (enabled) {
+      GM_addStyle('body { filter: sepia(0.12) !important; }');
+    }
+  }
+
+  GM_registerMenuCommand('Toggle Warm Paper', () => {
+    enabled = !enabled;
+    GM_setValue(KEY, enabled);
+    location.reload();
+  });
+
+  apply();
+})();</code></pre>
+            </div>
+          </article>
+
+          <article class="doc-card" id="ext-publish">
+            <h2 data-i18n="e_pub_h2">4. Cài đặt &amp; Đưa lên Kho tiện ích</h2>
+            <ol>
+              <li data-i18n-html="e_step1">Mở <strong>Menu → Tiện ích mở rộng</strong> để nhập trực tiếp file <code class="inline">.user.js</code> từ máy hoặc dán liên kết cài đặt.</li>
+              <li data-i18n-html="e_step2">Hoặc mở trực tiếp URL kết thúc bằng <code class="inline">.user.js</code> trong Yue Browser — trình duyệt sẽ tự hiện hộp thoại cài đặt 1 chạm.</li>
+              <li data-i18n-html="e_step3">Để đóng góp vào kho chính thức, gửi Pull Request vào thư mục <code class="inline">extensions/</code> trên GitHub.</li>
+            </ol>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>© Yue Browser — Tịch Phong (doccosau)</span>
+      <div class="footer-links">
+        <a href="index.html" data-i18n="nav_home">Trang chủ</a>
+        <a href="https://github.com/doccosau/Yue-Browser" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/doccosau/Yue-Browser/releases/latest" target="_blank" rel="noopener">Releases</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // 1. Dark/light toggle synced with landing/index.html
+    (function () {
+      var meta = document.querySelector('meta[name="color-scheme"]');
+      var btn = document.getElementById('theme-toggle');
+      if (btn && meta) {
+        btn.addEventListener('click', function () {
+          var isDark = meta.content === 'dark' || (meta.content === 'light dark' && matchMedia('(prefers-color-scheme: dark)').matches);
+          var next = isDark ? 'light' : 'dark';
+          meta.content = next;
+          try { localStorage.setItem('yue-color-scheme', next); } catch (e) {}
+        });
+      }
+    })();
+
+    // 2. Accessible Tabs (with keyboard ArrowLeft/ArrowRight)
+    (function () {
+      var tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      var panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+      function selectTab(tab) {
+        tabs.forEach(function (t, i) {
+          var active = t === tab;
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+          if (panels[i]) {
+            if (active) {
+              panels[i].removeAttribute('hidden');
+              panels[i].setAttribute('tabindex', '0');
+            } else {
+              panels[i].setAttribute('hidden', '');
+              panels[i].removeAttribute('tabindex');
+            }
+          }
+        });
+      }
+      tabs.forEach(function (t, i) {
+        t.addEventListener('click', function () { selectTab(t); });
+        t.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowRight') {
+            var nxt = tabs[(i + 1) % tabs.length]; nxt.focus(); selectTab(nxt);
+          } else if (e.key === 'ArrowLeft') {
+            var prv = tabs[(i - 1 + tabs.length) % tabs.length]; prv.focus(); selectTab(prv);
+          }
+        });
+      });
+      if (location.hash && location.hash.indexOf('ext') !== -1) {
+        selectTab(tabs[1]);
+      }
+    })();
+
+    // 3. Accessible Copy Button (Invoker Commands + click fallback)
+    (function () {
+      var timers = new WeakMap();
+      var lastMsg = '';
+      function report(button, ok) {
+        var tip = button.nextElementSibling;
+        clearTimeout(timers.get(button));
+        button.removeAttribute('data-copied');
+        button.removeAttribute('data-failed');
+        var lang = document.documentElement.lang;
+        var msg = ok ? (lang === 'en' ? 'Copied' : 'Đã chép') : (lang === 'en' ? 'Copy failed' : 'Lỗi chép');
+        if (msg === lastMsg) msg += '\u00A0';
+        lastMsg = msg;
+        if (tip) tip.textContent = '';
+        void button.offsetWidth;
+        button.setAttribute(ok ? 'data-copied' : 'data-failed', '');
+        requestAnimationFrame(function () { if (tip) tip.textContent = msg; });
+        timers.set(button, setTimeout(function () {
+          button.removeAttribute('data-copied');
+          button.removeAttribute('data-failed');
+          if (tip) tip.textContent = '';
+        }, 2000));
+      }
+      async function copyTarget(button, target) {
+        var text = target ? target.innerText.trim() : '';
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          report(button, true);
+        } catch (err) {
+          report(button, false);
+        }
+      }
+      if ('CommandEvent' in window) {
+        document.addEventListener('command', function (e) {
+          if (e.command && e.command.indexOf('--copy') === 0) {
+            copyTarget(e.source, e.target);
+          }
+        }, true);
+      } else {
+        document.addEventListener('click', function (e) {
+          if (e.defaultPrevented) return;
+          var btn = e.target.closest('button[command^="--copy"]');
+          if (!btn) return;
+          var target = document.getElementById(btn.getAttribute('commandfor'));
+          if (target) copyTarget(btn, target);
+        });
+      }
+    })();
+
+    // 4. VI / EN Switcher
+    (function () {
+      var EN = {
+        nav_home: 'Home',
+        nav_dev: 'Developers',
+        nav_dl: 'Get APK',
+        dev_h1: 'Build <em>Themes (.yth)</em> &amp; <em>Extensions (.user.js)</em> for Yue Browser.',
+        dev_lead: 'Official developer documentation for designing .yth theme bundles (with WebP wallpapers &amp; Frosted Glass) and writing .user.js userscripts powered by Yue GM_* APIs.',
+        tab_theme: 'Theme SDK (.yth)',
+        tab_ext: 'Extension SDK (.user.js)',
+        toc_title: 'Theme SDK Contents',
+        toc_t1: '1. Two .yth Formats',
+        toc_t2: '2. manifest.json Schema',
+        toc_t3: '3. Patterns &amp; Frosted Glass',
+        toc_t4: '4. Complete Example',
+        toc_t5: '5. Test &amp; Publish',
+        t_fmt_h2: '1. Two .yth Package Formats',
+        t_fmt_p: 'Yue Theme Engine supports both plain JSON files and ZIP bundles containing custom wallpaper art (1080×2400 WebP recommended):',
+        t_sch_h2: '2. manifest.json Schema',
+        th_field: 'Field',
+        th_type: 'Type',
+        th_desc: 'Description',
+        td_sv: 'Always set to <code>1</code>.',
+        td_meta: 'Unique lowercase slug (e.g. <code>jade-classic</code>), display name, author, and semver string.',
+        td_dark: '<code>true</code> for dark themes, <code>false</code> for light themes (controls system bars &amp; algorithmic darkening).',
+        td_base: 'When <code>true</code>, keeps Yue\'s built-in base UI palette (used for Frosted Glass).',
+        td_colors: '10 hex tokens: <code>bg</code>, <code>toolbarBg</code>, <code>surface</code>, <code>pillBg</code>, <code>divider</code>, <code>textPrimary</code>, <code>textSecondary</code>, <code>accent</code>, <code>accentSoft</code>, <code>danger</code>.',
+        td_glass: '<code>true</code> enables hardware Frosted Glass on toolbars, home cards, menus, settings, and dialogs.',
+        td_eff: 'Toolbar opacity (0–255), blur radius (px), and omnibox pill corner radius (dp).',
+        td_wp: 'Image filename inside the ZIP bundle (e.g. <code>"wallpaper.webp"</code>) and scrim alpha (<code>0–180</code>) for text contrast.',
+        t_pat_h2: '3. Built-in Vector Patterns (Optional)',
+        t_pat_p: 'In addition to a bundled wallpaper, you can set <code class="inline">ntp.pattern</code> to render crisp vector motifs across Home, Settings, Menu, and Toolbars:',
+        t_ex_h2: '4. Complete manifest.json Example',
+        t_test_h2: '5. Testing &amp; Publishing',
+        t_step1: 'Package <code class="inline">manifest.json</code> (and optional <code class="inline">wallpaper.webp</code>) into <code class="inline">my-theme.yth</code>.',
+        t_step2: 'On Android, open <strong>Settings → Appearance → Theme Store → Import (.yth)</strong> to preview live.',
+        t_step3: 'To publish to the official catalog, submit a Pull Request adding your bundle to <code class="inline">themes/</code> on GitHub.',
+        toc_ext_title: 'Extension SDK Contents',
+        toc_e1: '1. ==UserScript== Metadata',
+        toc_e2: '2. Supported GM_* APIs',
+        toc_e3: '3. Sample Yue Userscript',
+        toc_e4: '4. Install &amp; Share',
+        e_hdr_h2: '1. ==UserScript== Metadata',
+        e_hdr_p: 'Yue Browser supports standard <code class="inline">.user.js</code> userscripts compatible with Tampermonkey / Violentmonkey:',
+        th_tag: 'Tag',
+        ed_meta: 'Displayed in Yue Extensions Manager &amp; Extension Store.',
+        ed_match: 'URL matching rules (supports <code class="inline">*</code> wildcards and regex).',
+        ed_runat: '<code>document-start</code>, <code>document-end</code>, or <code>document-idle</code>.',
+        ed_grant: 'Declare required <code>GM_*</code> functions or <code>unsafeWindow</code>.',
+        ed_icon: 'Extension icon URL (cached automatically by Yue for menu display).',
+        e_gm_h2: '2. Supported GM_* APIs',
+        gm_store: 'Persistent per-script key/value storage managed natively by Yue.',
+        gm_style: 'Injects custom CSS into the active page.',
+        gm_xhr: 'Cross-origin HTTP/HTTPS requests via Yue\'s native network stack.',
+        gm_menu: 'Registers a custom action button directly inside Yue\'s Extensions menu sheet.',
+        gm_misc: 'Show Yue toast notifications, write clipboard, read script metadata, and access page window.',
+        e_ex_h2: '3. Sample Yue Userscript (.user.js)',
+        e_pub_h2: '4. Installing &amp; Publishing',
+        e_step1: 'Open <strong>Menu → Extensions</strong> to import a local <code class="inline">.user.js</code> file or paste a script URL.',
+        e_step2: 'Or tap any <code class="inline">.user.js</code> link inside Yue Browser for a 1-tap install prompt.',
+        e_step3: 'To submit to the official Yue Hub catalog, open a Pull Request in <code class="inline">extensions/</code> on GitHub.'
+      };
+      var VI = {};
+      document.querySelectorAll('[data-i18n]').forEach(function (el) { VI[el.getAttribute('data-i18n')] = el.textContent; });
+      document.querySelectorAll('[data-i18n-html]').forEach(function (el) { VI[el.getAttribute('data-i18n-html')] = el.innerHTML; });
+      var langBtn = document.getElementById('lang-toggle');
+      function applyLang(lang) {
+        var dict = lang === 'en' ? EN : VI;
+        document.documentElement.lang = lang;
+        document.querySelectorAll('[data-i18n]').forEach(function (el) {
+          var k = el.getAttribute('data-i18n');
+          if (dict[k]) el.textContent = dict[k];
+        });
+        document.querySelectorAll('[data-i18n-html]').forEach(function (el) {
+          var k = el.getAttribute('data-i18n-html');
+          if (dict[k]) el.innerHTML = dict[k];
+        });
+        if (langBtn) langBtn.textContent = lang === 'en' ? 'VI' : 'EN';
+      }
+      if (langBtn) {
+        langBtn.addEventListener('click', function () {
+          applyLang(document.documentElement.lang === 'en' ? 'vi' : 'en');
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
