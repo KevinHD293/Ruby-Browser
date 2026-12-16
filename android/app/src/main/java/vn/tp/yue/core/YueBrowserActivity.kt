@@ -348,7 +348,9 @@ open class YueBrowserActivity : Activity() {
                 if (!isFinishing && !isDestroyed) {
                     if (active) openNewTab(targetUrl)
                     else {
-                        val bgTab = tabManager.createTab(targetUrl, makeActive = false)
+                        val bgTab = tabManager.createTab(targetUrl, makeActive = false).apply {
+                            manualDesktopOverride = tabManager.activeTab()?.manualDesktopOverride
+                        }
                         attachAndLoadTab(bgTab, targetUrl)
                         refreshUi()
                     }
@@ -1998,6 +2000,7 @@ open class YueBrowserActivity : Activity() {
                 val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
                 val popupTab = tabManager.createTab("about:blank", makeActive = !silentHold).apply {
                     pendingFoldBackParentId = if (silentHold) tab.id else -1
+                    manualDesktopOverride = tab.manualDesktopOverride
                 }
                 val popupWv = ensureWebView(popupTab)
                 transport.webView = popupWv
@@ -2840,12 +2843,12 @@ open class YueBrowserActivity : Activity() {
     }
 
     private fun resolveDesktopMode(siteRememberDesktop: Int, manualOverride: Boolean?): Boolean {
+        if (manualOverride != null) return manualOverride
         return when (siteRememberDesktop) {
             1 -> true
             2 -> false
-            else -> manualOverride
-                ?: (YuePrefsClient.getBool(this, YuePrefsClient.KEY_GLOBAL_DESKTOP_DEFAULT, false)
-                    || (YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_DESKTOP_WIDE, true) && YueTheme.isLargeDevice(this)))
+            else -> (YuePrefsClient.getBool(this, YuePrefsClient.KEY_GLOBAL_DESKTOP_DEFAULT, false)
+                || (YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_DESKTOP_WIDE, true) && YueTheme.isLargeDevice(this)))
         }
     }
 
