@@ -15,7 +15,7 @@ import HOTFIX_DEFAULT from "../rules/hotfix.txt";
 import SNIFF_DEFAULT from "../rules/sniff-rules.json";
 
 const CATALOG_KV_KEY = "yue:extensions:catalog:v2";
-const THEMES_KV_KEY = "yue:themes:catalog:v2";
+const THEMES_KV_KEY = "yue:themes:catalog:v4";
 const RULES_KV = { hotfix: "yue:rules:hotfix:v1", sniff: "yue:rules:sniff:v1" };
 const OTA_CACHE_PREFIX = "yue:ota:v1:";
 const GITHUB_HEADERS = {
@@ -626,32 +626,32 @@ const THEME_SEEDS = [
     id: "deep-red",
     name: "Đỏ Trầm",
     author: "Yue Browser Official Team",
-    version: "1.0.0",
+    version: "1.0.1",
     category: "nhacquan",
     isDark: false,
-    description: "Nhạc Quán Deep Red — sắc chu sa trang nhã trên nền lụa sáng.",
+    description: "Tịch Phong Deep Red — sắc chu sa trang nhã trên nền lụa gấm & ấn triện Cổ Phong.",
     colors: { bg: "#FEF2F2", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#FEE2E2", divider: "#FECACA", textPrimary: "#450A0A", textSecondary: "#991B1B", accent: "#DC2626", accentSoft: "#1FDC2626", danger: "#B91C1C" },
-    ntp: { useLunarHalo: true, pattern: "crimson-seal", patternAlpha: 36, scrimAlpha: 0 }
+    ntp: { useLunarHalo: true, pattern: "crimson-seal", patternAlpha: 36, scrimAlpha: 72 }
   },
   {
     id: "purple-dream",
     name: "Tím Mộng Mơ",
     author: "Yue Browser Official Team",
-    version: "1.0.0",
+    version: "1.0.1",
     category: "nhacquan",
     isDark: false,
-    description: "Nhạc Quán Purple Dream — tím tử đinh hương nhẹ nhàng, dịu mắt.",
+    description: "Tịch Phong Purple Dream — trăng khuyết sương lam và tinh tú Cổ Phong dịu mắt.",
     colors: { bg: "#FAF5FF", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#F3E8FF", divider: "#E9D5FF", textPrimary: "#3B0764", textSecondary: "#7C3AED", accent: "#8B5CF6", accentSoft: "#248B5CF6", danger: "#DC2626" },
-    ntp: { useLunarHalo: true, pattern: "starlight-mist", patternAlpha: 42, scrimAlpha: 0 }
+    ntp: { useLunarHalo: true, pattern: "starlight-mist", patternAlpha: 42, scrimAlpha: 68 }
   },
   {
     id: "zen",
     name: "Zen",
     author: "Yue Browser Official Team",
-    version: "1.0.0",
+    version: "1.0.1",
     category: "nhacquan",
     isDark: false,
-    description: "Nhạc Quán Zen — tối giản sắc đá tự nhiên, tĩnh lặng tập trung.",
+    description: "Tịch Phong Zen — vòng Enso & cát thiền tĩnh lặng tập trung.",
     colors: { bg: "#FAFAF9", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#F5F5F4", divider: "#E7E5E4", textPrimary: "#1C1917", textSecondary: "#78716C", accent: "#525252", accentSoft: "#1F525252", danger: "#DC2626" },
     ntp: { useLunarHalo: true, pattern: "zen-ripple", patternAlpha: 34, scrimAlpha: 0 }
   },
@@ -670,12 +670,12 @@ const THEME_SEEDS = [
     id: "tich-phong-dark",
     name: "Tịch Phong Dark",
     author: "Yue Browser Official Team",
-    version: "1.0.0",
+    version: "1.0.1",
     category: "nhacquan",
     isDark: true,
-    description: "Nhạc Quán Dark — đêm sâu ngọc lam dịu mắt cho đọc truyện và lướt web ban đêm.",
+    description: "Tịch Phong Dark — đêm nguyệt thực ngọc lam dịu mắt cho đọc truyện và lướt web ban đêm.",
     colors: { bg: "#0F172A", toolbarBg: "#1E293B", surface: "#1E293B", pillBg: "#273549", divider: "#334155", textPrimary: "#F1F5F9", textSecondary: "#94A3B8", accent: "#14B8A6", accentSoft: "#2914B8A6", danger: "#F87171" },
-    ntp: { useLunarHalo: true, pattern: "lunar-orbit", patternAlpha: 42, scrimAlpha: 0 }
+    ntp: { useLunarHalo: true, pattern: "lunar-orbit", patternAlpha: 42, scrimAlpha: 64 }
   }
 ];
 
@@ -688,7 +688,7 @@ async function readThemesCatalog(env, request) {
   }
   try {
     const cache = caches.default;
-    const hit = await cache.match(new Request(new URL("/themes.json", request.url).toString()));
+    const hit = await cache.match(new Request(new URL("/themes.json?v=4", request.url).toString()));
     if (hit) {
       const parsed = await hit.json();
       if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) return parsed;
@@ -705,7 +705,7 @@ async function persistThemesCatalog(env, request, catalog) {
   }
   try {
     const cache = caches.default;
-    await cache.put(new Request(new URL("/themes.json", request.url).toString()), corsJson(catalog, 200, 3600));
+    await cache.put(new Request(new URL("/themes.json?v=4", request.url).toString()), corsJson(catalog, 200, 3600));
   } catch (_) {}
 }
 
