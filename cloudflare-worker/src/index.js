@@ -579,7 +579,7 @@ const THEME_SEEDS = [
     id: "honor-liquid-glass",
     name: "Honor Liquid Glass",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "honor",
     isDark: false,
     honorLiquidGlass: true,
