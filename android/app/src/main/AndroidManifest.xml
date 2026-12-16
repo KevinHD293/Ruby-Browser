@@ -250,6 +250,18 @@
             android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection|fontScale|density|mcc|mnc|navigation" />
 
         <activity
+            android:name=".ui.YueThemeStoreActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection|fontScale|density|mcc|mnc|navigation" />
+
+        <activity
+            android:name=".ui.YueThemeDetailActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection|fontScale|density|mcc|mnc|navigation" />
+
+        <activity
             android:name=".media.YueCinemaActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"

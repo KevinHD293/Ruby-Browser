@@ -130,9 +130,36 @@
     var h = window.innerHeight || 640;
     return x > 24 && x < (w - 24) && y > 36 && y < (h - 52);
   }
+  var lastInlineTapEmitMs = 0;
+  function isPlayerTap(ev) {
+    try {
+      var t = ev && ev.target;
+      if (t && t.closest && t.closest('video, .jwplayer, .artplayer-app, .dplayer, .video-js, .plyr, #player, ytm-player, .html5-video-player')) {
+        return true;
+      }
+      var touch = (ev.changedTouches && ev.changedTouches[0]) || ev;
+      var x = typeof touch.clientX === 'number' ? touch.clientX : -1;
+      var y = typeof touch.clientY === 'number' ? touch.clientY : -1;
+      if (x >= 0 && y >= 0) {
+        var vids = document.querySelectorAll('video');
+        for (var i = 0; i < vids.length; i++) {
+          var r = vids[i].getBoundingClientRect();
+          if (r.width >= 120 && r.height >= 80 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+            return true;
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
   function onTrustedTap(ev) {
     if (ev && ev.isTrusted && isInsideSafeViewport(ev)) {
-      lastUserTapMs = Date.now();
+      var now = Date.now();
+      lastUserTapMs = now;
+      if ((ev.type === 'click' || ev.type === 'touchend') && (now - lastInlineTapEmitMs) > 250 && isPlayerTap(ev)) {
+        lastInlineTapEmitMs = now;
+        post({ type: 'INLINE_PLAYER_TAP' });
+      }
     }
   }
   function onGestureCancelled() {

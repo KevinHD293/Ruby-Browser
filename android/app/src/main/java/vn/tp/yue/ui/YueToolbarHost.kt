@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -98,32 +99,70 @@ class YueToolbarHost(
         tabStripScroll = null
         tabStripRow = null
 
+        val skin = YueThemeEngine.activeSkin(ctx)
+        val isLiquidGlass = skin?.honorLiquidGlass == true
+        val tbAlpha = skin?.toolbarAlpha ?: 255
+        val tbBgColor = if (tbAlpha < 255) YueTheme.withAlpha(palette.toolbarBg, tbAlpha) else palette.toolbarBg
+
+        fun applySlotSurface(slot: View, floating: Boolean = false) {
+            HonorLiquidGlassCompat.clearGlass(slot)
+            if (floating) {
+                slot.setBackgroundColor(Color.TRANSPARENT)
+                return
+            }
+            if (isLiquidGlass) {
+                HonorLiquidGlassCompat.applyToolbarGlass(
+                    ctx = ctx,
+                    target = slot,
+                    baseColor = palette.toolbarBg,
+                    isDark = palette.isDark,
+                    alpha = skin?.toolbarAlpha ?: 204,
+                    cornerRadiusDp = 16f,
+                    blurRadius = 24,
+                    style = HonorLiquidGlassCompat.GlassStyle.LIQUID
+                )
+            } else {
+                val pat = skin?.pattern.orEmpty()
+                if (pat.isNotEmpty()) {
+                    slot.background = YueThemePatternDrawable(
+                        ctx,
+                        palette,
+                        pat,
+                        ((skin?.patternAlpha ?: 36) * 0.45f).toInt().coerceIn(8, 20),
+                        android.graphics.drawable.ColorDrawable(tbBgColor)
+                    )
+                } else {
+                    slot.setBackgroundColor(tbBgColor)
+                }
+            }
+        }
+
         val progress = buildProgressBar(ctx)
 
         when (preset) {
             BrowserLayoutPreset.VIA_CLASSIC -> {
-                bottomSlot.setBackgroundColor(palette.toolbarBg)
+                applySlotSurface(bottomSlot)
                 bottomSlot.addView(buildDivider(ctx))
                 bottomSlot.addView(progress)
                 bottomSlot.addView(buildSingleRowBar(ctx, bottomStyle = true, floating = false))
             }
             BrowserLayoutPreset.CHROME_MODERN -> {
-                topSlot.setBackgroundColor(palette.toolbarBg)
+                applySlotSurface(topSlot)
                 topSlot.addView(buildSingleRowBar(ctx, bottomStyle = false, floating = false))
                 topSlot.addView(progress)
                 topSlot.addView(buildDivider(ctx))
             }
             BrowserLayoutPreset.BRAVE_COMPACT -> {
-                topSlot.setBackgroundColor(palette.toolbarBg)
+                applySlotSurface(topSlot)
                 topSlot.addView(buildFullWidthOmniboxRow(ctx, heightDp = 54f, pillHeightDp = 40f))
                 topSlot.addView(progress)
                 topSlot.addView(buildDivider(ctx))
-                bottomSlot.setBackgroundColor(palette.toolbarBg)
+                applySlotSurface(bottomSlot)
                 bottomSlot.addView(buildDivider(ctx))
                 bottomSlot.addView(buildBraveBottomNav(ctx, heightDp = 48f))
             }
             BrowserLayoutPreset.FIREFOX_CLEAN -> {
-                bottomSlot.setBackgroundColor(palette.toolbarBg)
+                applySlotSurface(bottomSlot)
                 bottomSlot.addView(buildDivider(ctx))
                 bottomSlot.addView(progress)
                 bottomSlot.addView(buildFullWidthOmniboxRow(ctx, heightDp = 48f, pillHeightDp = 38f))
@@ -131,7 +170,7 @@ class YueToolbarHost(
                 bottomSlot.addView(buildBraveBottomNav(ctx, heightDp = 46f))
             }
             BrowserLayoutPreset.VIVALDI_TABS -> {
-                topSlot.setBackgroundColor(palette.toolbarBg)
+                applySlotSurface(topSlot)
                 topSlot.addView(buildVivaldiTabStrip(ctx))
                 topSlot.addView(buildDivider(ctx))
                 topSlot.addView(buildSingleRowBar(ctx, bottomStyle = false, floating = false))
@@ -139,8 +178,20 @@ class YueToolbarHost(
                 topSlot.addView(buildDivider(ctx))
             }
             BrowserLayoutPreset.TICH_PHONG_ZEN -> {
-                bottomSlot.setBackgroundColor(Color.TRANSPARENT)
-                bottomSlot.addView(buildSingleRowBar(ctx, bottomStyle = true, floating = true))
+                applySlotSurface(bottomSlot, floating = true)
+                val bar = buildSingleRowBar(ctx, bottomStyle = true, floating = true)
+                val wrappedBar = if (isLiquidGlass) {
+                    HonorLiquidGlassCompat.wrapWithVisualEffectLayout(ctx, bar, 26f, palette.isDark).also { w ->
+                        if (w !== bar) {
+                            w.layoutParams = bar.layoutParams
+                            bar.layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    }
+                } else bar
+                bottomSlot.addView(wrappedBar)
                 val zenProg = progress.apply {
                     (layoutParams as? LinearLayout.LayoutParams)?.apply {
                         leftMargin = YueTheme.dp(ctx, 28f)
@@ -173,10 +224,11 @@ class YueToolbarHost(
             layoutParams = LinearLayout.LayoutParams(YueTheme.dp(ctx, 36f), YueTheme.dp(ctx, 36f))
             setOnClickListener { callbacks.onNewTabClicked() }
         }
+        val isGlass = YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(palette.toolbarBg)
+            setBackgroundColor(if (isGlass) Color.TRANSPARENT else palette.toolbarBg)
             addView(hScroll, LinearLayout.LayoutParams(0, YueTheme.dp(ctx, 36f), 1f))
             addView(addBtn)
         }
@@ -256,8 +308,22 @@ class YueToolbarHost(
             val hPad = YueTheme.dp(ctx, if (floating) 8f else 6f)
             setPadding(hPad, 0, hPad, 0)
             if (floating) {
-                val pillFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 235 else 242)
-                background = YueTheme.rounded(pillFill, 26f, ctx, palette.divider, 0.85f)
+                val skin = YueThemeEngine.activeSkin(ctx)
+                if (skin?.honorLiquidGlass == true) {
+                    HonorLiquidGlassCompat.applyToolbarGlass(
+                        ctx = ctx,
+                        target = this,
+                        baseColor = palette.toolbarBg,
+                        isDark = palette.isDark,
+                        alpha = skin.toolbarAlpha,
+                        cornerRadiusDp = 26f,
+                        blurRadius = 6,
+                        style = HonorLiquidGlassCompat.GlassStyle.LIQUID
+                    )
+                } else {
+                    val pillFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 235 else 242)
+                    background = YueTheme.rounded(pillFill, 26f, ctx, palette.divider, 0.85f)
+                }
                 elevation = YueTheme.dpF(ctx, 10f)
             }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, YueTheme.dp(ctx, heightDp)).apply {
@@ -325,11 +391,24 @@ class YueToolbarHost(
         return nav
     }
 
-    private fun buildOmniboxPill(ctx: Context, compact: Boolean): LinearLayout {
+    private fun buildOmniboxPill(ctx: Context, compact: Boolean): View {
+        val skin = YueThemeEngine.activeSkin(ctx)
+        val radius = skin?.pillRadiusDp ?: if (compact) 18f else 20f
         val pill = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = YueTheme.rounded(palette.pillBg, if (compact) 18f else 20f, ctx)
+            if (skin?.honorLiquidGlass == true) {
+                if (compact) {
+                    background = YueTheme.rounded(Color.TRANSPARENT, radius, ctx)
+                } else {
+                    background = HonorLiquidGlassCompat.glassButtonDrawable(ctx, radius, palette.isDark)
+                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                        foreground = HonorLiquidGlassCompat.rimDrawable(ctx, radius)
+                    }
+                }
+            } else {
+                background = YueTheme.rounded(palette.pillBg, radius, ctx)
+            }
             setPadding(YueTheme.dp(ctx, 6f), 0, YueTheme.dp(ctx, 4f), 0)
         }
         securityIcon = ImageView(ctx).apply {
@@ -372,7 +451,11 @@ class YueToolbarHost(
             marginEnd = YueTheme.dp(ctx, 4f)
         })
         pill.addView(reloadBtn)
-        return pill
+        return if (skin?.honorLiquidGlass == true) {
+            HonorLiquidGlassCompat.wrapWithVisualEffectLayout(ctx, pill, radius, palette.isDark)
+        } else {
+            pill
+        }
     }
 
     private fun buildTabCounterBtn(ctx: Context): FrameLayout {

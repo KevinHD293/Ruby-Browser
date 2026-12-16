@@ -21,6 +21,7 @@ import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -96,6 +97,14 @@ class YueSettingsActivity : Activity() {
         !isTwoPaneWide && currentPage != Page.ROOT && !launchedDirectlyToSubPage
     private val ecoSessionState = YueEcosystemPage.SessionState()
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var pendingCloseOpenTabs = false
+
+    override fun finish() {
+        if (pendingCloseOpenTabs) {
+            setResult(RESULT_OK, Intent().putExtra(EXTRA_CLOSE_OPEN_TABS, true))
+        }
+        super.finish()
+    }
 
     override fun onDestroy() {
         backReg?.release()
@@ -176,9 +185,29 @@ class YueSettingsActivity : Activity() {
         YueTheme.applySystemBars(this, palette)
         val canvasBg = YueTheme.settingsCanvas(palette)
 
+        val skin = YueThemeEngine.activeSkin(this)
+        val isGlass = skin?.honorLiquidGlass == true
+        if (isGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { setTranslucent(true) }
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, 36)
+        } else {
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, false, 0)
+        }
+
+        val pat = if (!isGlass) skin?.pattern.orEmpty() else ""
         rootView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(canvasBg)
+            when {
+                isGlass -> setBackgroundColor(YueTheme.withAlpha(canvasBg, if (palette.isDark) 128 else 140))
+                pat.isNotEmpty() -> background = YueThemePatternDrawable(
+                    this@YueSettingsActivity,
+                    palette,
+                    pat,
+                    ((skin?.patternAlpha ?: 36) * 0.55f).toInt().coerceIn(10, 26)
+                )
+                else -> setBackgroundColor(canvasBg)
+            }
         }
         WindowInsetsControllerCompat.applySystemInsets(rootView, applyTop = true, applyBottom = true)
 
@@ -219,13 +248,14 @@ class YueSettingsActivity : Activity() {
         rootView.addView(topBar)
 
         isTwoPaneWide = YueTheme.isWideScreen(this)
+        val topPad = if (isGlass) YueTheme.dp(this, 68f) else YueTheme.dp(this, 4f)
         listCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val hPad = YueTheme.dp(this@YueSettingsActivity, 16f)
-            setPadding(hPad, YueTheme.dp(this@YueSettingsActivity, 4f), hPad, YueTheme.dp(this@YueSettingsActivity, 28f))
+            setPadding(hPad, topPad, hPad, YueTheme.dp(this@YueSettingsActivity, 28f))
         }
         scrollView = YueTheme.createScrollView(this, listCol, maxWidthDp = 680f)
-        if (isTwoPaneWide) {
+        val mainContent: View = if (isTwoPaneWide) {
             if (currentPage == Page.ROOT) {
                 currentPage = Page.APPEARANCE
             }
@@ -235,12 +265,12 @@ class YueSettingsActivity : Activity() {
             val railCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 val hPad = YueTheme.dp(this@YueSettingsActivity, 12f)
-                setPadding(hPad, YueTheme.dp(this@YueSettingsActivity, 4f), hPad, YueTheme.dp(this@YueSettingsActivity, 24f))
+                setPadding(hPad, topPad, hPad, YueTheme.dp(this@YueSettingsActivity, 24f))
             }
             leftRailContainer = railCol
             val railScroll = ScrollView(this).apply {
                 isVerticalScrollBarEnabled = false
-                setBackgroundColor(canvasBg)
+                setBackgroundColor(if (isGlass) Color.TRANSPARENT else canvasBg)
                 addView(railCol)
             }
             leftRailScroll = railScroll
@@ -256,11 +286,27 @@ class YueSettingsActivity : Activity() {
                 scrollView,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
             )
-            rootView.addView(bodyRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            bodyRow
         } else {
             leftRailContainer = null
             leftRailScroll = null
-            rootView.addView(scrollView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            scrollView
+        }
+        if (isGlass) {
+            rootView.removeView(topBar)
+            val glassHost = FrameLayout(this)
+            glassHost.addView(
+                mainContent,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            )
+            topBar.setBackgroundColor(YueTheme.withAlpha(canvasBg, if (palette.isDark) 150 else 170))
+            glassHost.addView(
+                topBar,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+            )
+            rootView.addView(glassHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        } else {
+            rootView.addView(mainContent, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         setContentView(rootView)
         renderCurrentPage(scrollToTop = false)
@@ -550,6 +596,33 @@ class YueSettingsActivity : Activity() {
     private fun renderAppearancePage() {
         addHeroBanner(YueIllustrations.HeroType.APPEARANCE)
 
+        addSectionHeader(getString(R.string.theme_store_title))
+        val themeStoreCard = startCardGroup()
+        val activeSkin = YueThemeEngine.activeSkin(this)
+        val activeThemeName = activeSkin?.name ?: getString(R.string.theme_default_tich_phong)
+        appendToCard(themeStoreCard, buildNavRow(
+            YueIcons.MOSAIC,
+            getString(R.string.theme_store_entry_title),
+            getString(R.string.theme_store_entry_desc, activeThemeName)
+        ) {
+            startActivity(Intent(this, YueThemeStoreActivity::class.java))
+            setResult(RESULT_OK)
+        })
+        if (activeSkin != null) {
+            appendToCard(themeStoreCard, buildNavRow(
+                YueIcons.RELOAD,
+                getString(R.string.theme_reset_default),
+                getString(R.string.theme_default_tich_phong_desc)
+            ) {
+                YueThemeEngine.resetToDefault(this)
+                vn.tp.yue.userscripts.YueUserscriptEngine.invalidate()
+                setResult(RESULT_OK)
+                YueToast.show(this, getString(R.string.theme_applied_toast, getString(R.string.theme_default_tich_phong)))
+                rebuildShell()
+            })
+        }
+        listCol.addView(themeStoreCard)
+
         // 1. Visual 2-Column SVG Smartphone Wireframe Layout Studio
         addSectionHeader(getString(R.string.layout_preset))
         val curLayoutId = YuePrefsClient.getInt(this, YuePrefsClient.KEY_LAYOUT_PRESET, BrowserLayoutPreset.DEFAULT.id)
@@ -663,73 +736,75 @@ class YueSettingsActivity : Activity() {
             tIdx += tabCols
         }
 
-        // 3. Cổ Phong Accent Palette Visual Swatch Bar
-        addSectionHeader(getString(R.string.accent_color))
-        val curAccent = YuePrefsClient.getInt(this, YuePrefsClient.KEY_ACCENT_PALETTE, YueTheme.ACCENT_TP_TEAL)
-        val accents = listOf(
-            Triple(YueTheme.ACCENT_TP_TEAL, if (palette.isDark) 0xFF7BD1D8.toInt() else 0xFF1A6E7A.toInt(), getString(R.string.accent_tp_teal).substringBefore(" (")),
-            Triple(YueTheme.ACCENT_BLUE, if (palette.isDark) 0xFF82B4FF.toInt() else 0xFF1E6CE5.toInt(), getString(R.string.accent_blue).substringBefore(" (")),
-            Triple(YueTheme.ACCENT_CRIMSON, if (palette.isDark) 0xFFF28B82.toInt() else 0xFFC23B3B.toInt(), getString(R.string.accent_crimson).substringBefore(" (")),
-            Triple(YueTheme.ACCENT_JADE, if (palette.isDark) 0xFF6FD0A5.toInt() else 0xFF1C7C59.toInt(), getString(R.string.accent_jade).substringBefore(" (")),
-            Triple(YueTheme.ACCENT_VIOLET, if (palette.isDark) 0xFFC4B5F4.toInt() else 0xFF63559B.toInt(), getString(R.string.accent_violet).substringBefore(" ("))
-        )
-        val swatchCard = startCardGroup()
-        val swatchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(
-                YueTheme.dp(this@YueSettingsActivity, 10f),
-                YueTheme.dp(this@YueSettingsActivity, 16f),
-                YueTheme.dp(this@YueSettingsActivity, 10f),
-                YueTheme.dp(this@YueSettingsActivity, 14f)
+        if (activeSkin == null) {
+            // 3. Cổ Phong Accent Palette Visual Swatch Bar (YueUI default theme only)
+            addSectionHeader(getString(R.string.accent_color))
+            val curAccent = YuePrefsClient.getInt(this, YuePrefsClient.KEY_ACCENT_PALETTE, YueTheme.ACCENT_TP_TEAL)
+            val accents = listOf(
+                Triple(YueTheme.ACCENT_TP_TEAL, if (palette.isDark) 0xFF7BD1D8.toInt() else 0xFF1A6E7A.toInt(), getString(R.string.accent_tp_teal).substringBefore(" (")),
+                Triple(YueTheme.ACCENT_BLUE, if (palette.isDark) 0xFF82B4FF.toInt() else 0xFF1E6CE5.toInt(), getString(R.string.accent_blue).substringBefore(" (")),
+                Triple(YueTheme.ACCENT_CRIMSON, if (palette.isDark) 0xFFF28B82.toInt() else 0xFFC23B3B.toInt(), getString(R.string.accent_crimson).substringBefore(" (")),
+                Triple(YueTheme.ACCENT_JADE, if (palette.isDark) 0xFF6FD0A5.toInt() else 0xFF1C7C59.toInt(), getString(R.string.accent_jade).substringBefore(" (")),
+                Triple(YueTheme.ACCENT_VIOLET, if (palette.isDark) 0xFFC4B5F4.toInt() else 0xFF63559B.toInt(), getString(R.string.accent_violet).substringBefore(" ("))
             )
-        }
-        for ((id, color, shortLabel) in accents) {
-            val selected = id == curAccent
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                background = YueTheme.ripple(this@YueSettingsActivity, Color.TRANSPARENT, 14f, palette.isDark)
-                setPadding(YueTheme.dp(this@YueSettingsActivity, 2f), YueTheme.dp(this@YueSettingsActivity, 4f),
-                    YueTheme.dp(this@YueSettingsActivity, 2f), YueTheme.dp(this@YueSettingsActivity, 4f))
-                val ring = ImageView(this@YueSettingsActivity).apply {
-                    scaleType = ImageView.ScaleType.CENTER
-                    background = YueTheme.rounded(
-                        color,
-                        20f,
-                        this@YueSettingsActivity,
-                        if (selected) palette.textPrimary else 0,
-                        if (selected) 2f else 0f
-                    )
-                    if (selected) {
-                        setImageDrawable(YueIcons.stroke(this@YueSettingsActivity, YueIcons.CHECK, YueTheme.contrastOn(color), 18f, 2.2f))
+            val swatchCard = startCardGroup()
+            val swatchRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(
+                    YueTheme.dp(this@YueSettingsActivity, 10f),
+                    YueTheme.dp(this@YueSettingsActivity, 16f),
+                    YueTheme.dp(this@YueSettingsActivity, 10f),
+                    YueTheme.dp(this@YueSettingsActivity, 14f)
+                )
+            }
+            for ((id, color, shortLabel) in accents) {
+                val selected = id == curAccent
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = YueTheme.ripple(this@YueSettingsActivity, Color.TRANSPARENT, 14f, palette.isDark)
+                    setPadding(YueTheme.dp(this@YueSettingsActivity, 2f), YueTheme.dp(this@YueSettingsActivity, 4f),
+                        YueTheme.dp(this@YueSettingsActivity, 2f), YueTheme.dp(this@YueSettingsActivity, 4f))
+                    val ring = ImageView(this@YueSettingsActivity).apply {
+                        scaleType = ImageView.ScaleType.CENTER
+                        background = YueTheme.rounded(
+                            color,
+                            20f,
+                            this@YueSettingsActivity,
+                            if (selected) palette.textPrimary else 0,
+                            if (selected) 2f else 0f
+                        )
+                        if (selected) {
+                            setImageDrawable(YueIcons.stroke(this@YueSettingsActivity, YueIcons.CHECK, YueTheme.contrastOn(color), 18f, 2.2f))
+                        }
+                    }
+                    addView(ring, LinearLayout.LayoutParams(
+                        YueTheme.dp(this@YueSettingsActivity, 38f),
+                        YueTheme.dp(this@YueSettingsActivity, 38f)
+                    ))
+                    addView(YueTheme.text(this@YueSettingsActivity, shortLabel, 10.5f,
+                        if (selected) palette.accent else palette.textSecondary, medium = selected).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, YueTheme.dp(this@YueSettingsActivity, 6f), 0, 0)
+                    })
+                    setOnClickListener {
+                        YuePrefsClient.putInt(this@YueSettingsActivity, YuePrefsClient.KEY_ACCENT_PALETTE, id)
+                        vn.tp.yue.userscripts.YueUserscriptEngine.invalidate()
+                        setResult(RESULT_OK)
+                        rebuildShell()
                     }
                 }
-                addView(ring, LinearLayout.LayoutParams(
-                    YueTheme.dp(this@YueSettingsActivity, 38f),
-                    YueTheme.dp(this@YueSettingsActivity, 38f)
-                ))
-                addView(YueTheme.text(this@YueSettingsActivity, shortLabel, 10.5f,
-                    if (selected) palette.accent else palette.textSecondary, medium = selected).apply {
-                    gravity = Gravity.CENTER
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, YueTheme.dp(this@YueSettingsActivity, 6f), 0, 0)
-                })
-                setOnClickListener {
-                    YuePrefsClient.putInt(this@YueSettingsActivity, YuePrefsClient.KEY_ACCENT_PALETTE, id)
-                    vn.tp.yue.userscripts.YueUserscriptEngine.invalidate()
-                    setResult(RESULT_OK)
-                    rebuildShell()
-                }
+                swatchRow.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             }
-            swatchRow.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        swatchCard.addView(swatchRow)
-        listCol.addView(swatchCard)
+            swatchCard.addView(swatchRow)
+            listCol.addView(swatchCard)
 
-        // 2. Surface Theme Selector (with color preview dots)
-        addSectionHeader(getString(R.string.theme_mode))
+            // 2. Surface Theme Selector (with color preview dots — YueUI default theme only)
+            addSectionHeader(getString(R.string.theme_mode))
+        }
         val curTheme = YuePrefsClient.getInt(this, YuePrefsClient.KEY_THEME_MODE, YueTheme.MODE_SYSTEM)
         val themes = listOf(
             Triple(YueTheme.MODE_SYSTEM, 0xFF8A94A6.toInt(), getString(R.string.theme_system)),
@@ -740,23 +815,27 @@ class YueSettingsActivity : Activity() {
             Triple(YueTheme.MODE_TP_INK, 0xFF142236.toInt(), getString(R.string.theme_tp_ink))
         )
         val themeCard = startCardGroup()
-        for ((mode, previewColor, label) in themes) {
-            appendToCard(themeCard, buildColorRadioRow(previewColor, label, mode == curTheme) {
-                YuePrefsClient.putInt(this, YuePrefsClient.KEY_THEME_MODE, mode)
-                vn.tp.yue.userscripts.YueUserscriptEngine.invalidate()
+        if (activeSkin == null) {
+            for ((mode, previewColor, label) in themes) {
+                appendToCard(themeCard, buildColorRadioRow(previewColor, label, mode == curTheme) {
+                    YuePrefsClient.putInt(this, YuePrefsClient.KEY_THEME_MODE, mode)
+                    vn.tp.yue.userscripts.YueUserscriptEngine.invalidate()
+                    setResult(RESULT_OK)
+                    rebuildShell()
+                })
+            }
+        }
+        if (activeSkin?.honorLiquidGlass != true) {
+            appendToCard(themeCard, buildSwitchRow(
+                YueIcons.MOSAIC,
+                getString(R.string.dynamic_tab_color_title),
+                getString(R.string.dynamic_tab_color_desc),
+                YuePrefsClient.getBool(this, YuePrefsClient.KEY_DYNAMIC_TAB_COLOR, true)
+            ) { checked ->
+                YuePrefsClient.putBool(this, YuePrefsClient.KEY_DYNAMIC_TAB_COLOR, checked)
                 setResult(RESULT_OK)
-                rebuildShell()
             })
         }
-        appendToCard(themeCard, buildSwitchRow(
-            YueIcons.MOSAIC,
-            getString(R.string.dynamic_tab_color_title),
-            getString(R.string.dynamic_tab_color_desc),
-            YuePrefsClient.getBool(this, YuePrefsClient.KEY_DYNAMIC_TAB_COLOR, true)
-        ) { checked ->
-            YuePrefsClient.putBool(this, YuePrefsClient.KEY_DYNAMIC_TAB_COLOR, checked)
-            setResult(RESULT_OK)
-        })
         appendToCard(themeCard, buildSwitchRow(
             YueIcons.YUE_MOON,
             getString(R.string.appearance_dark_web),
@@ -1398,6 +1477,7 @@ class YueSettingsActivity : Activity() {
         var clearHistory = true
         var clearCookies = false
         var clearCache = true
+        var clearTabs = false
 
         appendToCard(clearCard, buildCheckboxRow(getString(R.string.settings_clear_history), clearHistory) { clearHistory = it })
         appendToCard(clearCard, buildCheckboxRow(getString(R.string.settings_clear_cookies), clearCookies) { clearCookies = it })
@@ -1405,6 +1485,16 @@ class YueSettingsActivity : Activity() {
             "${getString(R.string.settings_clear_cache)} (${formatBytes(computeCacheBytes())})",
             clearCache
         ) { clearCache = it })
+        val openTabCount = if (pendingCloseOpenTabs) {
+            0
+        } else {
+            val extraCount = intent.getIntExtra(EXTRA_OPEN_TAB_COUNT, -1)
+            if (extraCount >= 0) extraCount else YuePrefsClient.loadTabs(this).urls.size
+        }
+        appendToCard(clearCard, buildCheckboxRow(
+            "${getString(R.string.settings_clear_tabs)} ($openTabCount)",
+            clearTabs
+        ) { clearTabs = it })
 
         val btnWrap = LinearLayout(this).apply {
             setPadding(
@@ -1424,11 +1514,12 @@ class YueSettingsActivity : Activity() {
             )
             setPadding(0, YueTheme.dp(this@YueSettingsActivity, 12f), 0, YueTheme.dp(this@YueSettingsActivity, 12f))
             setOnClickListener {
-                if (!clearHistory && !clearCookies && !clearCache) return@setOnClickListener
+                if (!clearHistory && !clearCookies && !clearCache && !clearTabs) return@setOnClickListener
                 val parts = buildList {
                     if (clearHistory) add(getString(R.string.settings_clear_history))
                     if (clearCookies) add(getString(R.string.settings_clear_cookies))
                     if (clearCache) add(getString(R.string.settings_clear_cache))
+                    if (clearTabs) add(getString(R.string.settings_clear_tabs))
                 }.joinToString(" \u2022 ")
                 YueDialogs.showConfirm(
                     ctx = this@YueSettingsActivity,
@@ -1447,6 +1538,11 @@ class YueSettingsActivity : Activity() {
                             WebStorage.getInstance().deleteAllData()
                         }
                         if (clearCache) clearAppCache()
+                        if (clearTabs) {
+                            YuePrefsClient.saveTabs(this@YueSettingsActivity, emptyList(), emptyList(), 0)
+                            pendingCloseOpenTabs = true
+                            setResult(RESULT_OK, Intent().putExtra(EXTRA_CLOSE_OPEN_TABS, true))
+                        }
                         YueToast.show(this@YueSettingsActivity, getString(R.string.settings_data_cleared), YueToast.Kind.SUCCESS)
                         renderCurrentPage(scrollToTop = false)
                     }
@@ -2055,15 +2151,24 @@ class YueSettingsActivity : Activity() {
     }
 
     private fun startCardGroup(): LinearLayout {
+        val isGlass = YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = YueTheme.rounded(YueTheme.settingsCard(palette), 20f, this@YueSettingsActivity)
+            if (isGlass) {
+                val fill = YueTheme.withAlpha(YueTheme.settingsCard(palette), if (palette.isDark) 156 else 176)
+                background = YueTheme.rounded(fill, 20f, this@YueSettingsActivity)
+                if (Build.VERSION.SDK_INT >= 23) {
+                    foreground = HonorLiquidGlassCompat.rimDrawable(this@YueSettingsActivity, 20f)
+                }
+            } else {
+                background = YueTheme.rounded(YueTheme.settingsCard(palette), 20f, this@YueSettingsActivity)
+            }
             clipToOutline = true
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = YueTheme.dp(this@YueSettingsActivity, 10f)
+                bottomMargin = YueTheme.dp(this@YueSettingsActivity, if (isGlass) 12f else 10f)
             }
         }
     }
@@ -2461,6 +2566,8 @@ class YueSettingsActivity : Activity() {
 
         const val EXTRA_INITIAL_PAGE = "initial_page"
         const val EXTRA_OPEN_URL = "open_url"
+        const val EXTRA_CLOSE_OPEN_TABS = "close_open_tabs"
+        const val EXTRA_OPEN_TAB_COUNT = "open_tab_count"
         const val PAGE_KEY_APPEARANCE = "appearance"
         const val PAGE_KEY_NEW_TAB = "new_tab"
         const val PAGE_KEY_GESTURES = "gestures"
@@ -2474,10 +2581,13 @@ class YueSettingsActivity : Activity() {
         const val PAGE_KEY_DONATE = "donate"
         const val PAGE_KEY_ABOUT = "about"
 
-        fun createIntent(ctx: Context, initialPageKey: String? = null): Intent {
+        fun createIntent(ctx: Context, initialPageKey: String? = null, openTabCount: Int = -1): Intent {
             return Intent(ctx, YueSettingsActivity::class.java).apply {
                 if (!initialPageKey.isNullOrEmpty()) {
                     putExtra(EXTRA_INITIAL_PAGE, initialPageKey)
+                }
+                if (openTabCount >= 0) {
+                    putExtra(EXTRA_OPEN_TAB_COUNT, openTabCount)
                 }
             }
         }

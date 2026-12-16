@@ -234,7 +234,9 @@ class YueTabSwitcherView(
         val dock = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = YueTheme.rounded(dockFill, 26f, context, palette.divider, 0.85f)
+            if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, dockFill, palette.isDark, 26f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+                background = YueTheme.rounded(dockFill, 26f, context, palette.divider, 0.85f)
+            }
             elevation = YueTheme.dpF(context, 8f)
             val hp = YueTheme.dp(context, 7f)
             setPadding(hp, YueTheme.dp(context, 5f), hp, YueTheme.dp(context, 5f))

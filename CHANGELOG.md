@@ -1,5 +1,23 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.1`
+
+Ra mắt **Hệ thống Theme `.yth` & Kho giao diện**, hiệu ứng **Kính mờ (`Frosted Glass`)** toàn ứng dụng, nâng cấp bộ theme **Tịch Phong Cổ Phong**, hoàn thiện thanh công cụ trên cả 6 bố cục, tăng cường chống quảng cáo khi chạm và bổ sung tùy chọn đóng tab khi xóa dữ liệu duyệt web.
+
+- **Hệ thống Theme `.yth` & Kho giao diện:**
+  - Hỗ trợ gói giao diện `.yth` (cả JSON đơn lẫn ZIP Bundle kèm ảnh nền WebP), nhập/xuất tệp `.yth`, tạo theme trực tiếp trong app và đồng bộ cập nhật 1 chạm từ Kho giao diện (`Cloudflare Worker`).
+  - Đổi tên giao diện mặc định thành **`YueUI Theme`**; phân nhóm bộ sưu tập **`Tịch Phong`** với 8 theme Cổ Phong (`Xanh Cổ Phong`, `Thủy Mặc Sơn Thủy`, `Cung Đình Hoàng Kim`, `Đỏ Trầm`, `Tím Mộng Mơ`, `Zen`, `Tết Nguyên Đán`, `Tịch Phong Dark`), mỗi theme đều có ảnh nền `1080×2400 WebP` riêng đóng gói trong `.yth` và họa tiết vector Cổ Phong đồng bộ trên Cài đặt, Menu & Thanh công cụ.
+  - Bổ sung hiệu ứng **Kính mờ (`Frosted Glass`)** chuẩn Android SDK (`RenderNode` + `RenderEffect` + AGSL `REFRACTION_AGSL` / `HIGHLIGHT_AGSL` + `FLAG_BLUR_BEHIND`) trên cả **6 bố cục thanh công cụ**, **Trang chủ (NTP)**, **Menu công cụ**, **Cài đặt**, **Tab Switcher** và **Hộp thoại** (không ảnh hưởng hiệu năng lướt web).
+- **Giao diện, Bố cục & Cài đặt:**
+  - Mở **tự ẩn thanh công cụ khi vuốt** cho cả 6 bố cục (`Via`, `Chrome`, `Brave`, `Firefox`, `Vivaldi`, `Tịch Phong Zen`).
+  - Tái thiết Cài đặt Giao diện: thêm nút chuyển nhanh về **`YueUI Theme`**, ẩn `Màu nhấn` và `Chế độ giao diện` khi đang dùng theme tuỳ chỉnh để tránh nhầm lẫn.
+- **Bảo mật, Quyền riêng tư & Hệ sinh thái:**
+  - Gia cố Shields chống chuyển hướng quảng cáo kích hoạt đúng lúc chạm trên player (`tab.isVideoProtected()` + `ANTI_TAP_HIJACK_JS` vô hiệu hóa lớp phủ trong suốt).
+  - Thêm tùy chọn **"Các tab đang mở (N)"** (tự nhận biết số tab đang mở, mặc định bỏ tích) trong **Xóa dữ liệu duyệt web**.
+  - Ra mắt chuyên trang tài liệu SDK dành cho nhà phát triển (`Theme .yth` & `Extension .user.js`) tại `developers.html`.
+
+---
+
 ## `v1.1.0`
 
 Nâng cấp tải video YouTube chất lượng cao, chặn chuyển hướng quảng cáo ẩn trên trình phát phim, sửa lỗi tương thích web Cloudflare/player mã hóa và khắc phục triệt để các lỗi trắng màn hình.

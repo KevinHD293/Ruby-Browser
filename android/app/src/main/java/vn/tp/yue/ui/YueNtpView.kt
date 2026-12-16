@@ -81,15 +81,22 @@ class YueNtpView(
         val showSearch = YuePrefsClient.getBool(context, YuePrefsClient.KEY_NTP_SHOW_SEARCH, true)
         val showShortcuts = !incognito && YuePrefsClient.getBool(context, YuePrefsClient.KEY_NTP_SHOW_SHORTCUTS, true)
         val showTelemetry = YuePrefsClient.getBool(context, YuePrefsClient.KEY_NTP_SHOW_TELEMETRY, true)
-        val showHalo = YuePrefsClient.getBool(context, YuePrefsClient.KEY_NTP_SHOW_HALO, true)
+        val skin = if (incognito) null else YueThemeEngine.activeSkin(context)
+        val showHalo = YuePrefsClient.getBool(context, YuePrefsClient.KEY_NTP_SHOW_HALO, true) &&
+            (skin?.useLunarHalo != false)
 
-        if (showHalo) {
-            background = YueTheme.lunarSkyBackground(context, palette)
+        val usingCustomWp = YuePrefsClient.getString(context, YuePrefsClient.KEY_NTP_WALLPAPER, "").isNotEmpty()
+        val baseBg = if (showHalo) YueTheme.lunarSkyBackground(context, palette) else null
+        val pat = skin?.pattern.orEmpty()
+        if (pat.isNotEmpty()) {
+            background = YueThemePatternDrawable(context, palette, pat, skin?.patternAlpha ?: 36, baseBg)
+        } else if (baseBg != null) {
+            background = baseBg
         } else {
             setBackgroundColor(palette.bg)
         }
         loadWallpaperIfConfigured()
-        val hasWallpaper = wallpaperIv.visibility == View.VISIBLE
+        val hasWallpaper = wallpaperIv.visibility == View.VISIBLE && (usingCustomWp || (skin?.scrimAlpha ?: 0) > 0)
         val wpPrimary = if (hasWallpaper) 0xFFF8FAFC.toInt() else palette.textPrimary
         val wpSecondary = if (hasWallpaper) 0xFFDDE5EE.toInt() else palette.textSecondary
 
@@ -188,7 +195,9 @@ class YueNtpView(
             val searchPill = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = YueTheme.ripple(context, palette.surface, 26f, palette.isDark, palette.divider, 0.75f)
+                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 26f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+                    background = YueTheme.ripple(context, palette.surface, 26f, palette.isDark, palette.divider, 0.75f)
+                }
                 outlineProvider = object : android.view.ViewOutlineProvider() {
                     override fun getOutline(view: View, outline: android.graphics.Outline) {
                         outline.setRoundRect(0, 0, view.width, view.height, pillRadiusPx)
@@ -278,7 +287,9 @@ class YueNtpView(
             val telemetryCard = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = YueTheme.rounded(palette.surface, 20f, context, palette.divider, 0.6f)
+                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 20f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+                    background = YueTheme.rounded(palette.surface, 20f, context, palette.divider, 0.6f)
+                }
                 elevation = YueTheme.dpF(context, if (palette.isDark) 1f else 1.5f)
                 clipToOutline = true
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -344,7 +355,9 @@ class YueNtpView(
             scrimView.visibility = View.GONE
             return
         }
-        val path = YuePrefsClient.getString(context, YuePrefsClient.KEY_NTP_WALLPAPER, "")
+        val customPath = YuePrefsClient.getString(context, YuePrefsClient.KEY_NTP_WALLPAPER, "")
+        val skin = if (customPath.isEmpty()) YueThemeEngine.activeSkin(context) else null
+        val path = if (customPath.isNotEmpty()) customPath else skin?.ntpImagePath.orEmpty()
         val file = if (path.isNotEmpty()) File(path) else null
         if (file != null && file.isFile) {
             val mtime = file.lastModified()
@@ -360,7 +373,18 @@ class YueNtpView(
             if (bmp != null) {
                 wallpaperIv.setImageBitmap(bmp)
                 wallpaperIv.visibility = View.VISIBLE
-                scrimView.visibility = View.VISIBLE
+                if (customPath.isNotEmpty()) {
+                    scrimView.setBackgroundColor(0x55000000)
+                    scrimView.visibility = View.VISIBLE
+                } else {
+                    val sa = skin?.scrimAlpha ?: 0
+                    if (sa > 0) {
+                        scrimView.setBackgroundColor(YueTheme.withAlpha(0xFF000000.toInt(), sa))
+                        scrimView.visibility = View.VISIBLE
+                    } else {
+                        scrimView.visibility = View.GONE
+                    }
+                }
                 return
             }
         }

@@ -145,6 +145,8 @@ open class YueBrowserActivity : Activity() {
     private lateinit var eqDrawer: vn.tp.yue.media.YueFullscreenEqDrawer
     private lateinit var inlineVideoCapsule: LinearLayout
     private var inlineCapsuleDismissedKey = ""
+    private var inlineCapsuleVisibleUntilMs = 0L
+    private val hideInlineCapsuleRunnable = Runnable { refreshInlineVideoCapsule() }
     private var inlineSpeedIndex = 2
     private var inlineSleepMin = 0
     private val inlineSleepRunnable = Runnable {
@@ -397,6 +399,14 @@ open class YueBrowserActivity : Activity() {
                             fullscreenVideoContainer.updateSeekPreview(bmp)
                         } else {
                             bmp.recycle()
+                        }
+                    }
+                }
+
+                override fun onInlinePlayerTap(tab: TabManager.BrowserTab) {
+                    runOnUiThread {
+                        if (tab.id == tabManager.activeTab()?.id) {
+                            showInlineVideoCapsuleTemporarily()
                         }
                     }
                 }
@@ -1659,7 +1669,7 @@ open class YueBrowserActivity : Activity() {
                         ShieldsManager.isShieldsActiveFor(this@YueBrowserActivity, tab.url) && (
                         YueNative.nativeAdblockCheckRequest(reqUrl, tab.url, "document").isNotEmpty() ||
                             YueNative.nativeAdblockCheckRequest(reqUrl, tab.url, "popup").isNotEmpty() ||
-                            (tab.isVideoPlaying && view.hitTestResult?.type == WebView.HitTestResult.UNKNOWN_TYPE)
+                            ((tab.isVideoPlaying || tab.isVideoProtected()) && view.hitTestResult?.type == WebView.HitTestResult.UNKNOWN_TYPE)
                         )
                     if (isAdOrPlayerHijack) {
                         view.stopLoading()
@@ -1763,6 +1773,11 @@ open class YueBrowserActivity : Activity() {
                 tab.progress = 100
                 swipeRefresh.setRefreshing(false)
                 onPageNavigationFinished(tab, view, url)
+                if (ShieldsManager.isShieldsActiveFor(this@YueBrowserActivity, url) &&
+                    (url.startsWith("http://") || url.startsWith("https://"))
+                ) {
+                    view.evaluateJavascript(ANTI_TAP_HIJACK_JS, null)
+                }
                 if (forceZoomCache) view.evaluateJavascript(FORCE_ZOOM_JS, null)
                 if (tab.id == tabManager.activeTab()?.id) {
                     toolbarHost.resetScrollVisibility()
@@ -1947,7 +1962,7 @@ open class YueBrowserActivity : Activity() {
                     // Block invisible JS window.open() overlays on <video>/player taps (gambling/ad hijacks).
                     val isExplicitAnchor = hitType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
                         hitType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
-                    if (tab.isVideoPlaying || !isExplicitAnchor) {
+                    if ((tab.isVideoPlaying || tab.isVideoProtected()) || !isExplicitAnchor) {
                         if (hitAnchorUrl.isNullOrBlank() || !isPopupAuthUrl(hitAnchorUrl)) {
                             return false
                         }
@@ -2777,7 +2792,7 @@ open class YueBrowserActivity : Activity() {
 
     private fun openSettingsPage(pageKey: String?) {
         prepareForInternalActivity()
-        startActivityForResult(YueSettingsActivity.createIntent(this, pageKey), REQ_SETTINGS)
+        startActivityForResult(YueSettingsActivity.createIntent(this, pageKey, tabManager.tabs.size), REQ_SETTINGS)
     }
 
     private fun switchIncognitoWindow() {
@@ -2878,7 +2893,8 @@ open class YueBrowserActivity : Activity() {
 
     private fun computeEffectivePalette(): YueTheme.Palette {
         val active = if (::tabManager.isInitialized) tabManager.activeTab() else null
-        return if (!isIncognito && dynamicTabColorCache && active != null && !active.isNtp) {
+        val isLiquidGlass = !isIncognito && vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
+        return if (!isIncognito && !isLiquidGlass && dynamicTabColorCache && active != null && !active.isNtp) {
             YueTheme.forTabColor(basePalette, active.themeColor)
         } else {
             basePalette
@@ -2910,8 +2926,12 @@ open class YueBrowserActivity : Activity() {
         translateOptsBtn.background = YueTheme.ripple(this, Color.TRANSPARENT, 18f, palette.isDark)
         translateCloseBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CLOSE, palette.textSecondary, 17f))
         translateCloseBtn.background = YueTheme.ripple(this, Color.TRANSPARENT, 18f, palette.isDark)
-        findBar.background = YueTheme.rounded(palette.surface, 0f, this, palette.divider, 0.8f)
-        translateBar.background = YueTheme.rounded(palette.surface, 0f, this, palette.divider, 0.8f)
+        if (!vn.tp.yue.ui.HonorLiquidGlassCompat.applyGlassIfActive(this, findBar, palette.surface, palette.isDark, 0f, vn.tp.yue.ui.HonorLiquidGlassCompat.GlassStyle.FROST)) {
+            findBar.background = YueTheme.rounded(palette.surface, 0f, this, palette.divider, 0.8f)
+        }
+        if (!vn.tp.yue.ui.HonorLiquidGlassCompat.applyGlassIfActive(this, translateBar, palette.surface, palette.isDark, 0f, vn.tp.yue.ui.HonorLiquidGlassCompat.GlassStyle.FROST)) {
+            translateBar.background = YueTheme.rounded(palette.surface, 0f, this, palette.divider, 0.8f)
+        }
         findInput.setTextColor(palette.textPrimary)
         findInput.setHintTextColor(palette.textSecondary)
         findCountTv.setTextColor(palette.textSecondary)
@@ -3015,6 +3035,13 @@ open class YueBrowserActivity : Activity() {
             }
             REQ_SETTINGS -> {
                 val openUrl = data?.getStringExtra(YueSettingsActivity.EXTRA_OPEN_URL)
+                val closeOpenTabs = data?.getBooleanExtra(YueSettingsActivity.EXTRA_CLOSE_OPEN_TABS, false) == true
+                if (closeOpenTabs) {
+                    tabManager.closeAllTabs { onBeforeWebViewDestroy(it) }
+                    tabManager.createTab("yue://newtab", makeActive = true)
+                    refreshUi()
+                    persistTabsAsync()
+                }
                 val newLang = YueLocaleHelper.activeLanguageCode(this)
                 if (newLang != activeLanguageCode) {
                     recreate() // Recreate ONLY when app language actually changed!
@@ -3770,23 +3797,25 @@ open class YueBrowserActivity : Activity() {
         wv.evaluateJavascript("if(window.__yueFillLogin){window.__yueFillLogin($uJson,$pJson);}", null)
     }
 
-    private fun canAutoHideCurrentBars(): Boolean =
-        autoHideToolbarCache && currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
+    private fun canAutoHideCurrentBars(): Boolean = autoHideToolbarCache
 
     private fun syncBrowserFrameMargins(@Suppress("UNUSED_PARAMETER") animate: Boolean = false) {
         val lp = swipeRefresh.layoutParams as? FrameLayout.LayoutParams ?: return
         val topH = if (topChromeGroup.visibility == View.VISIBLE) topChromeGroup.height else 0
         val botH = if (toolbarHost.bottomSlot.visibility == View.VISIBLE) toolbarHost.bottomSlot.height else 0
         val isFloatingZen = currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
-        val wantBot = if (isFloatingZen) 0 else botH
+        val isGlass = !isIncognito && vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
+        val hiddenByScroll = toolbarHost.isScrollHidden()
+        val wantTop = if (isGlass || hiddenByScroll) 0 else topH
+        val wantBot = if (isFloatingZen || isGlass || hiddenByScroll) 0 else botH
 
         if (swipeRefresh.translationY != 0f) swipeRefresh.translationY = 0f
-        if (lp.topMargin != topH || lp.bottomMargin != wantBot) {
-            lp.topMargin = topH
+        if (lp.topMargin != wantTop || lp.bottomMargin != wantBot) {
+            lp.topMargin = wantTop
             lp.bottomMargin = wantBot
             swipeRefresh.layoutParams = lp
         }
-        ntpView.setContentPadding(0, if (isFloatingZen) botH else 0)
+        ntpView.setContentPadding(if (isGlass) topH else 0, if (isFloatingZen || isGlass) botH else 0)
         positionInlineVideoCapsule(topH, botH)
     }
 
@@ -3846,13 +3875,16 @@ open class YueBrowserActivity : Activity() {
         lateinit var speedTv: TextView
         lateinit var timerBtn: ImageView
 
-        fun pillIcon(path: String, descRes: Int, click: () -> Unit): ImageView = ImageView(this).apply {
+        fun pillIcon(path: String, descRes: Int, extendTimer: Boolean = true, click: () -> Unit): ImageView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageDrawable(YueIcons.stroke(this@YueBrowserActivity, path, Color.WHITE, 18f))
             background = YueTheme.ripple(this@YueBrowserActivity, Color.TRANSPARENT, 18f, true)
             contentDescription = getString(descRes)
             layoutParams = LinearLayout.LayoutParams(YueTheme.dp(this@YueBrowserActivity, 36f), YueTheme.dp(this@YueBrowserActivity, 36f))
-            setOnClickListener { click() }
+            setOnClickListener {
+                if (extendTimer) showInlineVideoCapsuleTemporarily()
+                click()
+            }
         }
 
         speedTv = YueTheme.text(this, "1x", 12f, Color.WHITE, medium = true).apply {
@@ -3861,6 +3893,7 @@ open class YueBrowserActivity : Activity() {
             background = YueTheme.ripple(this@YueBrowserActivity, Color.TRANSPARENT, 18f, true)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, YueTheme.dp(this@YueBrowserActivity, 36f))
             setOnClickListener {
+                showInlineVideoCapsuleTemporarily()
                 inlineSpeedIndex = (inlineSpeedIndex + 1) % speeds.size
                 val rate = speeds[inlineSpeedIndex]
                 text = speedText(rate)
@@ -3886,9 +3919,11 @@ open class YueBrowserActivity : Activity() {
         }
         val eqBtn = pillIcon(YueIcons.SLIDERS, R.string.fs_ctrl_eq) { openEqDrawerFromVideo() }
         val dlBtn = pillIcon(YueIcons.DOWNLOAD, R.string.fs_ctrl_download) { onOpenMediaSniffer() }
-        val closeBtn = pillIcon(YueIcons.CLOSE, R.string.close) {
+        val closeBtn = pillIcon(YueIcons.CLOSE, R.string.close, extendTimer = false) {
             val t = tabManager.activeTab()
             inlineCapsuleDismissedKey = if (t != null) "${t.id}:${t.url}" else ""
+            inlineCapsuleVisibleUntilMs = 0L
+            inlineVideoCapsule.removeCallbacks(hideInlineCapsuleRunnable)
             inlineVideoCapsule.visibility = View.GONE
         }
 
@@ -3909,12 +3944,25 @@ open class YueBrowserActivity : Activity() {
         }
     }
 
+    private fun showInlineVideoCapsuleTemporarily() {
+        if (!::inlineVideoCapsule.isInitialized) return
+        val tab = tabManager.activeTab() ?: return
+        if (tab.isNtp || activeCustomView != null || !(tab.isVideoPlaying || tab.isVideoProtected())) return
+        inlineCapsuleDismissedKey = ""
+        inlineCapsuleVisibleUntilMs = android.os.SystemClock.uptimeMillis() + 4_000L
+        inlineVideoCapsule.removeCallbacks(hideInlineCapsuleRunnable)
+        inlineVideoCapsule.postDelayed(hideInlineCapsuleRunnable, 4_050L)
+        refreshInlineVideoCapsule()
+    }
+
     private fun refreshInlineVideoCapsule() {
         if (!::inlineVideoCapsule.isInitialized) return
         val tab = tabManager.activeTab()
         val key = if (tab != null) "${tab.id}:${tab.url}" else ""
+        val withinTapWindow = android.os.SystemClock.uptimeMillis() < inlineCapsuleVisibleUntilMs
         val show = tab != null && !tab.isNtp && activeCustomView == null &&
             (tab.isVideoPlaying || tab.isVideoProtected()) &&
+            withinTapWindow &&
             inlineCapsuleDismissedKey != key
         inlineVideoCapsule.visibility = if (show) View.VISIBLE else View.GONE
         if (show) positionInlineVideoCapsule()
@@ -4829,6 +4877,47 @@ open class YueBrowserActivity : Activity() {
     }
 
     companion object {
+        private const val ANTI_TAP_HIJACK_JS = """(function(){
+if(window.__yueAntiTapHijack)return;window.__yueAntiTapHijack=true;
+function isTransparentOverlay(el){
+  if(!el||el===document.body||el===document.documentElement)return false;
+  var st=getComputedStyle(el);
+  if(st.pointerEvents==='none'||st.display==='none'||st.visibility==='hidden')return false;
+  var pos=st.position;
+  if(pos!=='fixed'&&pos!=='absolute')return false;
+  var r=el.getBoundingClientRect();
+  if(r.width<window.innerWidth*0.45&&r.height<window.innerHeight*0.35)return false;
+  var op=parseFloat(st.opacity);
+  var bg=st.backgroundColor||'';
+  var invisibleBg=(op===0)||(bg==='transparent'||bg==='rgba(0, 0, 0, 0)');
+  if(!invisibleBg)return false;
+  if(el.tagName==='A'&&el.href){
+    try{if(new URL(el.href,location.href).hostname!==location.hostname)return true;}catch(_){}
+  }
+  return !el.innerText.trim()&&el.querySelectorAll('video,canvas,input,button').length===0;
+}
+function sweep(){
+  try{
+    var list=document.querySelectorAll('a[href],div[onclick],span[onclick]');
+    for(var i=0;i<list.length;i++){
+      if(isTransparentOverlay(list[i]))list[i].style.setProperty('pointer-events','none','important');
+    }
+  }catch(_){}
+}
+document.addEventListener('click',function(e){
+  var t=e.target;
+  while(t&&t!==document.body){
+    if(isTransparentOverlay(t)){
+      t.style.setProperty('pointer-events','none','important');
+      e.preventDefault();e.stopImmediatePropagation();return;
+    }
+    t=t.parentElement;
+  }
+},true);
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sweep,{once:true});else sweep();
+setTimeout(sweep,1200);
+})();"""
+
         /** Re-enables pinch zoom on pages whose viewport meta forbids it (accessibility). */
         private const val FORCE_ZOOM_JS = "(function(){var ms=document.querySelectorAll('meta[name=viewport]');" +
             "for(var i=0;i<ms.length;i++){var c=(ms[i].getAttribute('content')||'')" +
