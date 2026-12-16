@@ -577,14 +577,14 @@ const THEME_RAW_BASE = "https://raw.githubusercontent.com/doccosau/Yue-Browser/m
 const THEME_SEEDS = [
   {
     id: "honor-liquid-glass",
-    name: "Honor Liquid Glass",
+    name: "Frosted Glass",
     author: "Yue Browser Official Team",
-    version: "1.0.2",
+    version: "1.0.3",
     category: "honor",
     isDark: false,
     honorLiquidGlass: true,
     useBaseUiColors: true,
-    description: "Real MagicOS Honor Liquid Glass material on toolbar, omnibox pill, and sheets with hardware blur.",
+    description: "Refractive frosted glass material on toolbars, home cards, menus, and settings.",
     colors: { bg: "#F2F6FA", toolbarBg: "#CCFFFFFF", surface: "#D9FFFFFF", pillBg: "#B3E8F0F8", divider: "#260F172A", textPrimary: "#0F172A", textSecondary: "#475569", accent: "#0EA5E9", accentSoft: "#240EA5E9", danger: "#DC2626" },
     effects: { honorLiquidGlass: true, toolbarAlpha: 204, blurRadius: 36, pillRadiusDp: 22 },
     ntp: { useLunarHalo: true, pattern: "prism-sheen", patternAlpha: 32, scrimAlpha: 0 }
