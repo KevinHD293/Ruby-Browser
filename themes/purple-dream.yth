@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "purple-dream",
+  "name": "Tím Mộng Mơ",
+  "author": "Yue Browser Official Team",
+  "version": "1.0.0",
+  "description": "Nhạc Quán Purple Dream — tím tử đinh hương nhẹ nhàng, dịu mắt.",
+  "isDark": false,
+  "colors": {
+    "bg": "#FAF5FF",
+    "toolbarBg": "#FFFFFF",
+    "surface": "#FFFFFF",
+    "pillBg": "#F3E8FF",
+    "divider": "#E9D5FF",
+    "textPrimary": "#3B0764",
+    "textSecondary": "#7C3AED",
+    "accent": "#8B5CF6",
+    "accentSoft": "#248B5CF6",
+    "danger": "#DC2626"
+  },
+  "effects": {
+    "honorLiquidGlass": false,
+    "toolbarAlpha": 255,
+    "blurRadius": 0,
+    "pillRadiusDp": 20
+  },
+  "ntp": {
+    "useLunarHalo": true,
+    "pattern": "starlight-mist",
+    "patternAlpha": 42,
+    "scrimAlpha": 0
+  }
+}

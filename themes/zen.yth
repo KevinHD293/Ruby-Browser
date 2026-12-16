@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "zen",
+  "name": "Zen",
+  "author": "Yue Browser Official Team",
+  "version": "1.0.0",
+  "description": "Nhạc Quán Zen — tối giản sắc đá tự nhiên, tĩnh lặng tập trung.",
+  "isDark": false,
+  "colors": {
+    "bg": "#FAFAF9",
+    "toolbarBg": "#FFFFFF",
+    "surface": "#FFFFFF",
+    "pillBg": "#F5F5F4",
+    "divider": "#E7E5E4",
+    "textPrimary": "#1C1917",
+    "textSecondary": "#78716C",
+    "accent": "#525252",
+    "accentSoft": "#1F525252",
+    "danger": "#DC2626"
+  },
+  "effects": {
+    "honorLiquidGlass": false,
+    "toolbarAlpha": 255,
+    "blurRadius": 0,
+    "pillRadiusDp": 18
+  },
+  "ntp": {
+    "useLunarHalo": true,
+    "pattern": "zen-ripple",
+    "patternAlpha": 34,
+    "scrimAlpha": 0
+  }
+}

@@ -3,6 +3,7 @@
  *
  * Endpoints:
  *   GET /extensions.json  - Auto-synced community & curated .user.js catalog (60+ high-utility scripts)
+ *   GET /themes.json      - Official & community .yth theme catalog (Nhac Quan + Honor Liquid Glass)
  *   GET /ota              - Cached latest release JSON proxy for Yue Browser (15 min TTL)
  *   GET /health           - Worker status & catalog freshness
  *   GET /shields/hotfix.txt - Small "Yue Hotfix" filter list, changed between app releases
@@ -14,6 +15,7 @@ import HOTFIX_DEFAULT from "../rules/hotfix.txt";
 import SNIFF_DEFAULT from "../rules/sniff-rules.json";
 
 const CATALOG_KV_KEY = "yue:extensions:catalog:v2";
+const THEMES_KV_KEY = "yue:themes:catalog:v2";
 const RULES_KV = { hotfix: "yue:rules:hotfix:v1", sniff: "yue:rules:sniff:v1" };
 const OTA_CACHE_PREFIX = "yue:ota:v1:";
 const GITHUB_HEADERS = {
@@ -153,6 +155,21 @@ export default {
           catalog = previous;
         } else {
           catalog = fresh;
+        }
+      }
+      return corsJson(catalog, 200, 3600);
+    }
+
+    if (url.pathname === "/themes.json") {
+      const wantsRefresh = url.searchParams.get("refresh") === "1";
+      if (wantsRefresh && !isAdmin(env, url)) {
+        return corsJson({ error: "Forbidden" }, 403);
+      }
+      let catalog = wantsRefresh ? null : await readThemesCatalog(env, request);
+      if (!catalog) {
+        catalog = await syncThemesCatalog();
+        if (catalog.items.length > 0) {
+          ctx.waitUntil(persistThemesCatalog(env, request, catalog));
         }
       }
       return corsJson(catalog, 200, 3600);
@@ -554,4 +571,185 @@ function corsJson(data, status = 200, maxAgeSec = 0) {
       "Cache-Control": maxAgeSec > 0 ? `public, max-age=${maxAgeSec}` : "no-store"
     }
   });
+}
+
+const THEME_RAW_BASE = "https://raw.githubusercontent.com/doccosau/Yue-Browser/main/themes/";
+const THEME_SEEDS = [
+  {
+    id: "honor-liquid-glass",
+    name: "Honor Liquid Glass",
+    author: "Yue Browser Official Team",
+    version: "1.0.0",
+    category: "honor",
+    isDark: false,
+    honorLiquidGlass: true,
+    description: "Real MagicOS Honor Liquid Glass material on toolbar, omnibox pill, and sheets with hardware blur.",
+    colors: { bg: "#F2F6FA", toolbarBg: "#CCFFFFFF", surface: "#D9FFFFFF", pillBg: "#B3E8F0F8", divider: "#260F172A", textPrimary: "#0F172A", textSecondary: "#475569", accent: "#0EA5E9", accentSoft: "#240EA5E9", danger: "#DC2626" },
+    effects: { honorLiquidGlass: true, toolbarAlpha: 204, blurRadius: 36, pillRadiusDp: 22 },
+    ntp: { useLunarHalo: true, pattern: "prism-sheen", patternAlpha: 32, scrimAlpha: 0 }
+  },
+  {
+    id: "jade-classic",
+    name: "Xanh Cổ Phong",
+    author: "Yue Browser Official Team",
+    version: "1.0.1",
+    category: "nhacquan",
+    isDark: false,
+    description: "Nhạc Quán Jade Classic — thanh nhã sắc ngọc lục bảo trên nền bạch ngọc.",
+    colors: { bg: "#ECFDF5", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#D1FAE5", divider: "#A7F3D0", textPrimary: "#022C22", textSecondary: "#047857", accent: "#059669", accentSoft: "#1F059669", danger: "#DC2626" },
+    ntp: { useLunarHalo: true, pattern: "jade-cloud", patternAlpha: 40, scrimAlpha: 0 }
+  },
+  {
+    id: "ink-wash",
+    name: "Thủy Mặc Sơn Thủy",
+    author: "Yue Browser Official Team",
+    version: "1.0.1",
+    category: "nhacquan",
+    isDark: false,
+    description: "Nhạc Quán Ink Wash — giấy tuyên chỉ ấm áp cùng nét mực thủy mặc trầm tĩnh.",
+    colors: { bg: "#F8F5F0", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#EFECE6", divider: "#DDD6CC", textPrimary: "#2C353D", textSecondary: "#50616D", accent: "#68B0AB", accentSoft: "#2468B0AB", danger: "#C93756" },
+    ntp: { useLunarHalo: true, pattern: "ink-mountain", patternAlpha: 42, scrimAlpha: 0 }
+  },
+  {
+    id: "imperial-gold",
+    name: "Cung Đình Hoàng Kim",
+    author: "Yue Browser Official Team",
+    version: "1.0.1",
+    category: "nhacquan",
+    isDark: true,
+    description: "Nhạc Quán Imperial Gold — huyền đêm cung đình điểm xuyết vàng kim cổ điển.",
+    colors: { bg: "#161823", toolbarBg: "#1F2133", surface: "#1F2133", pillBg: "#2A2D42", divider: "#363A54", textPrimary: "#F8FAFC", textSecondary: "#CBD5E1", accent: "#EACD76", accentSoft: "#29EACD76", danger: "#F87171" },
+    ntp: { useLunarHalo: true, pattern: "imperial-frame", patternAlpha: 48, scrimAlpha: 0 }
+  },
+  {
+    id: "deep-red",
+    name: "Đỏ Trầm",
+    author: "Yue Browser Official Team",
+    version: "1.0.0",
+    category: "nhacquan",
+    isDark: false,
+    description: "Nhạc Quán Deep Red — sắc chu sa trang nhã trên nền lụa sáng.",
+    colors: { bg: "#FEF2F2", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#FEE2E2", divider: "#FECACA", textPrimary: "#450A0A", textSecondary: "#991B1B", accent: "#DC2626", accentSoft: "#1FDC2626", danger: "#B91C1C" },
+    ntp: { useLunarHalo: true, pattern: "crimson-seal", patternAlpha: 36, scrimAlpha: 0 }
+  },
+  {
+    id: "purple-dream",
+    name: "Tím Mộng Mơ",
+    author: "Yue Browser Official Team",
+    version: "1.0.0",
+    category: "nhacquan",
+    isDark: false,
+    description: "Nhạc Quán Purple Dream — tím tử đinh hương nhẹ nhàng, dịu mắt.",
+    colors: { bg: "#FAF5FF", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#F3E8FF", divider: "#E9D5FF", textPrimary: "#3B0764", textSecondary: "#7C3AED", accent: "#8B5CF6", accentSoft: "#248B5CF6", danger: "#DC2626" },
+    ntp: { useLunarHalo: true, pattern: "starlight-mist", patternAlpha: 42, scrimAlpha: 0 }
+  },
+  {
+    id: "zen",
+    name: "Zen",
+    author: "Yue Browser Official Team",
+    version: "1.0.0",
+    category: "nhacquan",
+    isDark: false,
+    description: "Nhạc Quán Zen — tối giản sắc đá tự nhiên, tĩnh lặng tập trung.",
+    colors: { bg: "#FAFAF9", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#F5F5F4", divider: "#E7E5E4", textPrimary: "#1C1917", textSecondary: "#78716C", accent: "#525252", accentSoft: "#1F525252", danger: "#DC2626" },
+    ntp: { useLunarHalo: true, pattern: "zen-ripple", patternAlpha: 34, scrimAlpha: 0 }
+  },
+  {
+    id: "tet-holiday",
+    name: "Tết Nguyên Đán",
+    author: "Yue Browser Official Team",
+    version: "1.0.1",
+    category: "nhacquan",
+    isDark: false,
+    description: "Nhạc Quán Tết Nguyên Đán — đỏ thắm mai vàng rực rỡ không khí xuân.",
+    colors: { bg: "#FFFBEB", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#FEF3C7", divider: "#FDE68A", textPrimary: "#450A0A", textSecondary: "#7F1D1D", accent: "#991B1B", accentSoft: "#1F991B1B", danger: "#DC2626" },
+    ntp: { useLunarHalo: true, pattern: "tet-blossom", patternAlpha: 46, scrimAlpha: 0 }
+  },
+  {
+    id: "tich-phong-dark",
+    name: "Tịch Phong Dark",
+    author: "Yue Browser Official Team",
+    version: "1.0.0",
+    category: "nhacquan",
+    isDark: true,
+    description: "Nhạc Quán Dark — đêm sâu ngọc lam dịu mắt cho đọc truyện và lướt web ban đêm.",
+    colors: { bg: "#0F172A", toolbarBg: "#1E293B", surface: "#1E293B", pillBg: "#273549", divider: "#334155", textPrimary: "#F1F5F9", textSecondary: "#94A3B8", accent: "#14B8A6", accentSoft: "#2914B8A6", danger: "#F87171" },
+    ntp: { useLunarHalo: true, pattern: "lunar-orbit", patternAlpha: 42, scrimAlpha: 0 }
+  }
+];
+
+async function readThemesCatalog(env, request) {
+  if (env.EXTENSIONS_KV) {
+    try {
+      const raw = await env.EXTENSIONS_KV.get(THEMES_KV_KEY, "json");
+      if (raw && Array.isArray(raw.items) && raw.items.length > 0) return raw;
+    } catch (_) {}
+  }
+  try {
+    const cache = caches.default;
+    const hit = await cache.match(new Request(new URL("/themes.json", request.url).toString()));
+    if (hit) {
+      const parsed = await hit.json();
+      if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) return parsed;
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function persistThemesCatalog(env, request, catalog) {
+  if (env.EXTENSIONS_KV) {
+    try {
+      await env.EXTENSIONS_KV.put(THEMES_KV_KEY, JSON.stringify(catalog), { expirationTtl: 6 * 3600 });
+    } catch (_) {}
+  }
+  try {
+    const cache = caches.default;
+    await cache.put(new Request(new URL("/themes.json", request.url).toString()), corsJson(catalog, 200, 3600));
+  } catch (_) {}
+}
+
+async function syncThemesCatalog() {
+  const items = await Promise.all(THEME_SEEDS.map(async (seed) => {
+    const downloadUrl = `${THEME_RAW_BASE}${seed.id}.yth`;
+    try {
+      const res = await fetch(downloadUrl, { headers: { "User-Agent": GITHUB_HEADERS["User-Agent"] } });
+      if (res.ok) {
+        const parsed = await res.json();
+        return {
+          ...seed,
+          name: parsed.name || seed.name,
+          author: parsed.author || seed.author,
+          version: parsed.version || seed.version,
+          isDark: typeof parsed.isDark === "boolean" ? parsed.isDark : seed.isDark,
+          description: parsed.description || seed.description,
+          colors: parsed.colors || seed.colors,
+          effects: parsed.effects || seed.effects || {},
+          downloadUrl,
+          payload: parsed
+        };
+      }
+    } catch (_) {}
+    return {
+      ...seed,
+      downloadUrl,
+      payload: {
+        schemaVersion: 1,
+        id: seed.id,
+        name: seed.name,
+        author: seed.author,
+        version: seed.version,
+        description: seed.description,
+        isDark: seed.isDark,
+        colors: seed.colors,
+        effects: seed.effects || { honorLiquidGlass: !!seed.honorLiquidGlass, toolbarAlpha: 255, blurRadius: 0, pillRadiusDp: 20 },
+        ntp: seed.ntp || { useLunarHalo: true, scrimAlpha: 0 }
+      }
+    };
+  }));
+  return {
+    schema: 1,
+    updatedAt: new Date().toISOString(),
+    count: items.length,
+    items
+  };
 }

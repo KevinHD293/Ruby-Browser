@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "tich-phong-dark",
+  "name": "Tịch Phong Dark",
+  "author": "Yue Browser Official Team",
+  "version": "1.0.0",
+  "description": "Nhạc Quán Dark — đêm sâu ngọc lam dịu mắt cho đọc truyện và lướt web ban đêm.",
+  "isDark": true,
+  "colors": {
+    "bg": "#0F172A",
+    "toolbarBg": "#1E293B",
+    "surface": "#1E293B",
+    "pillBg": "#273549",
+    "divider": "#334155",
+    "textPrimary": "#F1F5F9",
+    "textSecondary": "#94A3B8",
+    "accent": "#14B8A6",
+    "accentSoft": "#2914B8A6",
+    "danger": "#F87171"
+  },
+  "effects": {
+    "honorLiquidGlass": false,
+    "toolbarAlpha": 255,
+    "blurRadius": 0,
+    "pillRadiusDp": 20
+  },
+  "ntp": {
+    "useLunarHalo": true,
+    "pattern": "lunar-orbit",
+    "patternAlpha": 42,
+    "scrimAlpha": 0
+  }
+}

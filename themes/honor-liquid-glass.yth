@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "honor-liquid-glass",
+  "name": "Honor Liquid Glass",
+  "author": "Yue Browser Official Team",
+  "version": "1.0.0",
+  "description": "Real MagicOS Honor Liquid Glass material on toolbar, omnibox pill, and sheets with hardware blur.",
+  "isDark": false,
+  "colors": {
+    "bg": "#F2F6FA",
+    "toolbarBg": "#CCFFFFFF",
+    "surface": "#D9FFFFFF",
+    "pillBg": "#B3E8F0F8",
+    "divider": "#260F172A",
+    "textPrimary": "#0F172A",
+    "textSecondary": "#475569",
+    "accent": "#0EA5E9",
+    "accentSoft": "#240EA5E9",
+    "danger": "#DC2626"
+  },
+  "effects": {
+    "honorLiquidGlass": true,
+    "toolbarAlpha": 204,
+    "blurRadius": 36,
+    "pillRadiusDp": 22
+  },
+  "ntp": {
+    "useLunarHalo": true,
+    "pattern": "prism-sheen",
+    "patternAlpha": 32,
+    "scrimAlpha": 0
+  }
+}
