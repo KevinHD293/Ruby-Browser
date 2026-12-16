@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Yue Voice — Đọc truyện và báo
 // @namespace    https://doccosau.github.io/Yue-Browser/
-// @version      1.4.0
+// @version      1.4.1
 // @description  Đọc to truyện chữ và bài báo trên mọi trang web. Giọng Microsoft Edge miễn phí (Hoài My, Nam Minh và hàng trăm giọng khác, cần mạng) hoặc giọng có sẵn trên máy. Tự sang chương mới, hẹn giờ tắt, tô sáng đoạn và từng từ đang đọc.
 // @author       Yue Browser Official Team
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABpUlEQVR42u3d0VFCMRBGYcnQhEVIYfIilfhkYzZhGdiAM1yEZP/cfOeZgd092SyBMBze3j+uLyijKQEBBIAAAkAAASCAABBAAAggAAQQAAIIAAEEgAAC0IfjTMF+f31ufuzpfJkip0PytZR7Cj6rkEgBzyx8uogoAT0LnyoiQsDIwqeJaCsXP+H128rJJ8RRsgU9kvCWLaP3808t4D/FeaQoo18vWkD1QSrxIBf5UUSv5BMPY8M6YMvqG1mglHjaisUfMcxjBCQWP0lC+Qyo3pd3fRK+tXpShuKtOHp2wVTfB2yU/vNHgV9T422rr/7qLmiJya40D1rF6p94e1vjJLwSbYU2T45PB+ytA/a6//fK75je3hXv60/ny7CFZAtaaQjPsj2NjLPtObkZ4msVwadKqIi/Va2cNAlV8RvCq52EQQABIIAAEEAACCCAABBAAAggACXEX85NvlirAwgAAWaAmRHRAffeepvtBxq94m8VScz+A41nxt9GJzH79fRnx3/wV4beBREAAggAAQSAAAJAAAEggAAQQAAIIAAEEAACCEAffgFNXZ5Ngy12ZwAAAABJRU5ErkJggg==
@@ -186,7 +186,14 @@
     var chunks = [];
     var skipJunk = getSkipJunk();
 
+    var isEdge = edgeActive();
     var targetLen = chunkTargetLen();
+    function pushText(txt, el) {
+      // Keep the opening Edge chunk short (~180 chars) so cold starts speak 2-3x faster,
+      // while subsequent chunks use the longer 600-char target to minimise HTTP roundtrips.
+      var segs = splitSentences(txt, (isEdge && chunks.length === 0) ? 180 : targetLen);
+      for (var s = 0; s < segs.length; s++) chunks.push({ text: segs[s], el: el });
+    }
 
     if (blocks.length >= 3) {
       for (var i = 0; i < blocks.length; i++) {
@@ -194,8 +201,7 @@
         if (!isVisible(b) || b.closest('nav, footer, .comment, .comments, .related, .ads, [class*="ad-"]')) continue;
         var txt = (b.innerText || '').trim();
         if (txt.length < 4 || (skipJunk && JUNK_LINE_RE.test(txt))) continue;
-        var segs = splitSentences(txt, targetLen);
-        for (var s = 0; s < segs.length; s++) chunks.push({ text: segs[s], el: b });
+        pushText(txt, b);
       }
     }
     if (chunks.length < 2) {
@@ -203,8 +209,7 @@
       for (var l = 0; l < lines.length; l++) {
         var line = lines[l].trim();
         if (line.length < 4 || (skipJunk && JUNK_LINE_RE.test(line))) continue;
-        var lSegs = splitSentences(line, targetLen);
-        for (var ls = 0; ls < lSegs.length; ls++) chunks.push({ text: lSegs[ls], el: root });
+        pushText(line, root);
       }
     }
     return chunks;
@@ -418,9 +423,11 @@
       publishSession();
     };
     GM_tts.speak(chunk.text, o);
-    // Synthesise the next paragraph while this one plays.
-    var next = state.chunks[idx + 1];
-    if (next) GM_tts.prefetch(next.text, edgeOpts(edgeVoiceFor(next.text)));
+    // Synthesise the next two paragraphs in parallel while this one plays.
+    for (var p = 1; p <= 2; p++) {
+      var next = state.chunks[idx + p];
+      if (next) GM_tts.prefetch(next.text, edgeOpts(edgeVoiceFor(next.text)));
+    }
   }
 
   function speakChunk(idx, callbacks) {
@@ -1340,6 +1347,17 @@
   applyPalette();
   readable = findContentRoot();
   updateFab();
+
+  // Warm the Edge TTS clip cache in the background on novel pages so Play starts instantly.
+  if (readable && readable.isNovel && edgeActive() && edgeSupported()) {
+    setTimeout(function () {
+      if (state.playing) return;
+      var initial = extractChunks(readable);
+      for (var i = 0; i < Math.min(2, initial.length); i++) {
+        GM_tts.prefetch(initial[i].text, edgeOpts(edgeVoiceFor(initial[i].text)));
+      }
+    }, 250);
+  }
 
   window.addEventListener('pagehide', function () {
     GM_tts.stop();
