@@ -117,13 +117,20 @@ object YueDialogs {
             orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
-            background = YueTheme.rounded(
-                cardBg,
-                24f,
-                ctx,
-                if (pal.isDark) pal.divider else 0,
-                if (pal.isDark) 0.9f else 0f
-            )
+            val isGlass = YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true
+            val effBg = if (isGlass) YueTheme.withAlpha(cardBg, 236) else cardBg
+            val appliedGlass = (ctx as? android.app.Activity)?.let { act ->
+                HonorLiquidGlassCompat.applyDialogCardGlass(act, this, cardBg, pal.isDark, 24f)
+            } == true
+            if (!appliedGlass) {
+                background = YueTheme.rounded(
+                    cardBg,
+                    24f,
+                    ctx,
+                    if (pal.isDark) pal.divider else 0,
+                    if (pal.isDark) 0.9f else 0f
+                )
+            }
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: android.graphics.Outline) {
@@ -295,6 +302,7 @@ object YueDialogs {
             if (containsEditText(body)) {
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true, 22)
         }
         dialog.show()
         return dialog

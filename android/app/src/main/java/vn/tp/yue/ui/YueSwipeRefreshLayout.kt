@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.RenderNode
+import android.os.Build
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
@@ -15,7 +17,7 @@ import kotlin.math.abs
  * - Properly handles ACTION_DOWN & mid-drag cancellation (never freezes spinner!)
  * - Respects nested scroll state via `canStartRefresh` lambda
  */
-class YueSwipeRefreshLayout(context: Context) : FrameLayout(context) {
+class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackdropSource {
 
     var canStartRefresh: () -> Boolean = { true }
     var onRefreshListener: (() -> Unit)? = null
@@ -44,6 +46,11 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context) {
         strokeCap = Paint.Cap.ROUND
     }
     private val arcRect = RectF()
+    private val sourceNode: RenderNode? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) RenderNode("yue-glass-source") else null
+
+    override fun getGlassSourceNode(): RenderNode? =
+        if (sourceNode != null && sourceNode.hasDisplayList()) sourceNode else null
 
     init {
         setWillNotDraw(false)
@@ -151,8 +158,35 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context) {
         }
     }
 
+    private fun hasVisibleWebView(v: android.view.View, depth: Int = 0): Boolean {
+        if (v.visibility != android.view.View.VISIBLE) return false
+        if (v is android.webkit.WebView) return true
+        if (depth >= 4 || v !is android.view.ViewGroup) return false
+        for (i in 0 until v.childCount) {
+            if (hasVisibleWebView(v.getChildAt(i), depth + 1)) return true
+        }
+        return false
+    }
+
     override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
+        val useGlassSource = sourceNode != null &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            canvas.isHardwareAccelerated &&
+            YueThemeEngine.activeSkin(context)?.honorLiquidGlass == true &&
+            width > 0 && height > 0 &&
+            !hasVisibleWebView(this)
+        if (useGlassSource && sourceNode != null) {
+            sourceNode.setPosition(0, 0, width, height)
+            val rec = sourceNode.beginRecording(width, height)
+            try {
+                super.dispatchDraw(rec)
+            } finally {
+                sourceNode.endRecording()
+            }
+            canvas.drawRenderNode(sourceNode)
+        } else {
+            super.dispatchDraw(canvas)
+        }
         if (offsetPx <= 1f && !refreshing) return
         val cx = width * 0.5f
         val cy = offsetPx - discRadius + YueTheme.dpF(context, 12f)

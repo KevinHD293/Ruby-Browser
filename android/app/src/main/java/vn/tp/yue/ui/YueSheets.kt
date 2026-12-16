@@ -109,13 +109,23 @@ object YueSheets {
             orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
-            background = YueTheme.rounded(
-                cardBg,
-                24f,
-                act,
-                if (palette.isDark) palette.divider else 0,
-                if (palette.isDark) 0.8f else 0f
-            )
+            val skin = YueThemeEngine.activeSkin(act)
+            val isGlass = skin?.honorLiquidGlass == true
+            if (!HonorLiquidGlassCompat.applyDialogCardGlass(act, this, cardBg, palette.isDark, 24f)) {
+                val base = YueTheme.rounded(
+                    cardBg,
+                    24f,
+                    act,
+                    if (palette.isDark) palette.divider else 0,
+                    if (palette.isDark) 0.8f else 0f
+                )
+                val pat = skin?.pattern.orEmpty()
+                background = if (pat.isNotEmpty()) {
+                    YueThemePatternDrawable(act, palette, pat, ((skin?.patternAlpha ?: 36) * 0.55f).toInt().coerceIn(10, 26), base)
+                } else {
+                    base
+                }
+            }
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: android.graphics.Outline) {
@@ -169,6 +179,7 @@ object YueSheets {
             setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(act)?.honorLiquidGlass == true, 32)
         }
         dialog.show()
         return dialog
@@ -183,11 +194,16 @@ object YueSheets {
         }
         var dialog: Dialog? = null
 
+        val isGlassMenu = YueThemeEngine.activeSkin(act)?.honorLiquidGlass == true
         val enabledScripts = YuePrefsClient.loadUserscripts(act).filter { it.enabled }
         if (enabledScripts.isNotEmpty()) {
             val extBox = LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
-                background = YueTheme.rounded(palette.pillBg, 18f, act)
+                background = if (isGlassMenu) {
+                    HonorLiquidGlassCompat.glassButtonDrawable(act, 18f, palette.isDark)
+                } else {
+                    YueTheme.rounded(palette.pillBg, 18f, act)
+                }
                 setPadding(YueTheme.dp(act, 10f), YueTheme.dp(act, 8f), YueTheme.dp(act, 10f), YueTheme.dp(act, 8f))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -332,7 +348,11 @@ object YueSheets {
         val quickStrip = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = YueTheme.rounded(palette.pillBg, 18f, act)
+            background = if (isGlassMenu) {
+                HonorLiquidGlassCompat.glassButtonDrawable(act, 18f, palette.isDark)
+            } else {
+                YueTheme.rounded(palette.pillBg, 18f, act)
+            }
             setPadding(YueTheme.dp(act, 4f), YueTheme.dp(act, 3f), YueTheme.dp(act, 4f), YueTheme.dp(act, 3f))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = YueTheme.dp(act, 10f)
@@ -435,7 +455,14 @@ object YueSheets {
                             val tileBox = ImageView(act).apply {
                                 scaleType = ImageView.ScaleType.CENTER
                                 setImageDrawable(YueIcons.stroke(act, t.icon, icTint, iconDp))
-                                background = YueTheme.rounded(icBg, 15f, act)
+                                background = if (isGlassMenu && !t.active) {
+                                    HonorLiquidGlassCompat.glassButtonDrawable(act, 15f, palette.isDark)
+                                } else {
+                                    YueTheme.rounded(icBg, 15f, act)
+                                }
+                                if (isGlassMenu && android.os.Build.VERSION.SDK_INT >= 23) {
+                                    foreground = HonorLiquidGlassCompat.rimDrawable(act, 15f)
+                                }
                             }
                             iconSlot.addView(tileBox, FrameLayout.LayoutParams(
                                 YueTheme.dp(act, boxDp),
@@ -507,7 +534,11 @@ object YueSheets {
                 val togglePill = LinearLayout(act).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
-                    background = YueTheme.ripple(act, palette.pillBg, 14f, palette.isDark)
+                    background = if (isGlassMenu) {
+                        HonorLiquidGlassCompat.glassButtonDrawable(act, 14f, palette.isDark)
+                    } else {
+                        YueTheme.ripple(act, palette.pillBg, 14f, palette.isDark)
+                    }
                     setPadding(YueTheme.dp(act, 14f), YueTheme.dp(act, 6f), YueTheme.dp(act, 12f), YueTheme.dp(act, 6f))
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,

@@ -108,6 +108,9 @@ object YueTheme {
                 danger = 0xFFF28B82.toInt()
             )
         }
+        YueThemeEngine.activeSkin(ctx)?.let { skin ->
+            if (!skin.useBaseUiColors) return skin.palette
+        }
         val mode = YuePrefsClient.getInt(ctx, YuePrefsClient.KEY_THEME_MODE, MODE_SYSTEM)
         val accentId = YuePrefsClient.getInt(ctx, YuePrefsClient.KEY_ACCENT_PALETTE, ACCENT_TP_TEAL)
         val liveUiMode = overrideUiMode

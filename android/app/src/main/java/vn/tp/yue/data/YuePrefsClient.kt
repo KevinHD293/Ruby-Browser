@@ -95,6 +95,7 @@ object YuePrefsClient {
     const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     const val KEY_VOLUME_KEY_SCROLL = "volume_key_scroll"
     const val KEY_LIVE_UPDATES = "live_updates"          // status bar island / Live Updates
+    const val KEY_ACTIVE_THEME_ID = "active_theme_id"    // "" = built-in Tịch Phong default
 
     private val incognitoSiteOverrides = ConcurrentHashMap<String, SiteSetting>()
 

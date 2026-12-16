@@ -32,6 +32,8 @@ class BackgroundMediaController(
         fun onFullscreenVideoSize(tab: TabManager.BrowserTab, videoW: Int, videoH: Int) {}
         /** Captured frame data URL during seek scrub in fullscreen. */
         fun onFullscreenVideoPreview(tab: TabManager.BrowserTab, dataUrl: String) {}
+        /** User tapped on an inline video player: reveal the inline pill toolbar temporarily. */
+        fun onInlinePlayerTap(tab: TabManager.BrowserTab) {}
     }
 
     data class TopPageMediaMeta(
@@ -271,6 +273,7 @@ class BackgroundMediaController(
                 val img = obj.optString("img", "")
                 if (img.startsWith("data:image/")) callbacks.onFullscreenVideoPreview(tab, img)
             }
+            "INLINE_PLAYER_TAP" -> callbacks.onInlinePlayerTap(tab)
             "SNIFF_MEDIA" -> {
                 val url = obj.optString("url", "")
                 val hint = obj.optString("hintType", "")
