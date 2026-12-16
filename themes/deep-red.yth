@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "deep-red",
+  "name": "Đỏ Trầm",
+  "author": "Yue Browser Official Team",
+  "version": "1.0.0",
+  "description": "Nhạc Quán Deep Red — sắc chu sa trang nhã trên nền lụa sáng.",
+  "isDark": false,
+  "colors": {
+    "bg": "#FEF2F2",
+    "toolbarBg": "#FFFFFF",
+    "surface": "#FFFFFF",
+    "pillBg": "#FEE2E2",
+    "divider": "#FECACA",
+    "textPrimary": "#450A0A",
+    "textSecondary": "#991B1B",
+    "accent": "#DC2626",
+    "accentSoft": "#1FDC2626",
+    "danger": "#B91C1C"
+  },
+  "effects": {
+    "honorLiquidGlass": false,
+    "toolbarAlpha": 255,
+    "blurRadius": 0,
+    "pillRadiusDp": 20
+  },
+  "ntp": {
+    "useLunarHalo": true,
+    "pattern": "crimson-seal",
+    "patternAlpha": 36,
+    "scrimAlpha": 0
+  }
+}
