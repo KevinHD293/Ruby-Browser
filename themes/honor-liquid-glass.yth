@@ -3,9 +3,10 @@
   "id": "honor-liquid-glass",
   "name": "Honor Liquid Glass",
   "author": "Yue Browser Official Team",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Real MagicOS Honor Liquid Glass material on toolbar, omnibox pill, and sheets with hardware blur.",
   "isDark": false,
+  "useBaseUiColors": true,
   "colors": {
     "bg": "#F2F6FA",
     "toolbarBg": "#CCFFFFFF",
