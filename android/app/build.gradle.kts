@@ -100,6 +100,16 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                // Host build of the Rust core: `cargo build` in rust/yue-core.
+                it.systemProperty("java.library.path", rootProject.file("../rust/yue-core/target/debug").absolutePath)
+            }
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
@@ -120,4 +130,9 @@ android {
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // JVM-only tests for A Yue quota/routing logic; never packaged in the APK.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

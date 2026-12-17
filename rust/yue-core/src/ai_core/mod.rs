@@ -18,7 +18,7 @@ static HTML_NOISE_RE: Lazy<Regex> = Lazy::new(|| {
 static HTML_TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<[^>]+>").unwrap());
 static ECOSYSTEM_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
-        r"(?i)\b(yue|tịch phong|tich phong|nhạc quán|nhac quan|tp power|theme extractor|tịch phong share|\.yth|\.user\.js|yue eq|yue voice|trình duyệt|trợ lý|tro ly|bạn là ai|ban la ai|who are you|hệ sinh thái|he sinh thai|kính mờ|kinh mo|frosted glass|shields|adblock|cài đặt)\b",
+        r"(?i)\b(yue|tịch phong|tich phong|nhạc quán|nhac quan|tp power|theme extractor|tịch phong share|yue eq|yue voice|ayue|yueui|bạn là ai|ban la ai|em là ai|em la ai|who are you|trình duyệt này|trinh duyet nay|app này|app nay|ứng dụng này|ung dung nay)\b|\.yth\b|\.user\.js\b|\b(frosted glass|yue shields)\b",
     )
     .unwrap()
 });
@@ -177,6 +177,11 @@ pub fn parse_sse_delta(provider: &str, json_str: &str) -> String {
 /// Each event is either:
 /// - `{"type":"text","text":"..."}`
 /// - `{"type":"tool_call","index":0,"id":"...","name":"...","args_chunk":"...","thought_sig":"...","complete":true|false}`
+/// Accepts both JSON integers and numeric strings (providers disagree on `error.code`).
+fn json_int(v: &serde_json::Value) -> Option<i64> {
+    v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+}
+
 pub fn parse_sse_event(provider: &str, json_str: &str) -> String {
     let trimmed = json_str.trim();
     if trimmed.is_empty() || trimmed == "[DONE]" {
@@ -186,16 +191,21 @@ pub fn parse_sse_event(provider: &str, json_str: &str) -> String {
         return String::new();
     };
     let mut events: Vec<serde_json::Value> = Vec::new();
+    // Providers may report a failure inside an HTTP 200 stream (OpenRouter, Gemini overload).
+    if let Some(err) = val.get("error").filter(|e| !e.is_null()) {
+        let code = err.get("code").and_then(json_int).unwrap_or(500);
+        let message = err.get("message").and_then(|m| m.as_str()).unwrap_or("stream error");
+        events.push(serde_json::json!({ "type": "error", "code": code, "message": message }));
+        return serde_json::json!({ "events": events }).to_string();
+    }
     if provider.eq_ignore_ascii_case("gemini") {
-        let Some(parts) = val
-            .get("candidates")
-            .and_then(|c| c.get(0))
+        let candidate = val.get("candidates").and_then(|c| c.get(0));
+        let empty: Vec<serde_json::Value> = Vec::new();
+        let parts = candidate
             .and_then(|c| c.get("content"))
             .and_then(|c| c.get("parts"))
             .and_then(|p| p.as_array())
-        else {
-            return String::new();
-        };
+            .unwrap_or(&empty);
         let mut text_out = String::new();
         for (idx, part) in parts.iter().enumerate() {
             if part.get("thought").and_then(|t| t.as_bool()).unwrap_or(false) {
@@ -236,14 +246,27 @@ pub fn parse_sse_event(provider: &str, json_str: &str) -> String {
         if !text_out.is_empty() {
             events.push(serde_json::json!({ "type": "text", "text": text_out }));
         }
+        let finish = candidate
+            .and_then(|c| c.get("finishReason"))
+            .and_then(|r| r.as_str())
+            .unwrap_or("");
+        if !finish.is_empty() {
+            events.push(serde_json::json!({ "type": "finish", "reason": finish }));
+        } else if val.pointer("/promptFeedback/blockReason").is_some() {
+            events.push(serde_json::json!({ "type": "finish", "reason": "BLOCKED" }));
+        }
+        if let Some(u) = val.get("usageMetadata") {
+            let n = |k: &str| u.get(k).and_then(json_int).unwrap_or(0);
+            events.push(serde_json::json!({
+                "type": "usage",
+                "in": n("promptTokenCount"),
+                "out": n("candidatesTokenCount") + n("thoughtsTokenCount")
+            }));
+        }
     } else {
-        let Some(delta) = val
-            .get("choices")
-            .and_then(|c| c.get(0))
-            .and_then(|c| c.get("delta"))
-        else {
-            return String::new();
-        };
+        let choice = val.get("choices").and_then(|c| c.get(0));
+        let null = serde_json::Value::Null;
+        let delta = choice.and_then(|c| c.get("delta")).unwrap_or(&null);
         if let Some(tcs) = delta.get("tool_calls").and_then(|t| t.as_array()) {
             for tc in tcs {
                 let index = tc.get("index").and_then(|i| i.as_u64()).unwrap_or(0);
@@ -268,6 +291,25 @@ pub fn parse_sse_event(provider: &str, json_str: &str) -> String {
         let text = delta.get("content").and_then(|s| s.as_str()).unwrap_or("");
         if !text.is_empty() {
             events.push(serde_json::json!({ "type": "text", "text": text }));
+        }
+        let finish = choice
+            .and_then(|c| c.get("finish_reason"))
+            .and_then(|r| r.as_str())
+            .unwrap_or("");
+        if !finish.is_empty() {
+            events.push(serde_json::json!({ "type": "finish", "reason": finish }));
+        }
+        let usage = val
+            .get("usage")
+            .filter(|u| u.is_object())
+            .or_else(|| val.pointer("/x_groq/usage"));
+        if let Some(u) = usage {
+            let n = |k: &str| u.get(k).and_then(json_int).unwrap_or(0);
+            events.push(serde_json::json!({
+                "type": "usage",
+                "in": n("prompt_tokens"),
+                "out": n("completion_tokens")
+            }));
         }
     }
     if events.is_empty() {
@@ -583,6 +625,9 @@ mod tests {
         assert!(matches_ecosystem_query("Cho hỏi Tịch Phong Nhạc Quán là gì?"));
         assert!(matches_ecosystem_query("Cách cài theme .yth trên Yue"));
         assert!(!matches_ecosystem_query("Hôm nay trời có mưa không?"));
+        assert!(!matches_ecosystem_query("blockchain là gì"));
+        assert!(!matches_ecosystem_query("cài đặt wifi ở đâu"));
+        assert!(!matches_ecosystem_query("trình duyệt Chrome ra đời năm nào"));
         assert_eq!(eval_math_expr("125 * 8"), "1000");
         assert_eq!(eval_math_expr("10 / 4"), "2.5");
         assert_eq!(eval_math_expr("10 / 0"), "");
@@ -607,6 +652,30 @@ mod tests {
         assert_eq!(oai_events[0]["id"], "call_1");
         assert_eq!(oai_events[0]["name"], "open_app");
         assert_eq!(oai_events[0]["complete"], false);
+    }
+
+    #[test]
+    fn parse_sse_event_reports_finish_usage_and_stream_errors() {
+        let types = |provider: &str, raw: &str| -> Vec<serde_json::Value> {
+            let v: serde_json::Value = serde_json::from_str(&parse_sse_event(provider, raw)).unwrap();
+            v["events"].as_array().unwrap().clone()
+        };
+        let g = types("gemini", r#"{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":3,"thoughtsTokenCount":4}}"#);
+        assert_eq!(g[0]["text"], "a");
+        assert_eq!(g[1]["reason"], "MAX_TOKENS");
+        assert_eq!(g[2]["in"], 10);
+        assert_eq!(g[2]["out"], 7);
+        // Final chunk without any parts must still surface the finish reason.
+        let g2 = types("gemini", r#"{"candidates":[{"finishReason":"STOP"}]}"#);
+        assert_eq!(g2[0]["reason"], "STOP");
+        let blocked = types("gemini", r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#);
+        assert_eq!(blocked[0]["reason"], "BLOCKED");
+        let o = types("openai", r#"{"choices":[{"delta":{},"finish_reason":"length"}],"x_groq":{"usage":{"prompt_tokens":5,"completion_tokens":2}}}"#);
+        assert_eq!(o[0]["reason"], "length");
+        assert_eq!(o[1]["in"], 5);
+        let e = types("openai", r#"{"error":{"code":"429","message":"slow down"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}"#);
+        assert_eq!(e[0]["type"], "error");
+        assert_eq!(e[0]["code"], 429);
     }
 
     #[test]

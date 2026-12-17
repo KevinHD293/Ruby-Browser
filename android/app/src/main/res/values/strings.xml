@@ -970,7 +970,7 @@
     <string name="ai_key_setup_btn">Enter API Key</string>
     <string name="ai_get_free_key">Get Free Key</string>
     <string name="ai_provider_label">AI Provider</string>
-    <string name="ai_api_keys_label">API Key(s) (1 per line for rotation)</string>
+    <string name="ai_api_keys_label">API Key(s), one per line</string>
     <string name="ai_api_keys_hint">Paste your API key here</string>
     <string name="ai_custom_url_label">Custom Base URL (HTTPS)</string>
     <string name="ai_custom_model_label">Model ID Override (optional)</string>
@@ -998,7 +998,7 @@
     <string name="ai_mic_permission_needed">Microphone permission is needed for voice chat</string>
     <string name="ai_err_no_key">Please add your API key in A Yue Settings first.</string>
     <string name="ai_err_invalid_key">API key is invalid or expired. Please check your key.</string>
-    <string name="ai_err_quota">API quota exceeded (429). Please wait or add another key.</string>
+    <string name="ai_err_quota">Free quota is used up for now (429). Please try again later.</string>
     <string name="ai_copied">Copied</string>
     <string name="ai_speak">Read aloud</string>
     <string name="ai_stop_speak">Stop</string>
@@ -1050,7 +1050,7 @@
     <string name="ai_proactive_screen">Screen context ready to analyze.</string>
     <string name="ai_hint_1">Tip: Say open Wi-Fi, Bluetooth, Volume, Camera, or Directions to...</string>
     <string name="ai_hint_2">Tip: Ask about old chats or bookmarks even without exact accents.</string>
-    <string name="ai_hint_3">Tip: Multi-service Pool fails over automatically on 429 limits.</string>
+    <string name="ai_hint_3">Tip: Add free Groq, Mistral, or OpenRouter keys so A Yue always has a backup.</string>
     <string name="ai_hint_4">Tip: Long-press Yue Browser icon or pin A Yue to your home screen.</string>
     <string name="ai_starter_page_1">Summarize key points of this page</string>
     <string name="ai_starter_page_2">Translate this page content naturally</string>
@@ -1072,15 +1072,15 @@
     <string name="ai_sec_voice_system">Voice, Overlay &amp; System</string>
     <string name="ai_sec_memory_skills">Memory &amp; Skills</string>
     <string name="ai_tier_auto">Auto (Smart &amp; Fast)</string>
-    <string name="ai_tier_auto_desc">Handles quick chats at low latency and automatically unlocks deep reasoning for code, pages, or images.</string>
+    <string name="ai_tier_auto_desc">Uses a fast model for everyday questions and switches to a stronger one for code, analysis, and planning.</string>
     <string name="ai_tier_fast_desc">Prioritizes maximum response speed and minimum quota usage across turns.</string>
-    <string name="ai_tier_smart_desc">Always uses top reasoning models and expanded history context.</string>
+    <string name="ai_tier_smart_desc">Always uses the strongest free models. Replies are slower and their daily quota is small.</string>
     <string name="ai_persona_ayue_desc">Automatically adapts style for translation, coding, or daily Q&amp;A without manual mode switching.</string>
     <string name="ai_always_speak_text">Also read typed replies aloud</string>
     <string name="ai_always_speak_text_sub">Voice inputs always reply by voice automatically</string>
     <string name="ai_advanced_toggle">Advanced: Custom Model &amp; Endpoint</string>
     <string name="ai_advanced_sub">Leave Model blank to keep OpenRouter strictly on :free endpoints</string>
-    <string name="ai_cross_failover_sub">Switch automatically across Groq, OpenRouter, NVIDIA, or Mistral on 429 limits</string>
+    <string name="ai_cross_failover_sub">Continues on your other free services. DeepSeek is paid, so it only runs when you select it.</string>
     <string name="ai_memory_count_sub">%1$d saved facts (tap to review or clear)</string>
     <string name="ai_skills_count_sub">%1$d active skills ready (tap to inspect)</string>
     <string name="ai_save_keys_now">Save Keys</string>
@@ -1105,4 +1105,11 @@
     <string name="ai_proactive_afternoon_named">Good afternoon, %1$s! How can A Yue help?</string>
     <string name="ai_proactive_evening_named">Good evening, %1$s! Time to unwind or wrap up?</string>
     <string name="ai_proactive_night_named">Still up, %1$s? A Yue is right here with you.</string>
+    <string name="ai_err_quota_until">All free quota is used up for now. It reopens at %1$s.</string>
+    <string name="ai_err_no_vision">None of the configured services can read images. Add a Gemini key.</string>
+    <string name="ai_err_offline">No network connection.</string>
+    <string name="ai_err_service">The AI services are busy or not responding. Please try again.</string>
+    <string name="ai_usage_line">%1$s: %2$d requests today</string>
+    <string name="ai_usage_wait">\u0020\u0020%1$s: quota reopens at %2$s</string>
+    <string name="ai_free_tier_note">Gemini quota is per Google project, so several keys from one project share the same limit. Use a project without billing to stay free. Free services may use your chats to improve their models, so avoid sending passwords or ID documents.</string>
 </resources>
