@@ -504,4 +504,240 @@ object YueIllustrations {
             override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
         }
     }
+
+    /**
+     * Subtle atmospheric backdrop tint for A Yue's Smart Brief Weather Card,
+     * preserving high contrast on Light, Dark, AMOLED, and custom .yth skins.
+     */
+    fun weatherCardBackground(
+        ctx: Context,
+        wmoCode: Int,
+        isNight: Boolean,
+        palette: YueTheme.Palette,
+        radiusDp: Float
+    ): Drawable {
+        val moodTint = when {
+            wmoCode in 95..99 -> 0xFF7B61FF.toInt() // Lightning indigo
+            wmoCode in 51..67 || wmoCode in 80..82 -> 0xFF3B9EFF.toInt() // Rain azure
+            wmoCode in 71..86 -> 0xFF7FD4FF.toInt() // Snow frost
+            isNight -> 0xFF4D77C9.toInt() // Night lunar blue
+            wmoCode == 0 || wmoCode == 1 -> 0xFFFFB23F.toInt() // Clear sun warm amber
+            else -> palette.accent
+        }
+        val base = palette.pillBg
+        val startTint = YueTheme.withAlpha(moodTint, if (palette.isDark) 42 else 28)
+        val endTint = YueTheme.withAlpha(base, if (palette.isDark) 235 else 245)
+        val gd = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            intArrayOf(blendOver(base, startTint), endTint)
+        ).apply {
+            cornerRadius = YueTheme.dpF(ctx, radiusDp)
+            setStroke(
+                YueTheme.dp(ctx, 1f).coerceAtLeast(1),
+                YueTheme.withAlpha(moodTint, if (palette.isDark) 88 else 58)
+            )
+        }
+        val mask = YueTheme.rounded(Color.WHITE, radiusDp, ctx)
+        val rippleColor = android.content.res.ColorStateList.valueOf(if (palette.isDark) 0x22FFFFFF else 0x16000000)
+        return android.graphics.drawable.RippleDrawable(rippleColor, gd, mask)
+    }
+
+    /**
+     * Pure hardware-accelerated vector weather illustration (sun, lunar crescent + stars,
+     * layered clouds, mist, rain streaks, snow, and thunderstorm bolt — 0 KB bitmap bloat).
+     */
+    fun weatherIcon(
+        ctx: Context,
+        wmoCode: Int,
+        isNight: Boolean,
+        palette: YueTheme.Palette,
+        sizeDp: Float = 46f
+    ): Drawable {
+        val px = YueTheme.dp(ctx, sizeDp).coerceAtLeast(36)
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        val cloudTop = if (palette.isDark) 0xFFF2F6FC.toInt() else 0xFFFFFFFF.toInt()
+        val cloudBot = if (palette.isDark) 0xFFC5D2E6.toInt() else 0xFFDCE6F4.toInt()
+        val darkCloudTop = if (palette.isDark) 0xFF9EB0CC.toInt() else 0xFFBAC8DF.toInt()
+        val darkCloudBot = if (palette.isDark) 0xFF6B7E9D.toInt() else 0xFF8EA1BE.toInt()
+        val rect = RectF()
+        val boltPath = android.graphics.Path()
+        val moonPath = android.graphics.Path()
+
+        fun drawSun(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+            fillPaint.shader = RadialGradient(
+                cx, cy, r * 2.15f,
+                intArrayOf(0x66FFB830, 0x00FFB830),
+                floatArrayOf(0.15f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, cy, r * 2.15f, fillPaint)
+            fillPaint.shader = android.graphics.LinearGradient(
+                cx - r, cy - r, cx + r, cy + r,
+                0xFFFFD84D.toInt(), 0xFFFF9500.toInt(),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, cy, r, fillPaint)
+            fillPaint.shader = null
+
+            strokePaint.color = 0xFFFFC13B.toInt()
+            strokePaint.strokeWidth = r * 0.22f
+            for (i in 0 until 8) {
+                val ang = i * (Math.PI / 4.0)
+                val cosA = kotlin.math.cos(ang).toFloat()
+                val sinA = kotlin.math.sin(ang).toFloat()
+                canvas.drawLine(
+                    cx + cosA * (r * 1.28f),
+                    cy + sinA * (r * 1.28f),
+                    cx + cosA * (r * 1.62f),
+                    cy + sinA * (r * 1.62f),
+                    strokePaint
+                )
+            }
+        }
+
+        fun drawMoon(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+            fillPaint.shader = RadialGradient(
+                cx, cy, r * 2.2f,
+                intArrayOf(0x557EA8FF, 0x007EA8FF),
+                floatArrayOf(0.15f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(cx, cy, r * 2.2f, fillPaint)
+            fillPaint.shader = null
+
+            val outer = SvgPathParser.parseToPath("M13.2 3.4A8.2 8.2 0 1 0 19.6 17.1A6.6 6.6 0 1 1 13.2 3.4Z", (r * 2.4f) / 24f)
+            moonPath.set(outer)
+            canvas.save()
+            canvas.translate(cx - r * 1.15f, cy - r * 1.18f)
+            fillPaint.shader = android.graphics.LinearGradient(
+                0f, 0f, r * 2.2f, r * 2.2f,
+                0xFFFFF3C4.toInt(), 0xFF9AC5FF.toInt(),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawPath(moonPath, fillPaint)
+            fillPaint.shader = null
+            canvas.restore()
+
+            fillPaint.color = 0xFFFFE799.toInt()
+            canvas.drawCircle(cx + r * 0.95f, cy - r * 0.65f, r * 0.14f, fillPaint)
+            canvas.drawCircle(cx + r * 0.55f, cy + r * 0.72f, r * 0.10f, fillPaint)
+        }
+
+        fun drawCloud(canvas: Canvas, cx: Float, cy: Float, w: Float, top: Int, bot: Int) {
+            val h = w * 0.58f
+            val baseY = cy + h * 0.34f
+            fillPaint.shader = android.graphics.LinearGradient(
+                cx, cy - h * 0.48f, cx, baseY,
+                top, bot,
+                Shader.TileMode.CLAMP
+            )
+            val rLeft = w * 0.22f
+            val rMid = w * 0.27f
+            val rRight = w * 0.19f
+            canvas.drawCircle(cx - w * 0.20f, baseY - rLeft * 0.95f, rLeft, fillPaint)
+            canvas.drawCircle(cx + w * 0.02f, baseY - rMid * 1.15f, rMid, fillPaint)
+            canvas.drawCircle(cx + w * 0.26f, baseY - rRight * 0.92f, rRight, fillPaint)
+            rect.set(cx - w * 0.43f, baseY - h * 0.42f, cx + w * 0.45f, baseY)
+            canvas.drawRoundRect(rect, h * 0.22f, h * 0.22f, fillPaint)
+            fillPaint.shader = null
+        }
+
+        fun drawRain(canvas: Canvas, cx: Float, yStart: Float, count: Int, spanW: Float, dropLen: Float) {
+            strokePaint.color = 0xFF4FB6FF.toInt()
+            strokePaint.strokeWidth = px * 0.055f
+            val step = spanW / (count + 1)
+            for (i in 1..count) {
+                val x = cx - spanW * 0.5f + step * i
+                canvas.drawLine(x, yStart, x - dropLen * 0.38f, yStart + dropLen, strokePaint)
+            }
+        }
+
+        return object : Drawable() {
+            override fun draw(canvas: Canvas) {
+                val b = bounds
+                val ox = b.left + (b.width() - px) * 0.5f
+                val oy = b.top + (b.height() - px) * 0.5f
+                val s = px.toFloat()
+                canvas.save()
+                canvas.translate(ox, oy)
+                when (wmoCode) {
+                    0 -> {
+                        if (isNight) drawMoon(canvas, s * 0.50f, s * 0.50f, s * 0.27f)
+                        else drawSun(canvas, s * 0.50f, s * 0.50f, s * 0.24f)
+                    }
+                    1, 2, -1 -> {
+                        if (isNight) drawMoon(canvas, s * 0.65f, s * 0.34f, s * 0.19f)
+                        else drawSun(canvas, s * 0.66f, s * 0.33f, s * 0.17f)
+                        drawCloud(canvas, s * 0.45f, s * 0.57f, s * 0.64f, cloudTop, cloudBot)
+                    }
+                    3 -> {
+                        drawCloud(canvas, s * 0.58f, s * 0.41f, s * 0.54f, darkCloudTop, darkCloudBot)
+                        drawCloud(canvas, s * 0.44f, s * 0.58f, s * 0.66f, cloudTop, cloudBot)
+                    }
+                    45, 48 -> {
+                        drawCloud(canvas, s * 0.50f, s * 0.42f, s * 0.62f, cloudTop, cloudBot)
+                        strokePaint.color = YueTheme.withAlpha(darkCloudBot, 215)
+                        strokePaint.strokeWidth = s * 0.06f
+                        canvas.drawLine(s * 0.20f, s * 0.69f, s * 0.80f, s * 0.69f, strokePaint)
+                        canvas.drawLine(s * 0.27f, s * 0.82f, s * 0.73f, s * 0.82f, strokePaint)
+                    }
+                    51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82 -> {
+                        drawCloud(canvas, s * 0.50f, s * 0.41f, s * 0.66f, darkCloudTop, darkCloudBot)
+                        val heavy = wmoCode in setOf(65, 66, 67, 82)
+                        drawRain(canvas, s * 0.50f, s * 0.65f, if (heavy) 4 else 3, s * 0.52f, s * 0.18f)
+                    }
+                    71, 73, 75, 77, 85, 86 -> {
+                        drawCloud(canvas, s * 0.50f, s * 0.41f, s * 0.66f, cloudTop, cloudBot)
+                        fillPaint.color = 0xFF9BE1FF.toInt()
+                        val rSnow = s * 0.042f
+                        canvas.drawCircle(s * 0.34f, s * 0.72f, rSnow, fillPaint)
+                        canvas.drawCircle(s * 0.50f, s * 0.79f, rSnow, fillPaint)
+                        canvas.drawCircle(s * 0.66f, s * 0.72f, rSnow, fillPaint)
+                    }
+                    95, 96, 99 -> {
+                        drawCloud(canvas, s * 0.50f, s * 0.38f, s * 0.66f, darkCloudTop, darkCloudBot)
+                        drawRain(canvas, s * 0.36f, s * 0.64f, 2, s * 0.28f, s * 0.16f)
+                        boltPath.reset()
+                        boltPath.moveTo(s * 0.55f, s * 0.55f)
+                        boltPath.lineTo(s * 0.44f, s * 0.73f)
+                        boltPath.lineTo(s * 0.54f, s * 0.73f)
+                        boltPath.lineTo(s * 0.46f, s * 0.90f)
+                        boltPath.lineTo(s * 0.65f, s * 0.68f)
+                        boltPath.lineTo(s * 0.54f, s * 0.68f)
+                        boltPath.close()
+                        fillPaint.color = 0xFFFFC933.toInt()
+                        canvas.drawPath(boltPath, fillPaint)
+                    }
+                    else -> {
+                        if (isNight) drawMoon(canvas, s * 0.64f, s * 0.34f, s * 0.18f)
+                        else drawSun(canvas, s * 0.65f, s * 0.33f, s * 0.17f)
+                        drawCloud(canvas, s * 0.46f, s * 0.57f, s * 0.62f, cloudTop, cloudBot)
+                    }
+                }
+                canvas.restore()
+            }
+
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(cf: ColorFilter?) {}
+            override fun getIntrinsicWidth(): Int = px
+            override fun getIntrinsicHeight(): Int = px
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
+    }
+
+    private fun blendOver(base: Int, overlay: Int): Int {
+        val a = Color.alpha(overlay) / 255f
+        val inv = 1f - a
+        val r = (Color.red(base) * inv + Color.red(overlay) * a).toInt().coerceIn(0, 255)
+        val g = (Color.green(base) * inv + Color.green(overlay) * a).toInt().coerceIn(0, 255)
+        val b = (Color.blue(base) * inv + Color.blue(overlay) * a).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
 }

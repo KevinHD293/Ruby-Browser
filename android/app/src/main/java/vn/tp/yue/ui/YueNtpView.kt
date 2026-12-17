@@ -34,6 +34,7 @@ class YueNtpView(
         fun onSearchClicked()
         fun onVoiceClicked()
         fun onQrClicked()
+        fun onAiClicked() {}
         fun onShortcutClicked(url: String)
         fun onShieldsClicked()
         fun onDnsClicked()
@@ -232,10 +233,19 @@ class YueNtpView(
                 contentDescription = context.getString(R.string.voice_search)
                 setOnClickListener { callbacks.onVoiceClicked() }
             }
+            val aiBtn = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                val starColor = if (palette.isDark) Color.WHITE else palette.accent
+                setImageDrawable(YueIcons.ayueEmblem(context, palette.accent, starColor, 20f))
+                background = YueTheme.ripple(context, Color.TRANSPARENT, 20f, palette.isDark)
+                contentDescription = context.getString(R.string.ai_ayue_title)
+                setOnClickListener { callbacks.onAiClicked() }
+            }
             searchPill.addView(searchIc, LinearLayout.LayoutParams(YueTheme.dp(context, 22f), YueTheme.dp(context, 22f)))
             searchPill.addView(hintTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
             searchPill.addView(qrBtn, LinearLayout.LayoutParams(YueTheme.dp(context, 40f), YueTheme.dp(context, 40f)))
             searchPill.addView(micBtn, LinearLayout.LayoutParams(YueTheme.dp(context, 40f), YueTheme.dp(context, 40f)))
+            searchPill.addView(aiBtn, LinearLayout.LayoutParams(YueTheme.dp(context, 40f), YueTheme.dp(context, 40f)))
             contentCol.addView(searchPill)
         }
 

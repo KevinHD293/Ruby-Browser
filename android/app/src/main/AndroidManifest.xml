@@ -67,11 +67,45 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.STILL_IMAGE_CAMERA" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAMERA" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <intent>
+            <action android:name="android.service.voice.VoiceInteractionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.ASSIST" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VOICE_COMMAND" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- Tich Phong Ecosystem package visibility (Android 11+) -->
         <package android:name="vn.tp.powerintelligence" />
         <package android:name="vn.tp.powerintelligence.debug" />
         <package android:name="vn.io.nhacquan" />
         <package android:name="vn.io.nhacquan.debug" />
+        <provider android:authorities="vn.io.nhacquan.yuebridge" />
         <package android:name="vn.tp.thememanager" />
         <package android:name="vn.tp.thememanager.debug" />
         <package android:name="vn.tichphong.share" />
@@ -151,6 +185,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <activity
@@ -296,5 +333,58 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+
+        <!-- A Yue Standalone Digital Assistant -->
+        <activity
+            android:name=".ui.YueAiChatActivity"
+            android:exported="true"
+            android:label="@string/ai_ayue_title"
+            android:launchMode="singleTask"
+            android:taskAffinity="vn.tp.yue.ai"
+            android:theme="@style/YueTranslucentTheme"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.VOICE" />
+            </intent-filter>
+        </activity>
+
+        <activity-alias
+            android:name=".ui.AYueLauncher"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ic_ayue_shortcut"
+            android:roundIcon="@drawable/ic_ayue_shortcut"
+            android:label="@string/ai_ayue_title"
+            android:targetActivity=".ui.YueAiChatActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <service
+            android:name=".ai.YueVoiceInteractionService"
+            android:exported="true"
+            android:label="@string/ai_ayue_title"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".ai.YueVoiceInteractionSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
     </application>
 </manifest>

@@ -144,6 +144,9 @@ open class YueBrowserActivity : Activity() {
     protected lateinit var fullscreenVideoContainer: YueVideoGestureOverlay
     private lateinit var eqDrawer: vn.tp.yue.media.YueFullscreenEqDrawer
     private lateinit var inlineVideoCapsule: LinearLayout
+    private lateinit var aiFloatingFab: FrameLayout
+    private lateinit var aiFloatingFabIcon: ImageView
+    private var aiFabDragging = false
     private var inlineCapsuleDismissedKey = ""
     private var inlineCapsuleVisibleUntilMs = 0L
     private val hideInlineCapsuleRunnable = Runnable { refreshInlineVideoCapsule() }
@@ -644,6 +647,7 @@ open class YueBrowserActivity : Activity() {
                 ) { reloadActiveTabWithFreshUa() }
             }
             override fun onPipChipClicked() { enterVideoPipNow(fromAuto = false) }
+            override fun onAiClicked() { openAiAssistant() }
             override fun onReloadOrStopClicked() {
                 val tab = tabManager.activeTab() ?: return
                 val wv = tab.webView ?: return
@@ -725,6 +729,7 @@ open class YueBrowserActivity : Activity() {
             }
             override fun onVoiceClicked() = launchVoiceSearch()
             override fun onQrClicked() = launchQrScanner()
+            override fun onAiClicked() = openAiAssistant()
             override fun onShortcutClicked(url: String) = navigateActiveTab(url)
             override fun onShieldsClicked() = onOpenShields()
             override fun onDnsClicked() = onOpenSecureDns()
@@ -853,6 +858,13 @@ open class YueBrowserActivity : Activity() {
         ).apply {
             topMargin = YueTheme.dp(this@YueBrowserActivity, 232f)
         })
+
+        aiFloatingFab = buildAiFloatingFab()
+        val fabSize = YueTheme.dp(this, 44f)
+        browserFrame.addView(aiFloatingFab, FrameLayout.LayoutParams(fabSize, fabSize, Gravity.TOP or Gravity.START))
+        browserFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (!aiFabDragging) positionAiFloatingFab()
+        }
 
         eqDrawer = vn.tp.yue.media.YueFullscreenEqDrawer(this, object : vn.tp.yue.media.YueFullscreenEqDrawer.Callbacks {
             override fun onApplyPatch(patch: org.json.JSONObject) {
@@ -1531,6 +1543,7 @@ open class YueBrowserActivity : Activity() {
         tab.loadErrorDesc = null
         attachAndLoadTab(tab, url)
         refreshUi()
+        refreshAiFloatingFabVisibility()
     }
 
     private fun attachAndLoadTab(tab: TabManager.BrowserTab, url: String) {
@@ -2722,6 +2735,7 @@ open class YueBrowserActivity : Activity() {
                 onInvokeMenuCommand = { cmdId ->
                     YueUserscriptEngine.invokeMenuCommand(tab.webView, cmdId)
                 },
+                onAiAssistant = { openAiAssistant() },
                 onOpenExtensionDetail = { entry ->
                     openExtensionDetailFor(entry, tab.id)
                 },
@@ -2945,6 +2959,7 @@ open class YueBrowserActivity : Activity() {
         findCloseBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CLOSE, palette.textPrimary, 18f))
         findCloseBtn.background = YueTheme.ripple(this, Color.TRANSPARENT, 19f, palette.isDark)
         refreshErrorOverlayPalette()
+        applyAiFloatingFabPalette()
         toolbarHost.rebuild(this, currentPreset, palette)
         toolbarHost.onScrollHiddenChanged = { _ ->
             scrollHideCooldownUntilMs = android.os.SystemClock.uptimeMillis() + 300L
@@ -2982,6 +2997,7 @@ open class YueBrowserActivity : Activity() {
             }
         }
         refreshUi()
+        refreshAiFloatingFabVisibility()
     }
 
     private fun persistTabsAsync() {
@@ -3050,6 +3066,7 @@ open class YueBrowserActivity : Activity() {
                     recreate() // Recreate ONLY when app language actually changed!
                 } else {
                     refreshRuntimeSettingCaches()
+        refreshAiFloatingFabVisibility()
                     applyLiveAppearance()
                     val active = tabManager.activeTab()
                     if (active != null && active.manualDesktopOverride == null && active.url.startsWith("http")) {
@@ -3235,6 +3252,7 @@ open class YueBrowserActivity : Activity() {
             }
         }
         refreshRuntimeSettingCaches()
+        refreshAiFloatingFabVisibility()
         if (!isIncognito && ::toolbarHost.isInitialized) {
             val liveBase = YueTheme.resolve(this, false)
             if (liveBase != basePalette) {
@@ -3390,6 +3408,7 @@ open class YueBrowserActivity : Activity() {
             if (!autoHideToolbarCache) toolbarHost.resetScrollVisibility()
         syncBrowserFrameMargins()
         }
+        refreshAiFloatingFabVisibility()
     }
 
     private fun ensureNotificationPermissionForMedia() {
@@ -3820,6 +3839,7 @@ open class YueBrowserActivity : Activity() {
         }
         ntpView.setContentPadding(if (isGlass) topH else 0, if (isFloatingZen || isGlass) botH else 0)
         positionInlineVideoCapsule(topH, botH)
+        if (!aiFabDragging) positionAiFloatingFab(topH, botH)
     }
 
     private fun positionInlineVideoCapsule(
@@ -4530,6 +4550,7 @@ open class YueBrowserActivity : Activity() {
             applyImmersiveFullscreenBars(fullscreen)
         }
         if (fullscreen) enterFullscreenWindow() else exitFullscreenWindow()
+        refreshAiFloatingFabVisibility()
         if (!fullscreen && (isInPictureInPictureMode || pipEnteringFromFullscreen)) {
             mainColumn.visibility = View.VISIBLE
             applyPipChromeVisibility(inPip = true)
@@ -4961,6 +4982,192 @@ setTimeout(sweep,1200);
             } catch (_: Exception) {
                 raw.trim('"')
             }
+        }
+
+        private const val MENU_ASK_AYUE_ID = 0x5941
+    }
+
+    private fun buildAiFloatingFab(): FrameLayout {
+        val ctx = this
+        val container = FrameLayout(ctx).apply {
+            contentDescription = getString(R.string.ai_shortcut_long)
+            elevation = YueTheme.dp(ctx, 6f).toFloat()
+            alpha = 0.92f
+        }
+        val iconSize = YueTheme.dp(ctx, 26f)
+        aiFloatingFabIcon = ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.CENTER
+        }
+        container.addView(aiFloatingFabIcon, FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER))
+
+        val touchSlop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+        var downRawX = 0f
+        var downRawY = 0f
+        var startTransX = 0f
+        var startTransY = 0f
+        var moved = false
+
+        container.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    v.animate().cancel()
+                    downRawX = ev.rawX
+                    downRawY = ev.rawY
+                    startTransX = v.translationX
+                    startTransY = v.translationY
+                    moved = false
+                    aiFabDragging = false
+                    v.alpha = 1f
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - downRawX
+                    val dy = ev.rawY - downRawY
+                    if (!moved && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                        moved = true
+                        aiFabDragging = true
+                    }
+                    if (moved) {
+                        val b = aiFabBounds()
+                        v.translationX = (startTransX + dx).coerceIn(b[0], b[1])
+                        v.translationY = (startTransY + dy).coerceIn(b[2], b[3])
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    aiFabDragging = false
+                    v.alpha = 0.92f
+                    if (!moved) {
+                        openAiAssistant()
+                    } else {
+                        val b = aiFabBounds()
+                        val rightSide = (v.translationX >= (b[0] + b[1]) * 0.5f)
+                        val targetX = if (rightSide) b[1] else b[0]
+                        val spanY = (b[3] - b[2]).coerceAtLeast(1f)
+                        val ratio = ((v.translationY - b[2]) / spanY).coerceIn(0.12f, 0.90f)
+                        vn.tp.yue.ai.YueAiKeyStore.saveBrowserFabPosition(ctx, rightSide, ratio)
+                        v.animate()
+                            .translationX(targetX)
+                            .setDuration(220L)
+                            .setInterpolator(vn.tp.yue.ui.YueMotion.DECELERATE)
+                            .start()
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    aiFabDragging = false
+                    v.alpha = 0.92f
+                    positionAiFloatingFab()
+                    true
+                }
+                else -> false
+            }
+        }
+        applyAiFloatingFabPalette()
+        refreshAiFloatingFabVisibility()
+        return container
+    }
+
+    private fun aiFabBounds(
+        topH: Int = if (::topChromeGroup.isInitialized && topChromeGroup.visibility == View.VISIBLE && !toolbarHost.isScrollHidden()) topChromeGroup.height else 0,
+        botH: Int = if (::toolbarHost.isInitialized && toolbarHost.bottomSlot.visibility == View.VISIBLE && !toolbarHost.isScrollHidden()) toolbarHost.bottomSlot.height else 0
+    ): FloatArray {
+        val frameW = (if (::browserFrame.isInitialized && browserFrame.width > 0) browserFrame.width else resources.displayMetrics.widthPixels).toFloat()
+        val frameH = (if (::browserFrame.isInitialized && browserFrame.height > 0) browserFrame.height else resources.displayMetrics.heightPixels).toFloat()
+        val fabPx = YueTheme.dp(this, 44f).toFloat()
+        val margin = YueTheme.dp(this, 10f).toFloat()
+        val minX = margin
+        val maxX = (frameW - fabPx - margin).coerceAtLeast(minX)
+        val minY = topH.toFloat() + margin
+        val maxY = (frameH - botH.toFloat() - fabPx - margin).coerceAtLeast(minY)
+        return floatArrayOf(minX, maxX, minY, maxY)
+    }
+
+    private fun positionAiFloatingFab(
+        topH: Int = if (::topChromeGroup.isInitialized && topChromeGroup.visibility == View.VISIBLE && !toolbarHost.isScrollHidden()) topChromeGroup.height else 0,
+        botH: Int = if (::toolbarHost.isInitialized && toolbarHost.bottomSlot.visibility == View.VISIBLE && !toolbarHost.isScrollHidden()) toolbarHost.bottomSlot.height else 0
+    ) {
+        if (!::aiFloatingFab.isInitialized) return
+        val bounds = aiFabBounds(topH, botH)
+        val minX = bounds[0]
+        val maxX = bounds[1]
+        val minY = bounds[2]
+        val maxY = bounds[3]
+        val rightSide = vn.tp.yue.ai.YueAiKeyStore.isBrowserFabRightSide(this)
+        val ratio = vn.tp.yue.ai.YueAiKeyStore.getBrowserFabYRatio(this)
+        aiFloatingFab.translationX = if (rightSide) maxX else minX
+        aiFloatingFab.translationY = minY + (maxY - minY) * ratio
+    }
+
+    private fun applyAiFloatingFabPalette() {
+        if (!::aiFloatingFab.isInitialized || !::aiFloatingFabIcon.isInitialized) return
+        val rimColor = YueTheme.withAlpha(palette.accent, 140)
+        val bgSurface = YueTheme.withAlpha(palette.surface, if (palette.isDark) 218 else 235)
+        if (!vn.tp.yue.ui.HonorLiquidGlassCompat.applyGlassIfActive(
+                this,
+                aiFloatingFab,
+                bgSurface,
+                palette.isDark,
+                22f,
+                vn.tp.yue.ui.HonorLiquidGlassCompat.GlassStyle.LIQUID
+            )
+        ) {
+            aiFloatingFab.background = YueTheme.ripple(this, bgSurface, 22f, palette.isDark, strokeColor = rimColor, strokeDp = 1.15f)
+        }
+        val starColor = if (palette.isDark) Color.WHITE else palette.accent
+        aiFloatingFabIcon.setImageDrawable(YueIcons.ayueEmblem(this, palette.accent, starColor, 25f))
+    }
+
+    private fun refreshAiFloatingFabVisibility() {
+        if (!::aiFloatingFab.isInitialized) return
+        val inPip = if (Build.VERSION.SDK_INT >= 26) isInPictureInPictureMode else false
+        val show = vn.tp.yue.ai.YueAiKeyStore.isBrowserFloatingButtonEnabled(this) &&
+            activeCustomView == null &&
+            !inPip
+        aiFloatingFab.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun openAiAssistant(initialQuery: String = "") {
+        val tab = tabManager.activeTab()
+        val wv = tab?.webView
+        if (tab == null || tab.isNtp || wv == null || !tab.url.startsWith("http")) {
+            prepareForInternalActivity()
+            startActivity(vn.tp.yue.ui.YueAiChatActivity.createBrowserIntent(this, initialQuery = initialQuery))
+            return
+        }
+        wv.evaluateJavascript("(function(){try{return (document.body&&document.body.innerText?document.body.innerText:'').slice(0,6500);}catch(e){return '';}})()") { raw ->
+            val excerpt = decodeEvaluateJsString(raw)
+            prepareForInternalActivity()
+            startActivity(
+                vn.tp.yue.ui.YueAiChatActivity.createBrowserIntent(
+                    ctx = this,
+                    pageUrl = tab.url,
+                    pageTitle = tab.title,
+                    pageExcerpt = excerpt,
+                    initialQuery = initialQuery
+                )
+            )
+        }
+    }
+
+    override fun onActionModeStarted(mode: android.view.ActionMode?) {
+        super.onActionModeStarted(mode)
+        val tab = tabManager.activeTab()
+        val wv = tab?.webView ?: return
+        if (tab.isNtp) return
+        val menu = mode?.menu ?: return
+        if (menu.findItem(MENU_ASK_AYUE_ID) != null) return
+        menu.add(0, MENU_ASK_AYUE_ID, 0, getString(R.string.ai_ask_ayue)).setOnMenuItemClickListener {
+            wv.evaluateJavascript("(function(){try{return String(window.getSelection()||'');}catch(e){return '';}})()") { raw ->
+                val selected = decodeEvaluateJsString(raw).trim()
+                mode.finish()
+                if (selected.isNotEmpty()) {
+                    openAiAssistant(initialQuery = selected)
+                } else {
+                    openAiAssistant()
+                }
+            }
+            true
         }
     }
 }

@@ -1,5 +1,22 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.2-demo` *(Bản thử nghiệm nội bộ — chưa phát hành)*
+
+Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào hệ sinh thái **Tịch Phong Thiên Sơn**, giao diện **Kính mờ (`Frosted Glass`)** đồng bộ hệ thống Theme `.yth`, cầu nối 2 chiều với **Tịch Phong Nhạc Quán** & **YOYO**, cùng cơ chế tự định vị và tri thức chuẩn xác.
+
+- **Giao diện A Yue Agent & Hệ thống Theme `.yth`:**
+  - Cửa sổ nổi **Kính mờ (`Frosted Glass`)** đồng bộ trọn vẹn màu sắc, viền sáng rim và họa tiết `.yth` trên toàn bộ điểm mở (thanh công cụ, trang chủ, nút nổi trên trình duyệt và phím tắt màn hình chính `AYueLauncher`).
+  - Hiệu ứng mở/đóng mượt (`YueMotion`), cử chỉ kéo thanh tay cầm để ẩn xuống nhanh chóng, kèm vòng hào quang phản hồi theo giọng nói (`YueAssistantGlowView`).
+- **Trí tuệ Agent, Pool đa nhà cung cấp & Kỹ năng chuẩn xác:**
+  - Pool AI đa dịch vụ tự động chuyển khi chạm hạn mức (`Gemini`, `Gemma 4`, `Groq`, `OpenRouter :free`, `NVIDIA`, `Mistral`, `DeepSeek`) và tự chọn chế độ thông minh (`Auto`).
+  - Lưu lịch sử hội thoại, bộ nhớ dài hạn và **11 kỹ năng tích hợp sẵn** — bổ sung skill `yue_browser_expert` cùng cơ chế chặn `web_search` lạc đề để không bị nhầm lẫn thông tin với các dự án khác trùng tên.
+  - Hợp nhất toàn bộ cài đặt A Yue vào **Cài đặt trình duyệt → A Yue AI**, thêm mục **"Cách A Yue gọi bạn"** đồng bộ vào lời chào Smart Brief theo buổi và xưng hô tự nhiên trong hội thoại.
+- **Smart Brief Thời tiết, Giọng nói & Cầu nối Hệ sinh thái:**
+  - Thẻ thời tiết minh họa vector với khả năng tự định vị đa nguồn (`Network`/`GPS`/`Fused`) kèm đổi tên khu vực tiếng Việt cho ROM nội địa không có GMS, nút làm mới vị trí trực tiếp và công cụ `get_current_location_weather`.
+  - Hỗ trợ đọc giọng nói rảnh tay & đối thoại liên tục; cầu nối 2 chiều với **Tịch Phong Nhạc Quán** (Tri Âm tạo playlist, phát kho nhạc, Chiếu Âm, Tàng thư Drive/Telegram/Máy, chỉnh EQ, hẹn giờ tắt…) và cầu nối dịch tự động sang tiếng Trung giản thể cho trợ lý **YOYO** (Honor).
+
+---
+
 ## `v1.1.1`
 
 Ra mắt **Hệ thống Theme `.yth` & Kho giao diện**, hiệu ứng **Kính mờ (`Frosted Glass`)** toàn ứng dụng, nâng cấp bộ theme **Tịch Phong Cổ Phong**, hoàn thiện thanh công cụ trên cả 6 bố cục, tăng cường chống quảng cáo khi chạm và bổ sung tùy chọn đóng tab khi xóa dữ liệu duyệt web.
@@ -9,7 +26,7 @@ Ra mắt **Hệ thống Theme `.yth` & Kho giao diện**, hiệu ứng **Kính m
   - Đổi tên giao diện mặc định thành **`YueUI Theme`**; phân nhóm bộ sưu tập **`Tịch Phong`** với 8 theme Cổ Phong (`Xanh Cổ Phong`, `Thủy Mặc Sơn Thủy`, `Cung Đình Hoàng Kim`, `Đỏ Trầm`, `Tím Mộng Mơ`, `Zen`, `Tết Nguyên Đán`, `Tịch Phong Dark`), mỗi theme đều có ảnh nền `1080×2400 WebP` riêng đóng gói trong `.yth` và họa tiết vector Cổ Phong đồng bộ trên Cài đặt, Menu & Thanh công cụ.
   - Bổ sung hiệu ứng **Kính mờ (`Frosted Glass`)** chuẩn Android SDK (`RenderNode` + `RenderEffect` + AGSL `REFRACTION_AGSL` / `HIGHLIGHT_AGSL` + `FLAG_BLUR_BEHIND`) trên cả **6 bố cục thanh công cụ**, **Trang chủ (NTP)**, **Menu công cụ**, **Cài đặt**, **Tab Switcher** và **Hộp thoại** (không ảnh hưởng hiệu năng lướt web).
 - **Giao diện, Bố cục & Cài đặt:**
-  - Mở **tự ẩn thanh công cụ khi vuốt** cho cả 6 bố cục (`Via`, `Chrome`, `Brave`, `Firefox`, `Vivaldi`, `Tịch Phong Zen`).
+  - Mở **tự ẩn thanh công cụ khi vuốt** cho cả 6 bố cục (`Yue UI (Thanh nổi)`, `Thanh đáy gọn (1 hàng)`, `Thanh trên chuẩn (Cổ điển)`, `Hai tầng đối xứng (Trên + Dưới)`, `Cụm kép dưới đáy (2 tầng)`, `Thanh tab ngang (Trên đỉnh)`).
   - Tái thiết Cài đặt Giao diện: thêm nút chuyển nhanh về **`YueUI Theme`**, ẩn `Màu nhấn` và `Chế độ giao diện` khi đang dùng theme tuỳ chỉnh để tránh nhầm lẫn.
 - **Bảo mật, Quyền riêng tư & Hệ sinh thái:**
   - Gia cố Shields chống chuyển hướng quảng cáo kích hoạt đúng lúc chạm trên player (`tab.isVideoProtected()` + `ANTI_TAP_HIJACK_JS` vô hiệu hóa lớp phủ trong suốt).

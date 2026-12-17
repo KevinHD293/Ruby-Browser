@@ -1,0 +1,724 @@
+package vn.tp.yue.ai
+
+import android.app.SearchManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.MediaStore
+import android.provider.Settings
+import vn.tp.yue.core.YueBrowserActivity
+import vn.tp.yue.nativecore.YueNative
+import vn.tp.yue.ui.YueBookmarksActivity
+import vn.tp.yue.ui.YueHistoryActivity
+import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Zero-token local router executed before calling remote LLMs.
+ * Handles time/date, math/unit conversions, ~20 system settings & floating Settings.Panels,
+ * camera/maps/calendar/music/email device actions, clock timer/alarm UI, safe dial/SMS UI,
+ * browser screens, installed apps (with Play Store fallback), and assistant handoff.
+ */
+object YueLocalActionRouter {
+
+    sealed class RouteResult {
+        data class Handled(
+            val replyText: String,
+            val card: AgentActionCard? = null,
+            val suppressTts: Boolean = false,
+            val extraCards: List<AgentActionCard> = emptyList()
+        ) : RouteResult() {
+            fun allCards(): List<AgentActionCard> = buildList {
+                card?.let { add(it) }
+                addAll(extraCards)
+            }
+        }
+        data object NotHandled : RouteResult()
+    }
+
+    private data class SystemSettingEntry(
+        val key: String,
+        val aliases: List<String>,
+        val labelVi: String,
+        val settingsAction: String,
+        val panelAction: String? = null
+    )
+
+    private val SYSTEM_SETTINGS = buildList {
+        val pWifi = if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_WIFI else null
+        val pNet = if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else null
+        val pVol = if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_VOLUME else null
+        val pNfc = if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_NFC else null
+        val notifAct = if (Build.VERSION.SDK_INT >= 26) Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS else Settings.ACTION_SETTINGS
+        val dndAct = if (Build.VERSION.SDK_INT >= 26) Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS else Settings.ACTION_SOUND_SETTINGS
+
+        add(SystemSettingEntry("wifi", listOf("wifi", "wi-fi", "mang wifi"), "Wi-Fi", Settings.ACTION_WIFI_SETTINGS, pWifi))
+        add(SystemSettingEntry("internet", listOf("4g", "5g", "du lieu", "du lieu di dong", "mang", "internet", "data"), "Internet & Dữ liệu", Settings.ACTION_WIRELESS_SETTINGS, pNet))
+        add(SystemSettingEntry("volume", listOf("am luong", "am thanh", "loa", "nhac chuong", "volume", "sound"), "Âm lượng & Âm thanh", Settings.ACTION_SOUND_SETTINGS, pVol))
+        add(SystemSettingEntry("nfc", listOf("nfc"), "NFC", Settings.ACTION_NFC_SETTINGS, pNfc))
+        add(SystemSettingEntry("bluetooth", listOf("bluetooth", "blutooth", "tai nghe"), "Bluetooth", Settings.ACTION_BLUETOOTH_SETTINGS))
+        add(SystemSettingEntry("battery", listOf("pin", "tiet kiem pin", "sac pin", "battery"), "Pin & Tiết kiệm pin", Settings.ACTION_BATTERY_SAVER_SETTINGS))
+        add(SystemSettingEntry("display", listOf("man hinh", "do sang", "hien thi", "display", "brightness"), "Màn hình & Độ sáng", Settings.ACTION_DISPLAY_SETTINGS))
+        add(SystemSettingEntry("apps", listOf("ung dung", "quan ly ung dung", "apps"), "Quản lý Ứng dụng", Settings.ACTION_APPLICATION_SETTINGS))
+        add(SystemSettingEntry("location", listOf("dinh vi", "vi tri", "gps", "location"), "Vị trí / GPS", Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+        add(SystemSettingEntry("datetime", listOf("ngay gio", "mui gio", "ngay va gio", "date"), "Ngày & Giờ", Settings.ACTION_DATE_SETTINGS))
+        add(SystemSettingEntry("language", listOf("ngon ngu", "ban phim", "language"), "Ngôn ngữ", Settings.ACTION_LOCALE_SETTINGS))
+        add(SystemSettingEntry("notifications", listOf("thong bao", "notification", "notifications"), "Thông báo", notifAct))
+        add(SystemSettingEntry("security", listOf("bao mat", "van tay", "mat khau", "security"), "Bảo mật", Settings.ACTION_SECURITY_SETTINGS))
+        add(SystemSettingEntry("dnd", listOf("khong lam phien", "im lang", "dnd", "do not disturb"), "Không làm phiền", dndAct))
+        add(SystemSettingEntry("hotspot", listOf("hotspot", "phat wifi", "diem phat", "chia se mang"), "Điểm phát sóng", Settings.ACTION_WIRELESS_SETTINGS))
+        add(SystemSettingEntry("accessibility", listOf("tro nang", "accessibility"), "Trợ năng", Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        add(SystemSettingEntry("developer", listOf("nha phat trien", "developer", "usb debugging"), "Tùy chọn Nhà phát triển", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+        add(SystemSettingEntry("device_info", listOf("gioi thieu", "thong tin may", "thong tin dien thoai", "about phone"), "Thông tin Thiết bị", Settings.ACTION_DEVICE_INFO_SETTINGS))
+        add(SystemSettingEntry("assistant", listOf("tro ly mac dinh", "giong noi", "assistant settings"), "Cài đặt Trợ lý", Settings.ACTION_VOICE_INPUT_SETTINGS))
+        add(SystemSettingEntry("settings", listOf("cai dat", "cai dat may", "thiet lap", "settings"), "Cài đặt Thiết bị", Settings.ACTION_SETTINGS))
+    }
+
+    private val TIME_RE = Regex("(?i)^(mấy giờ|may gio|bây giờ là mấy giờ|what time is it)\\??$")
+    private val DATE_RE = Regex("(?i)^(hôm nay ngày mấy|hom nay ngay may|ngày mấy|what date is it|today's date)\\??$")
+    private val BOOKMARKS_RE = Regex("(?i)^(?:mở|mo|xem|open)\\s+(?:dấu trang|dau trang|bookmarks?)\\s*$")
+    private val HISTORY_RE = Regex("(?i)^(?:mở|mo|xem|open)\\s+(?:lịch sử|lich su|history)\\s*$")
+    private val TIMER_RE = Regex("(?i)^(?:đặt\\s+)?hẹn\\s+giờ\\s+(\\d+)\\s*(giây|giay|phút|phut|giờ|gio|s|m|min|h)\\b.*")
+    private val ALARM_RE = Regex("(?i)^(?:đặt\\s+)?báo\\s+thức\\s+(\\d{1,2})(?:[:hg](\\d{1,2}))?\\b.*")
+    private val MAPS_RE = Regex("(?i)^(?:chỉ đường|chi duong|tìm đường|tim duong|mở bản đồ|mo ban do|directions to)\\s+(.{2,80})$")
+    private val CAMERA_RE = Regex("(?i)^(?:mở|mo|bat|bật|open)\\s+(?:camera|máy ảnh|may anh|chụp ảnh|chup anh|quay video|quay phim)$")
+    private val PLAY_MUSIC_RE = Regex("(?i)^(?:phát nhạc|phat nhac|nghe bài|nghe bai|mở bài|mo bai|play song|play music)\\s+(.{2,70})$")
+    private val CALENDAR_RE = Regex("(?i)^(?:tạo lịch|tao lich|thêm lịch|them lich|nhắc lịch|nhac lich|đặt lịch|dat lich)\\s+(.{2,80})$")
+    private val OPEN_SETTING_PREFIX_RE = Regex("(?i)^(?:mở|mo|bật|bat|tắt|tat|chỉnh|chinh|open|toggle)\\s+(?:cài đặt\\s+|cai dat\\s+|bảng\\s+|bang\\s+)?(.{2,40})$")
+    private val OPEN_APP_RE = Regex("(?i)^(?:mở|mo|open|chạy|launch)\\s+(.{2,40})$")
+    private val SEARCH_WEB_RE = Regex("(?i)^(?:tìm trên web|tim tren web|tìm kiếm|search web|google)\\s+(.+)$")
+    private val DIAL_RE = Regex("(?i)^(?:gọi|goi|call)\\s+(\\+?[0-9][0-9\\s.-]{5,16})$")
+    private val SMS_RE = Regex("(?i)^(?:nhắn tin|nhan tin|gửi tin nhắn|gui tin nhan|sms)\\s+(\\+?[0-9][0-9\\s.-]{5,16})(?:\\s+(.+))?$")
+    private val HANDOFF_RE = Regex("(?i)^(?:nhờ|nho|hỏi|hoi|nói|noi|bảo|bao|chuyển sang|chuyen sang)\\s+(google|yoyo|bixby|chatgpt|copilot|deepseek|claude|perplexity)\\b[:,\\s]*(.*)$")
+    private val NQ_EQ_RE = Regex("(?i)^(?:(?:chỉnh|chinh|đặt|dat|đổi|doi|bật|bat|tắt|tat|áp dụng|ap dung)\\s+(?:eq|equalizer|bộ chỉnh âm|hiệu ứng âm thanh|âm thanh|am thanh|chế độ âm thanh|che do am thanh)|(?:bật|bat|tắt|tat|chỉnh|chinh)\\s+(?:chế độ\\s+)?)((?:3d|hd|bit[-\\s]?perfect|dolby|dsee(?:\\s+hx)?|clearaudio\\+?|s-?force|dts|reverb|tiếng vang|đại sảnh|phòng lớn|cổ cầm|co cam|tỳ bà|ty ba|nhị hồ|nhi ho|sáo trúc|sao truc|thiền định|thien dinh|zen|giọng hát|giong hat|vocal|thiên nhiên|thien nhien|nature|tăng bass|tang bass|bass boost|bass|đêm khuya|dem khuya|night mode|nguyên âm|nguyen am|flat|mặc định|trầm lực|tram luc|thanh ca|linh tiêu|linh tieu|hòa tấu|hoa tau|đàm thoại|dam thoai).*?)(?:\\s+(?:trên|bên|trong|của)\\s+(?:nhạc quán|nhac quan))?\\s*$")
+    private val NQ_EQ_SIMPLE_RE = Regex("(?i)^(?:chỉnh|chinh|đổi|doi|đặt|dat|mở|mo)\\s+(?:eq|equalizer|hiệu ứng âm thanh)\\s+(?:thành|sang|kiểu|chế độ|là)?\\s*(.+?)(?:\\s+(?:trên|bên|trong|của)\\s+(?:nhạc quán|nhac quan))?\\s*$")
+    private val NQ_VAULT_RE = Regex("(?i)^(?:mở|mo|phát|phat|nghe|tìm|tim|bật|bat)\\s+(?:ngẫu nhiên\\s+)?(?:1\\s+bài\\s+|nhạc\\s+|bài\\s+(?:hát\\s+)?)?(?:(.+?)\\s+)?(?:trên|trong|từ|ở|của)\\s+(?:tàng thư\\s+|tang thu\\s+)?(google\\s+drive|drive|telegram|tg|nhạc trên máy|nhac tren may|trên máy|tren may|máy)(?:\\s+(?:nhạc quán|nhac quan|trên nhạc quán|bên nhạc quán))?\\s*$")
+    private val NQ_CREATE_PLAYLIST_RE = Regex("(?i)^(?:tạo|tao|lập|lap|làm|lam|soạn|soan|sinh)\\s+(?:giúp\\s+|hộ\\s+|cho\\s+anh\\s+|cho\\s+mình\\s+)?(?:1\\s+|một\\s+)?(?:playlist|tuyển tập|tuyen tap|danh sách phát|danh sach phat|list nhạc|list nhac)\\b(.*)$")
+    private val NQ_CHIEU_AM_RE = Regex("(?i)^(?:(?:tìm|tim|mở|mo|phát|phat|nghe|xem|search)\\s+(?:youtube\\s+|mv\\s+|video\\s+|bài\\s+|nhạc\\s+)?(?:trên|bên|trong|ở|từ|qua)?\\s*(?:chiếu âm|chieu am|chiếu ảnh|chieu anh|youtube\\s+(?:trên|bên|trong)\\s+(?:nhạc quán|nhac quan))|(?:nhờ|nho|kêu|keu|bảo|bao|mở|mo)?\\s*(?:chiếu âm|chieu am|chiếu ảnh|chieu anh)(?:\\s+(?:tìm|tim|mở|mo|phát|phat|nghe|xem|search))?)[:,\\s]+(.+)$")
+    private val NQ_BROWSE_RE = Regex("(?i)^(?:xem|mở|mo|đọc|doc|phát|phat|nghe)\\s+(?:danh sách\\s+)?(bài(?:\\s+hát)?\\s+yêu thích|yêu thích|yeu thich|lịch sử(?:\\s+nghe)?|lich su(?:\\s+nghe)?|bảng xếp hạng|bang xep hang|bxh|playlist(?:\\s+của tôi)?|tv\\s*show|nhạc phim)\\s+(?:bên|trên|trong|ở|của)\\s+(?:nhạc quán|nhac quan)(?:\\s+(.+))?\\s*$")
+    private val NQ_NAV_RE = Regex("(?i)^(?:mở|mo|vào|vao|chuyển sang|chuyen sang)\\s+(?:mục\\s+|trang\\s+|tab\\s+)?(chiếu âm|chieu am|chiếu ảnh|chieu anh|tọa thiền|toa thien|linh đài|linh dai|tiết khí|tiet khi|24 tiết khí|tàng thư các|tang thu cac|nhạc trên máy|nhac tren may|nhạc ngoại tuyến|hiệu ứng âm thanh|eq|peq|tịch phong link|tich phong link|vạn thanh lưu|van thanh luu|gieo quẻ|gieo que|đố vui|do vui|sảnh cầu khúc|google drive|telegram|tri âm(?:\\s+đạo sĩ)?|tri am|bảng vàng|niên giám|phong hoa nhạc phổ|đĩa nhạc|nghệ sĩ|cài đặt)(?:\\s+(?:bên|trên|trong|của)\\s+(?:nhạc quán|nhac quan))?\\s*$")
+    private val NQ_CONNECT_RE = Regex("(?i)^(?:kết nối|ket noi|kiểm tra|kiem tra|mở|mo|bật|bat|vào|vao)\\s+(?:với\\s+|ứng dụng\\s+|app\\s+)?(?:tịch phong\\s+|tich phong\\s+)?(?:nhạc quán|nhac quan)(?:\\s+(?:đi|di|nào|nao|nhé|nhe))?\\s*$")
+    private val NQ_TRIAM_RE = Regex("(?i)^(?:kêu|keu|nhờ|nho|bảo|bao|hỏi|hoi|nói|noi)\\s+(?:ai\\s+|trợ lý\\s+|tro ly\\s+)?(?:nhạc quán|nhac quan|tri âm(?:\\s+đạo sĩ)?|tri am(?:\\s+dao si)?)\\b[:,\\s]*(.+)$")
+    private val NQ_PLAY_RE = Regex("(?i)^(?:(?:mở|mo|phát|phat|nghe|bật|bat|tìm|tim)\\s+(?:1\\s+|một\\s+)?(?:bài\\s+|ca khúc\\s+|nhạc\\s+|playlist\\s+)?(.+?)\\s+(?:bên|trong|trên|ở|của)\\s+(?:nhạc quán|nhac quan)|(?:nhạc quán|nhac quan)\\s+(?:mở|mo|phát|phat|bật|bat|nghe)\\s+(?:1\\s+|một\\s+)?(?:bài\\s+|nhạc\\s+)?(.+?))\\s*$")
+    private val NQ_STATUS_RE = Regex("(?i)^(?:nhạc quán|nhac quan)?\\s*(?:đang phát bài gì|dang phat bai gi|đang nghe bài gì|bài gì đang phát)(?:\\s+(?:bên|trên)\\s+(?:nhạc quán|nhac quan))?\\??$")
+    private val NQ_CTRL_RE = Regex("(?i)^(?:(tạm\\s+)?dừng|dung|pause|tiếp tục|tiep tuc|phát tiếp|qua bài|qua bai|bài tiếp|next|bài trước|bai truoc|previous|phát ngẫu nhiên|nghe ngẫu nhiên|lặp lại\\s+(?:1|một)\\s+bài|lặp lại\\s+(?:tất cả|danh sách)|tắt lặp lại)(?:\\s+(?:nhạc\\s+)?(?:bên|trong|trên|của)\\s*(?:nhạc quán|nhac quan))?\\s*$")
+    private val NQ_FAV_RE = Regex("(?i)^(?:thả tim|tha tim|thích bài này|thich bai nay|bỏ thích bài này|bo thich bai nay|bỏ tim|bo tim|thêm vào yêu thích|them vao yeu thich|lưu bài hát này|luu bai hat nay|toggle favorite)(?:\\s+(?:bên|trên|trong)\\s+(?:nhạc quán|nhac quan))?\\s*$")
+    private val NQ_SEEK_RE = Regex("(?i)^(?:tua|tới|lui|tiến|lùi|seek)\\s*(tới|toi|lên|len|tiến|tien|lui|lùi|trở lại|tro lai|forward|back)?\\s*(\\d{1,3})\\s*(giây|giay|s|phút|phut|m|min)\\b(?:\\s+(?:trên|bên)\\s+(?:nhạc quán|nhac quan))?\\s*$")
+    private val NQ_SLEEP_RE = Regex("(?i)^(?:(hủy|huy|tắt|tat|bỏ|bo)\\s+(?:hẹn giờ\\s+)?tắt nhạc|(?:hẹn giờ\\s+|hen gio\\s+)?tắt nhạc\\s+(?:sau\\s+)?(\\d{1,3})\\s*(?:phút|phut|p|m|min)(?:\\s+(?:bên|trên)\\s+(?:nhạc quán|nhac quan))?|(?:đặt|dat)\\s+hẹn giờ tắt nhạc\\s+(\\d{1,3})\\s*(?:phút|phut|p|m|min)?)\\s*$")
+    private val NQ_QUEUE_RE = Regex("(?i)^(?:(?:xem|mở|mo|hiện|hien)\\s+(?:danh sách\\s+)?(?:hàng đợi|hang doi|queue)(?:\\s+(?:nhạc quán|nhac quan))?|(?:phát|phat|mở|mo|chuyển|chuyen)\\s+(?:bài\\s+)?(?:số|so|thứ|thu)\\s*(\\d{1,3})(?:\\s+trong\\s+(?:hàng đợi|hang doi|queue))?)\\s*$")
+    private val NQ_RITUAL_RE = Regex("(?i)^(?:(?:bật|bat|mở|mo|vào|vao)\\s+)?chế độ\\s+(tập trung|tap trung|thư giãn|thu gian|ngủ ngon|ngu ngon|đi ngủ|di ngu|focus|sleep)\\s*$")
+    private val BROWSER_BOOKMARK_RE = Regex("(?i)^(?:lưu trang(?:\\s+này)?(?:\\s+vào\\s+dấu trang)?|luu trang(?:\\s+nay)?(?:\\s+vao\\s+dau\\s+trang)?|thêm vào dấu trang|them vao dau trang|bookmark(?:\\s+(?:trang\\s+này|this\\s+page))?|save bookmark)\\s*$")
+    private val BROWSER_TAB_RE = Regex("(?i)^(?:mở|mo|tạo|tao|open)\\s+(?:1\\s+|một\\s+)?tab\\s+(ẩn danh|an danh|riêng tư|rieng tu|incognito|mới|moi|new)(?:\\s+mới)?\\s*$")
+    private val BROWSER_SHIELDS_RE = Regex("(?i)^(?:(bật|bat|tắt|tat|đổi|doi)\\s+(?:yue\\s+)?(?:chặn quảng cáo|chan quang cao|shields|khiên bảo vệ|khien bao ve))\\s*$")
+
+    private val COMPOUND_SPLIT_RE = Regex("(?i)(?:\\s*,\\s*(?:rồi|roi|sau đó|sau do|và|va|tiếp theo)?\\s*|\\s+(?:rồi|roi|sau đó|sau do)\\s+)")
+
+    private fun looksLocalClause(clause: String): Boolean {
+        val c = clause.trim()
+        if (c.isEmpty()) return false
+        return TIME_RE.matches(c) || DATE_RE.matches(c) || BOOKMARKS_RE.matches(c) || HISTORY_RE.matches(c) ||
+            TIMER_RE.matches(c) || ALARM_RE.matches(c) || CAMERA_RE.matches(c) || MAPS_RE.matches(c) ||
+            CALENDAR_RE.matches(c) || BROWSER_BOOKMARK_RE.matches(c) || BROWSER_TAB_RE.matches(c) ||
+            BROWSER_SHIELDS_RE.matches(c) || NQ_EQ_RE.matches(c) || NQ_EQ_SIMPLE_RE.matches(c) ||
+            NQ_VAULT_RE.matches(c) || NQ_CHIEU_AM_RE.matches(c) || NQ_NAV_RE.matches(c) ||
+            NQ_CTRL_RE.matches(c) || NQ_FAV_RE.matches(c) || NQ_SEEK_RE.matches(c) ||
+            NQ_SLEEP_RE.matches(c) || NQ_QUEUE_RE.matches(c) || NQ_PLAY_RE.matches(c) ||
+            NQ_RITUAL_RE.matches(c) || OPEN_SETTING_PREFIX_RE.matches(c)
+    }
+
+    fun tryHandle(ctx: Context, rawInput: String, pageUrl: String = "", pageTitle: String = ""): RouteResult {
+        val input = rawInput.trim()
+        if (input.isEmpty()) return RouteResult.NotHandled
+
+        val single = tryHandleSingle(ctx, input, pageUrl, pageTitle)
+        if (single !is RouteResult.NotHandled) return single
+
+        val clauses = input.split(COMPOUND_SPLIT_RE).map { it.trim() }.filter { it.isNotEmpty() }
+        if (clauses.size in 2..3 && clauses.all { looksLocalClause(it) }) {
+            val parts = ArrayList<RouteResult.Handled>(clauses.size)
+            for (clause in clauses) {
+                val res = tryHandleSingle(ctx, clause, pageUrl, pageTitle)
+                if (res is RouteResult.Handled) {
+                    parts.add(res)
+                }
+            }
+            if (parts.isNotEmpty()) {
+                val mergedReply = parts.joinToString("\n") { it.replyText }
+                val mergedCards = parts.flatMap { it.allCards() }
+                return RouteResult.Handled(
+                    replyText = mergedReply,
+                    card = mergedCards.firstOrNull(),
+                    suppressTts = parts.any { it.suppressTts },
+                    extraCards = if (mergedCards.size > 1) mergedCards.drop(1) else emptyList()
+                )
+            }
+        }
+        return RouteResult.NotHandled
+    }
+
+    private fun tryHandleSingle(ctx: Context, input: String, pageUrl: String, pageTitle: String): RouteResult {
+
+        if (TIME_RE.matches(input)) {
+            val t = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+            return RouteResult.Handled("Bây giờ là $t.")
+        }
+        if (DATE_RE.matches(input)) {
+            val d = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale.getDefault()).format(Date())
+            return RouteResult.Handled("Hôm nay là $d.")
+        }
+
+        if (BOOKMARKS_RE.matches(input)) {
+            ctx.startActivity(Intent(ctx, YueBookmarksActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return RouteResult.Handled(
+                "Đã mở Dấu trang Yue.",
+                AgentActionCard("app", "Dấu trang Yue", "Danh sách trang đã lưu")
+            )
+        }
+        if (HISTORY_RE.matches(input)) {
+            ctx.startActivity(Intent(ctx, YueHistoryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return RouteResult.Handled(
+                "Đã mở Lịch sử duyệt web Yue.",
+                AgentActionCard("app", "Lịch sử Yue", "Các trang đã truy cập")
+            )
+        }
+        if (BROWSER_BOOKMARK_RE.matches(input)) {
+            val exec = YueAgentTools.executeBrowserControl(ctx, "bookmark_current", pageUrl, pageTitle)
+            return RouteResult.Handled(exec.json.optString("message"), exec.card)
+        }
+        BROWSER_TAB_RE.matchEntire(input)?.let { m ->
+            val kind = normalize(m.groupValues[1])
+            val act = if (kind.contains("an danh") || kind.contains("rieng tu") || kind.contains("incognito")) {
+                "open_incognito"
+            } else {
+                "open_new_tab"
+            }
+            val exec = YueAgentTools.executeBrowserControl(ctx, act)
+            return RouteResult.Handled(exec.json.optString("message"), exec.card)
+        }
+        BROWSER_SHIELDS_RE.matchEntire(input)?.let { m ->
+            val verb = normalize(m.groupValues[1])
+            val act = when {
+                verb.startsWith("bat") -> "shields_on"
+                verb.startsWith("tat") -> "shields_off"
+                else -> "toggle_shields"
+            }
+            val exec = YueAgentTools.executeBrowserControl(ctx, act)
+            return RouteResult.Handled(exec.json.optString("message"), exec.card)
+        }
+
+        if (YueNative.ensureLoaded()) {
+            val nativeRes = YueNative.nativeAiEvalMath(input)
+            if (nativeRes.isNotEmpty()) return RouteResult.Handled("Kết quả: $nativeRes")
+        }
+
+        TIMER_RE.matchEntire(input)?.let { m ->
+            val value = m.groupValues[1].toIntOrNull() ?: return@let
+            val unit = m.groupValues[2].lowercase(Locale.ROOT)
+            val seconds = when {
+                unit.startsWith("giờ") || unit.startsWith("gio") || unit == "h" -> value * 3600
+                unit.startsWith("phút") || unit.startsWith("phut") || unit == "m" || unit == "min" -> value * 60
+                else -> value
+            }
+            if (seconds in 1..86400) {
+                val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                    putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (intent.resolveActivity(ctx.packageManager) != null) {
+                    ctx.startActivity(intent)
+                    return RouteResult.Handled(
+                        "Đã mở hẹn giờ $value $unit trên ứng dụng Đồng hồ.",
+                        AgentActionCard("timer", "Hẹn giờ $value $unit", "Ứng dụng Đồng hồ")
+                    )
+                }
+            }
+        }
+
+        ALARM_RE.matchEntire(input)?.let { m ->
+            val hour = m.groupValues[1].toIntOrNull() ?: return@let
+            val min = m.groupValues[2].toIntOrNull() ?: 0
+            if (hour in 0..23 && min in 0..59) {
+                val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                    putExtra(AlarmClock.EXTRA_HOUR, hour)
+                    putExtra(AlarmClock.EXTRA_MINUTES, min)
+                    putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (intent.resolveActivity(ctx.packageManager) != null) {
+                    ctx.startActivity(intent)
+                    val hhmm = String.format(Locale.getDefault(), "%02d:%02d", hour, min)
+                    return RouteResult.Handled(
+                        "Đã mở đặt báo thức $hhmm.",
+                        AgentActionCard("alarm", "Báo thức $hhmm", "Ứng dụng Đồng hồ")
+                    )
+                }
+            }
+        }
+
+        NQ_EQ_RE.matchEntire(input)?.let { m ->
+            if (normalize(input).contains("nhac quan") || YueEcosystemBridge.isNhacQuanBridgeReady(ctx)) {
+                val cmd = m.groupValues[1].trim()
+                val out = YueEcosystemBridge.setAudioEffect(ctx, if (normalize(input).startsWith("tat ")) "tat $cmd" else cmd)
+                return RouteResult.Handled(out.message, out.card)
+            }
+        }
+        NQ_EQ_SIMPLE_RE.matchEntire(input)?.let { m ->
+            if (normalize(input).contains("nhac quan") || YueEcosystemBridge.isNhacQuanBridgeReady(ctx)) {
+                val out = YueEcosystemBridge.setAudioEffect(ctx, m.groupValues[1].trim())
+                return RouteResult.Handled(out.message, out.card)
+            }
+        }
+        NQ_VAULT_RE.matchEntire(input)?.let { m ->
+            val songQ = m.groupValues[1].trim()
+            val srcRaw = normalize(m.groupValues[2])
+            val src = when {
+                srcRaw.contains("telegram") || srcRaw == "tg" -> "telegram"
+                srcRaw.contains("may") -> "local"
+                else -> "drive"
+            }
+            val shuf = normalize(input).contains("ngau nhien")
+            val out = YueEcosystemBridge.playVault(ctx, src, songQ, shuffle = shuf, autoPlay = true)
+            val startedAudio = out.ok && out.rawJson.optBoolean("autoPlayed", false)
+            return RouteResult.Handled(out.message, out.card, suppressTts = startedAudio)
+        }
+        NQ_CREATE_PLAYLIST_RE.matchEntire(input)?.let { m ->
+            val rawTail = m.groupValues[1].trim()
+            val normTail = normalize(rawTail)
+            if (!normTail.contains("chieu am") && !normTail.contains("chieu anh") && !normTail.contains("youtube") &&
+                (normTail.contains("nhac quan") || YueEcosystemBridge.isNhacQuanBridgeReady(ctx))
+            ) {
+                val cleanTopic = rawTail
+                    .replace(Regex("(?i)\\b(?:bên|trên|trong|ở|của)\\s+(?:nhạc quán|nhac quan)\\b"), "")
+                    .trim()
+                val promptTriAm = if (cleanTopic.isBlank()) "Tạo playlist nhạc Cổ Phong chọn lọc" else "Tạo playlist $cleanTopic"
+                val out = YueEcosystemBridge.askTriAm(ctx, promptTriAm, autoPlay = true, savePlaylist = true)
+                return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+            }
+        }
+        NQ_NAV_RE.matchEntire(input)?.let { m ->
+            val target = m.groupValues[1].trim()
+            val mentionsNq = normalize(input).contains("nhac quan")
+            if (mentionsNq || YueEcosystemBridge.isNhacQuanBridgeReady(ctx)) {
+                val out = YueEcosystemBridge.openNhacQuanScreen(ctx, target)
+                return RouteResult.Handled(out.message, out.card)
+            }
+        }
+        NQ_CHIEU_AM_RE.matchEntire(input)?.let { m ->
+            val q = m.groupValues[1]
+                .replace(Regex("(?i)\\b(?:trên|bên|trong|của)\\s+(?:nhạc quán|nhac quan)\\b"), "")
+                .trim()
+            if (q.isNotEmpty()) {
+                val normIn = normalize(input)
+                val wantsVideo = normIn.startsWith("xem ") || normIn.contains(" mv") || normIn.contains("video ")
+                val out = YueEcosystemBridge.searchAndPlayChieuAm(ctx, q, autoPlay = true, videoMode = wantsVideo)
+                return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+            }
+        }
+        NQ_BROWSE_RE.matchEntire(input)?.let { m ->
+            val sec = m.groupValues[1].trim()
+            val q = m.groupValues[2].trim()
+            val normIn = normalize(input)
+            val autoPlay = normIn.startsWith("phat ") || normIn.startsWith("nghe ")
+            val out = YueEcosystemBridge.browseNhacQuan(ctx, sec, q, autoPlay = autoPlay)
+            return RouteResult.Handled(out.message, out.card, suppressTts = out.ok && autoPlay)
+        }
+        NQ_CONNECT_RE.matchEntire(input)?.let {
+            val out = YueEcosystemBridge.getStatus(ctx)
+            if (out.ok) return RouteResult.Handled("Đã kết nối Tịch Phong Nhạc Quán. ${out.message}", out.card)
+            return RouteResult.Handled(out.message, out.card)
+        }
+        NQ_STATUS_RE.matchEntire(input)?.let {
+            val out = YueEcosystemBridge.getStatus(ctx)
+            return RouteResult.Handled(out.message, out.card)
+        }
+        NQ_CTRL_RE.matchEntire(input)?.let {
+            val mentionsNq = normalize(input).contains("nhac quan")
+            if (mentionsNq || YueEcosystemBridge.isNhacQuanBridgeReady(ctx)) {
+                val norm = normalize(input)
+                val cmd = when {
+                    norm.contains("dung") || norm.contains("pause") -> "pause"
+                    norm.contains("qua bai") || norm.contains("next") || norm.contains("bai tiep") -> "next"
+                    norm.contains("bai truoc") || norm.contains("previous") -> "prev"
+                    norm.contains("ngau nhien") -> "shuffle"
+                    norm.contains("tat lap") -> "repeat_off"
+                    norm.contains("lap lai 1") || norm.contains("lap lai mot") -> "repeat_one"
+                    norm.contains("lap lai") -> "repeat_all"
+                    else -> "toggle"
+                }
+                val out = YueEcosystemBridge.controlPlayback(ctx, cmd)
+                val resumesMusic = out.ok && cmd in setOf("play", "toggle", "next", "prev", "shuffle")
+                return RouteResult.Handled(out.message, out.card, suppressTts = resumesMusic)
+            }
+        }
+        NQ_PLAY_RE.matchEntire(input)?.let { m ->
+            val songQuery = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
+            if (songQuery.isNotEmpty()) {
+                val normQ = normalize(songQuery)
+                val out = if (normQ == "ngau nhien" || normQ == "nhac ngau nhien" || normQ == "1 bai ngau nhien") {
+                    YueEcosystemBridge.controlPlayback(ctx, "shuffle")
+                } else {
+                    YueEcosystemBridge.playSong(ctx, songQuery)
+                }
+                return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+            }
+        }
+        NQ_TRIAM_RE.matchEntire(input)?.let { m ->
+            val triPrompt = m.groupValues[1].trim()
+            val normP = normalize(triPrompt)
+            val mentionsTriAm = normalize(input).contains("tri am") || normP.contains("playlist") || normP.contains("tuyen tap") || normP.contains("danh sach") || normP.contains("goi y") || normP.contains("ke ")
+            val savePl = normP.contains("luu") || normP.contains("tao ") || normP.contains("lap ") || normP.contains("soan ")
+            val isQuickPlay = Regex("^(?:mo|phat|bat|nghe)\\s+(?:1\\s+|mot\\s+)?(?:bai\\s+)?(.+)$").matchEntire(normP)
+            val out = if (isQuickPlay != null && !mentionsTriAm) {
+                val songName = triPrompt.replace(Regex("(?i)^(?:mở|phát|bật|nghe)\\s+(?:1\\s+|một\\s+)?(?:bài\\s+|ca khúc\\s+)?"), "").trim()
+                if (songName.isBlank() || normalize(songName) in setOf("nhac", "nhac hay", "1 bai", "mot bai", "ngau nhien")) {
+                    YueEcosystemBridge.controlPlayback(ctx, "shuffle")
+                } else {
+                    YueEcosystemBridge.playSong(ctx, songName)
+                }
+            } else {
+                YueEcosystemBridge.askTriAm(ctx, triPrompt, autoPlay = true, savePlaylist = savePl)
+            }
+            return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+        }
+        if (NQ_FAV_RE.matches(input)) {
+            val out = YueEcosystemBridge.toggleFavorite(ctx)
+            val isPlaying = out.rawJson.optBoolean("playing", false)
+            return RouteResult.Handled(out.message, out.card, suppressTts = isPlaying)
+        }
+        NQ_SEEK_RE.matchEntire(input)?.let { m ->
+            val dir = normalize(m.groupValues[1])
+            val amount = m.groupValues[2].toIntOrNull() ?: 15
+            val unit = normalize(m.groupValues[3])
+            val secs = if (unit.startsWith("p") || unit.startsWith("m")) amount * 60 else amount
+            val isBack = dir.contains("lui") || dir.contains("tro lai") || dir == "back"
+            val signedMs = (if (isBack) -secs else secs) * 1000L
+            val out = YueEcosystemBridge.seekPlayback(ctx, signedMs)
+            return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+        }
+        NQ_SLEEP_RE.matchEntire(input)?.let { m ->
+            val isCancel = m.groupValues[1].isNotBlank()
+            val mins = (m.groupValues[2].ifBlank { m.groupValues[3] }).toIntOrNull() ?: 0
+            val out = YueEcosystemBridge.setSleepTimer(ctx, mins, cancel = isCancel || mins <= 0)
+            val isPlaying = out.rawJson.optBoolean("playing", false)
+            return RouteResult.Handled(out.message, out.card, suppressTts = isPlaying)
+        }
+        NQ_QUEUE_RE.matchEntire(input)?.let { m ->
+            val idx = m.groupValues[1].toIntOrNull() ?: -1
+            val out = YueEcosystemBridge.manageQueue(ctx, idx)
+            val isPlaying = idx > 0 || out.rawJson.optBoolean("playing", false)
+            return RouteResult.Handled(out.message, out.card, suppressTts = isPlaying)
+        }
+        NQ_RITUAL_RE.matchEntire(input)?.let { m ->
+            val mode = normalize(m.groupValues[1])
+            val isSleep = mode.contains("ngu") || mode.contains("sleep")
+            val isFocus = mode.contains("tap trung") || mode.contains("focus")
+            val eqName = when {
+                isSleep -> "NightMode"
+                isFocus -> "Guqin"
+                else -> "Zen"
+            }
+            val eqOut = YueEcosystemBridge.setAudioEffect(ctx, eqName)
+            val musicOut = if (isSleep) {
+                YueEcosystemBridge.askTriAm(ctx, "Tạo playlist Cổ Phong nhẹ nhàng dễ ngủ", autoPlay = true, savePlaylist = false)
+            } else {
+                YueEcosystemBridge.askTriAm(ctx, "Tạo playlist Cổ Phong tĩnh tâm tập trung", autoPlay = true, savePlaylist = false)
+            }
+            val cards = buildList {
+                eqOut.card?.let { add(it) }
+                musicOut.card?.let { add(it) }
+                if (isSleep) {
+                    val sleepOut = YueEcosystemBridge.setSleepTimer(ctx, 30, cancel = false)
+                    sleepOut.card?.let { add(it) }
+                }
+            }
+            val summary = buildString {
+                append(eqOut.message)
+                append('\n').append(musicOut.message)
+                if (isSleep) append("\nĐã đặt hẹn giờ tắt nhạc sau 30 phút.")
+            }
+            return RouteResult.Handled(
+                replyText = summary,
+                card = cards.firstOrNull(),
+                suppressTts = musicOut.ok,
+                extraCards = if (cards.size > 1) cards.drop(1) else emptyList()
+            )
+        }
+
+        if (CAMERA_RE.matches(input)) {
+            val isVideo = normalize(input).contains("video") || normalize(input).contains("phim")
+            return executeDeviceAction(ctx, if (isVideo) "video_camera" else "camera", "")
+        }
+        MAPS_RE.matchEntire(input)?.let { m ->
+            return executeDeviceAction(ctx, "maps", m.groupValues[1].trim())
+        }
+        PLAY_MUSIC_RE.matchEntire(input)?.let { m ->
+            return executeDeviceAction(ctx, "play_music", m.groupValues[1].trim())
+        }
+        CALENDAR_RE.matchEntire(input)?.let { m ->
+            return executeDeviceAction(ctx, "calendar", m.groupValues[1].trim())
+        }
+
+        DIAL_RE.matchEntire(input)?.let { m ->
+            val number = m.groupValues[1].trim()
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            return RouteResult.Handled(
+                "Đã mở trình quay số với số $number.",
+                AgentActionCard("dial", "Quay số $number", "Nhấn Gọi để xác nhận")
+            )
+        }
+
+        SMS_RE.matchEntire(input)?.let { m ->
+            val number = m.groupValues[1].trim()
+            val body = m.groupValues[2].trim()
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+                if (body.isNotEmpty()) putExtra("sms_body", body)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                ctx.startActivity(intent)
+                return RouteResult.Handled(
+                    "Đã mở ứng dụng tin nhắn tới số $number.",
+                    AgentActionCard("sms", "Nhắn tin tới $number", body.ifBlank { "Soạn tin nhắn SMS" })
+                )
+            }
+        }
+
+        HANDOFF_RE.matchEntire(input)?.let { m ->
+            val targetName = m.groupValues[1].lowercase(Locale.ROOT)
+            val subQuery = m.groupValues[2].trim()
+            val assistants = YueDeviceAssistants.discoverAssistants(ctx)
+            val match = assistants.firstOrNull {
+                val l = it.label.lowercase(Locale.ROOT)
+                val p = it.packageName.lowercase(Locale.ROOT)
+                l.contains(targetName) || p.contains(targetName) ||
+                    (targetName == "yoyo" && p.contains("magicvoice"))
+            }
+            if (targetName == "yoyo" && subQuery.isNotEmpty()) {
+                val offlineZh = YueDeviceAssistants.translateForYoyoOffline(subQuery)
+                if (offlineZh != null && match != null) {
+                    YueDeviceAssistants.handoffToAssistant(ctx, match, offlineZh.chineseCommand)
+                    return RouteResult.Handled(
+                        "Đã dịch sang tiếng Trung cho YOYO & chép vào Clipboard: \"${offlineZh.chineseCommand}\" (${offlineZh.hintVi}). Đã mở ${match.label}, anh chỉ cần dán hoặc nói trực tiếp.",
+                        AgentActionCard("assistant", "YOYO: ${offlineZh.chineseCommand}", offlineZh.hintVi, actionPackage = match.packageName)
+                    )
+                }
+                // Let remote LLM translate freeform Vietnamese -> Simplified Chinese & invoke handoff_assistant
+                return RouteResult.NotHandled
+            }
+            if (match != null && YueDeviceAssistants.handoffToAssistant(ctx, match, subQuery)) {
+                return RouteResult.Handled(
+                    "Đã chuyển yêu cầu sang ${match.label} (và đã sao chép sẵn vào Clipboard).",
+                    AgentActionCard("assistant", match.label, subQuery.ifBlank { match.packageName }, actionPackage = match.packageName)
+                )
+            }
+        }
+
+        SEARCH_WEB_RE.matchEntire(input)?.let { m ->
+            val q = m.groupValues[1].trim()
+            if (q.isNotEmpty()) {
+                val url = "https://www.google.com/search?q=${Uri.encode(q)}"
+                ctx.startActivity(
+                    Intent(ctx, YueBrowserActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        data = Uri.parse(url)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                return RouteResult.Handled(
+                    "Đã mở tìm kiếm \"$q\" trên trình duyệt Yue.",
+                    AgentActionCard("web", q, "Tìm kiếm trên Yue Browser", actionUrl = url)
+                )
+            }
+        }
+
+        OPEN_SETTING_PREFIX_RE.matchEntire(input)?.let { m ->
+            val normTarget = normalize(m.groupValues[1])
+            val settingMatch = findSystemSetting(normTarget)
+            if (settingMatch != null) {
+                return launchSystemSetting(ctx, settingMatch)
+            }
+        }
+
+        OPEN_APP_RE.matchEntire(input)?.let { m ->
+            val targetRaw = m.groupValues[1].trim()
+            val targetNorm = normalize(targetRaw)
+            if (targetNorm == "yue" || targetNorm == "trinh duyet" || targetNorm == "trinh duyet yue") {
+                val intent = Intent(ctx, YueBrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(intent)
+                return RouteResult.Handled("Đã mở trình duyệt Yue.", AgentActionCard("app", "Yue Browser", "Trình duyệt web"))
+            }
+            val matched = findLauncherApp(ctx, targetNorm)
+            if (matched != null) {
+                val launch = ctx.packageManager.getLaunchIntentForPackage(matched.first)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(launch)
+                    return RouteResult.Handled(
+                        "Đã mở ${matched.second}.",
+                        AgentActionCard("app", matched.second, matched.first, actionPackage = matched.first)
+                    )
+                }
+            }
+        }
+
+        return RouteResult.NotHandled
+    }
+
+    /** Executes safe system settings panels or device actions (shared by 0-token router & LLM tools). */
+    fun executeDeviceAction(ctx: Context, rawAction: String, rawTarget: String): RouteResult {
+        val actionNorm = normalize(rawAction)
+        val target = rawTarget.trim()
+        val targetNorm = normalize(target)
+
+        findSystemSetting(actionNorm)?.let { return launchSystemSetting(ctx, it) }
+        if (actionNorm == "setting" || actionNorm == "settings" || actionNorm == "cai dat") {
+            val found = findSystemSetting(targetNorm)
+            return launchSystemSetting(ctx, found ?: SYSTEM_SETTINGS.last())
+        }
+
+        return when (actionNorm) {
+            "camera", "may anh", "chup anh" -> {
+                val intent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (startSafe(ctx, intent)) {
+                    RouteResult.Handled("Đã mở Camera.", AgentActionCard("app", "Camera", "Chụp ảnh"))
+                } else RouteResult.NotHandled
+            }
+            "video_camera", "quay video" -> {
+                val intent = Intent(MediaStore.INTENT_ACTION_VIDEO_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (startSafe(ctx, intent)) {
+                    RouteResult.Handled("Đã mở chế độ Quay video.", AgentActionCard("app", "Camera", "Quay video"))
+                } else RouteResult.NotHandled
+            }
+            "maps", "map", "directions", "ban do", "chi duong" -> {
+                val q = target.ifBlank { "gần đây" }
+                val geoUrl = "geo:0,0?q=${Uri.encode(q)}"
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(geoUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (startSafe(ctx, intent)) {
+                    RouteResult.Handled("Đã mở Bản đồ chỉ đường tới $q.", AgentActionCard("web", "Chỉ đường: $q", "Bản đồ / Maps", actionUrl = geoUrl))
+                } else {
+                    val webMaps = "https://maps.google.com/?q=${Uri.encode(q)}"
+                    ctx.startActivity(Intent(ctx, YueBrowserActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        data = Uri.parse(webMaps)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                    RouteResult.Handled("Đã mở Google Maps trên trình duyệt Yue.", AgentActionCard("web", "Bản đồ: $q", webMaps, actionUrl = webMaps))
+                }
+            }
+            "calendar", "lich", "su kien" -> {
+                val title = target.ifBlank { "Sự kiện mới" }
+                val intent = Intent(Intent.ACTION_INSERT).apply {
+                    data = CalendarContract.Events.CONTENT_URI
+                    putExtra(CalendarContract.Events.TITLE, title)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (startSafe(ctx, intent)) {
+                    RouteResult.Handled("Đã mở tạo lịch: \"$title\".", AgentActionCard("app", title, "Ứng dụng Lịch"))
+                } else RouteResult.NotHandled
+            }
+            "play_music", "music", "phat nhac" -> {
+                val q = target.ifBlank { "nhạc" }
+                val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    putExtra(SearchManager.QUERY, q)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (startSafe(ctx, intent)) {
+                    RouteResult.Handled("Đã gửi yêu cầu phát \"$q\" sang ứng dụng nhạc.", AgentActionCard("app", "Phát: $q", "Trình phát nhạc"))
+                } else RouteResult.NotHandled
+            }
+            "email", "mail" -> {
+                val mailUri = Uri.parse("mailto:${Uri.encode(target)}")
+                val intent = Intent(Intent.ACTION_SENDTO, mailUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (startSafe(ctx, intent)) {
+                    RouteResult.Handled("Đã mở trình soạn Email.", AgentActionCard("app", "Email", target.ifBlank { "Soạn thư mới" }))
+                } else RouteResult.NotHandled
+            }
+            "play_store", "store" -> {
+                val q = target.ifBlank { "Yue Browser" }
+                val marketUri = "market://search?q=${Uri.encode(q)}"
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(marketUri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (startSafe(ctx, intent)) {
+                    RouteResult.Handled("Đã mở CH Play tìm \"$q\".", AgentActionCard("app", "CH Play: $q", "Cửa hàng ứng dụng", actionUrl = marketUri))
+                } else RouteResult.NotHandled
+            }
+            else -> RouteResult.NotHandled
+        }
+    }
+
+    private fun findSystemSetting(normTarget: String): SystemSettingEntry? {
+        if (normTarget.isEmpty()) return null
+        return SYSTEM_SETTINGS.firstOrNull { entry ->
+            entry.aliases.any { a -> normTarget == a || (a.length >= 3 && normTarget.contains(a)) }
+        }
+    }
+
+    private fun launchSystemSetting(ctx: Context, entry: SystemSettingEntry): RouteResult {
+        val panel = entry.panelAction
+        if (panel != null && Build.VERSION.SDK_INT >= 29) {
+            val panelIntent = Intent(panel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (startSafe(ctx, panelIntent)) {
+                return RouteResult.Handled(
+                    "Đã mở bảng điều khiển ${entry.labelVi}.",
+                    AgentActionCard("app", entry.labelVi, "Bảng gạt nhanh hệ thống")
+                )
+            }
+        }
+        val actIntent = Intent(entry.settingsAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!startSafe(ctx, actIntent)) {
+            startSafe(ctx, Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        return RouteResult.Handled(
+            "Đã mở cài đặt ${entry.labelVi}.",
+            AgentActionCard("app", entry.labelVi, "Cài đặt hệ thống")
+        )
+    }
+
+    private fun startSafe(ctx: Context, intent: Intent): Boolean = runCatching {
+        if (intent.resolveActivity(ctx.packageManager) != null) {
+            ctx.startActivity(intent)
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+
+    private fun findLauncherApp(ctx: Context, targetNorm: String): Pair<String, String>? {
+        val pm = ctx.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = if (Build.VERSION.SDK_INT >= 33) {
+            pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(mainIntent, 0)
+        }
+        var bestContains: Pair<String, String>? = null
+        for (ri in apps) {
+            val pkg = ri.activityInfo?.packageName ?: continue
+            val label = ri.loadLabel(pm).toString()
+            val norm = normalize(label)
+            if (norm == targetNorm) return pkg to label
+            if (bestContains == null && targetNorm.length >= 3 && norm.contains(targetNorm)) {
+                bestContains = pkg to label
+            }
+        }
+        return bestContains
+    }
+
+    private fun normalize(s: String): String {
+        val decomposed = Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace('đ', 'd')
+            .replace('_', ' ')
+            .trim()
+    }
+}

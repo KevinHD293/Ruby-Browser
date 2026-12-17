@@ -83,6 +83,7 @@ object YueSheets {
         val onExportSheet: () -> Unit,
         val onTextZoom: () -> Unit,
         val onExtensions: () -> Unit,
+        val onAiAssistant: () -> Unit = {},
         val onInvokeMenuCommand: (String) -> Unit = {},
         val onOpenExtensionDetail: (YuePrefsClient.UserscriptEntry) -> Unit = {},
         val onWebConsole: () -> Unit
@@ -397,6 +398,7 @@ object YueSheets {
             val label: String,
             val active: Boolean = false,
             val badgeCount: Int = 0,
+            val customDrawable: android.graphics.drawable.Drawable? = null,
             val onLongClick: (() -> Unit)? = null,
             val click: () -> Unit
         )
@@ -424,7 +426,13 @@ object YueSheets {
             Tile(YueIcons.CODE, act.getString(R.string.menu_source_short), onLongClick = actions.onWebConsole, click = actions.onViewSource),
             Tile(YueIcons.EXTERNAL, act.getString(R.string.menu_ua_short), click = actions.onUserAgent),
             Tile(YueIcons.WARN, act.getString(R.string.menu_blocker_short), click = actions.onElementBlocker),
-            Tile(YueIcons.CODE_SCRIPT, act.getString(R.string.menu_extensions_short), actions.activeExtensionsCount > 0, badgeCount = actions.activeExtensionsCount, click = actions.onExtensions)
+            Tile(YueIcons.CODE_SCRIPT, act.getString(R.string.menu_extensions_short), actions.activeExtensionsCount > 0, badgeCount = actions.activeExtensionsCount, click = actions.onExtensions),
+            Tile(
+                YueIcons.YUE_STAR,
+                act.getString(R.string.ai_ayue_title),
+                customDrawable = YueIcons.ayueEmblem(act, palette.accent, if (palette.isDark) Color.WHITE else palette.accent, 21f),
+                click = actions.onAiAssistant
+            )
         )
 
         fun buildTileGrid(list: List<Tile>, columns: Int = 4): LinearLayout {
@@ -454,7 +462,7 @@ object YueSheets {
                             }
                             val tileBox = ImageView(act).apply {
                                 scaleType = ImageView.ScaleType.CENTER
-                                setImageDrawable(YueIcons.stroke(act, t.icon, icTint, iconDp))
+                                setImageDrawable(t.customDrawable ?: YueIcons.stroke(act, t.icon, icTint, iconDp))
                                 background = if (isGlassMenu && !t.active) {
                                     HonorLiquidGlassCompat.glassButtonDrawable(act, 15f, palette.isDark)
                                 } else {
