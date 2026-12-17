@@ -13,8 +13,17 @@ static MD_LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[([^\]]+)\]\([^)]+\)
 static MD_SYNTAX_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[*_`#>~]+").unwrap());
 static MULTI_WS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
 static HTML_NOISE_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?is)<(script|style|noscript|svg|head)[^>]*>.*?</(script|style|noscript|svg|head)>").unwrap()
+    Regex::new(r"(?is)<!--.*?-->|<(script|style|noscript|svg|head)\b[^>]*>.*?</(script|style|noscript|svg|head)\s*>").unwrap()
 });
+static HTML_CHROME_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)<(nav|header|footer|aside|button|select)\b[^>]*>.*?</(nav|header|footer|aside|button|select)\s*>").unwrap()
+});
+static ARTICLE_OPEN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)<article\b").unwrap());
+static ARTICLE_CLOSE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)</article\s*>").unwrap());
+static STORY_BLOCK_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?is)<p\b[^>]*>.*?</p\s*>|<table\b[^>]*>.*?</table\s*>|<h1\b[^>]*>.*?</h1\s*>").unwrap()
+});
+static NUMERIC_ENTITY_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)&#(?:x([0-9a-f]{1,6})|([0-9]{1,7}));").unwrap());
 static HTML_TAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<[^>]+>").unwrap());
 static ECOSYSTEM_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
@@ -320,16 +329,85 @@ pub fn parse_sse_event(provider: &str, json_str: &str) -> String {
 }
 
 pub fn html_to_clean_text(html: &str, max_chars: usize) -> String {
+    let text = story_text(html).unwrap_or_else(|| strip_markup(html));
+    compress_web_context(&text, max_chars)
+}
+
+/// The main story without menus and teasers, or None when the page has no clear story.
+fn story_text(html: &str) -> Option<String> {
+    // Related-news cards are often <article> too, so only the longest single one counts.
+    let opens: Vec<usize> = ARTICLE_OPEN_RE.find_iter(html).map(|m| m.start()).collect();
+    let longest = opens
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| {
+            let rest = &html[start..opens.get(i + 1).copied().unwrap_or(html.len())];
+            let end = ARTICLE_CLOSE_RE.find(rest).map_or(rest.len(), |m| m.start());
+            strip_markup(&rest[..end])
+        })
+        .max_by_key(|t| t.len());
+    if let Some(t) = longest {
+        if MULTI_WS_RE.replace_all(&t, " ").chars().count() >= 1_000 {
+            return Some(t);
+        }
+    }
+    // Otherwise real sentences and tables; link lists and cards are short fragments.
+    let clean = HTML_NOISE_RE.replace_all(html, " ");
+    let clean = HTML_CHROME_RE.replace_all(&clean, " ");
+    let mut out = String::new();
+    for m in STORY_BLOCK_RE.find_iter(&clean) {
+        let raw = m.as_str();
+        let text = strip_markup(raw);
+        let text = text.trim();
+        let is_p = raw[1..].starts_with(['p', 'P']);
+        if !text.is_empty() && (!is_p || text.chars().count() >= 60) {
+            out.push_str(text);
+            out.push(' ');
+        }
+    }
+    (out.chars().count() >= 1_000).then_some(out)
+}
+
+fn strip_markup(html: &str) -> String {
     let no_noise = HTML_NOISE_RE.replace_all(html, " ");
-    let no_tags = HTML_TAG_RE.replace_all(&no_noise, " ");
-    let decoded = no_tags
+    let no_chrome = HTML_CHROME_RE.replace_all(&no_noise, " ");
+    let no_tags = HTML_TAG_RE.replace_all(&no_chrome, " ");
+    let numeric = NUMERIC_ENTITY_RE.replace_all(&no_tags, |c: &regex::Captures| {
+        let code = match c.get(1) {
+            Some(hex) => u32::from_str_radix(hex.as_str(), 16).ok(),
+            None => c[2].parse::<u32>().ok(),
+        };
+        match code.and_then(char::from_u32) {
+            Some(ch) if !ch.is_control() => ch.to_string(),
+            _ => " ".to_string(),
+        }
+    });
+    numeric
         .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
-        .replace("&#39;", "'");
-    compress_web_context(&decoded, max_chars)
+        .replace("&amp;", "&")
+}
+
+#[cfg(test)]
+mod html_text_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_article_and_decodes_entities() {
+        let story = "Gi&#xE1; v&#224;ng SJC ".repeat(100);
+        let html = format!("<nav>Trang chủ</nav><header>Menu</header><article><p>{story}&amp; hết</p></article><footer>Liên hệ</footer>");
+        let out = html_to_clean_text(&html, 10_000);
+        assert!(out.starts_with("Giá vàng SJC"), "{out}");
+        assert!(out.ends_with("& hết"));
+        let cards = "<article>Giá vàng hôm qua 16/12 giảm</article>".repeat(8);
+        let mixed = format!("{cards}<div><p>{story}</p><table><tr><td>Mua 131,5</td></tr></table></div>{cards}");
+        let out = html_to_clean_text(&mixed, 10_000);
+        assert!(out.contains("Mua 131,5") && !out.contains("hôm qua"), "{out}");
+        let short = html_to_clean_text("<nav>Menu</nav><p>Trang ngắn &#39;ok&#39;</p>", 500);
+        assert_eq!(short, "Trang ngắn 'ok'");
+    }
 }
 
 pub fn clean_for_speech(raw: &str) -> String {

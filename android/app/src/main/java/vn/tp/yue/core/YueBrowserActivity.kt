@@ -5135,7 +5135,7 @@ setTimeout(sweep,1200);
             startActivity(vn.tp.yue.ui.YueAiChatActivity.createBrowserIntent(this, initialQuery = initialQuery))
             return
         }
-        wv.evaluateJavascript("(function(){try{return (document.body&&document.body.innerText?document.body.innerText:'').slice(0,6500);}catch(e){return '';}})()") { raw ->
+        wv.evaluateJavascript("(function(){try{return (document.body&&document.body.innerText?document.body.innerText:'').slice(0,60000);}catch(e){return '';}})()") { raw ->
             val excerpt = decodeEvaluateJsString(raw)
             prepareForInternalActivity()
             startActivity(

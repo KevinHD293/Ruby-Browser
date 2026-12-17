@@ -312,6 +312,11 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <service
+            android:name=".ai.YueReaderService"
+            android:exported="false"
+            android:process=":reader" />
+
+        <service
             android:name=".downloads.YueDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

@@ -179,16 +179,17 @@ class YueAiRepository(context: Context) {
     }
 
     fun matchSkills(query: String): List<AiSkill> {
-        val normQ = normalizeText(query)
+        // Whole words only, so a short trigger never fires from inside a longer word.
+        val normQ = " " + normalizeText(query).replace(NON_WORD_RE, " ").trim() + " "
         if (normQ.isBlank()) return emptyList()
         val scored = ArrayList<Pair<Int, AiSkill>>()
         for (sk in listSkills(32)) {
             val triggers = sk.triggerKeywords.split(',', ';').map { normalizeText(it) }.filter { it.length >= 2 }
             var score = 0
             for (t in triggers) {
-                if (normQ.contains(t)) score += if (t.contains(' ')) 3 else 2
+                if (normQ.contains(" $t ")) score += if (t.contains(' ')) 3 else 2
             }
-            if (normQ.contains(normalizeText(sk.name))) score += 2
+            if (normQ.contains(" " + normalizeText(sk.name) + " ")) score += 2
             if (score > 0) scored.add(score to sk)
         }
         return scored.sortedByDescending { it.first }.map { it.second }.take(2)
@@ -224,7 +225,7 @@ class YueAiRepository(context: Context) {
         return skills.joinToString(", ") { it.name }
     }
 
-    /** Seeds 11 high-value assistant skills on first launch and upgrades built-in skills cleanly without overwriting user edits. */
+    /** Seeds 12 high-value assistant skills on first launch and upgrades built-in skills cleanly without overwriting user edits. */
     fun seedDefaultSkillsIfEmpty() {
         val count = dbHelper.readableDatabase.rawQuery("SELECT COUNT(*) FROM ai_skills", null).use { c ->
             if (c.moveToFirst()) c.getInt(0) else 0
@@ -234,6 +235,11 @@ class YueAiRepository(context: Context) {
         if (count > 0 && savedVer >= BUILTIN_SKILLS_VERSION) return
         val now = System.currentTimeMillis()
         val defaults = listOf(
+            AiSkill(
+                "multi_source_research",
+                "nghien cuu, tim hieu ky, kiem chung, doi chieu, nen mua, so sanh, tong hop nguon, research",
+                "Goi `research` mot lan voi cau hoi day du (them alt_query bang tieng Anh neu chu de quoc te). Tra loi: ket luan truoc, sau do cac y chinh, moi so lieu kem [so nguon]; neu cac nguon mau thuan thi neu ro; cuoi bai liet ke nguon voi link. Nguon nao chi co tieu de thi khong suy dien them."
+            ),
             AiSkill(
                 "yue_browser_expert",
                 "yue browser, trinh duyet yue, yue, a yue, tich phong, yueui, yue eq, yue voice, theme yth, kinh mo, frosted glass, shields, tinh nang yue, nang cap yue, changelog, nhat ky thay doi, bo cuc yue, kho giao dien, kho tien ich, trinh duyet nay",
@@ -246,7 +252,7 @@ class YueAiRepository(context: Context) {
             ),
             AiSkill(
                 "yoyo_screen_translator",
-                "dich man hinh, dich giup, dich cau nay, yoyo noi gi, tieng trung",
+                "dich man hinh, yoyo, tieng trung tren man hinh",
                 "Neu man hinh hoac clipboard co Han tu (YOYO/app Trung Quoc), dich muot sang tieng Viet va giai thich ro chuc nang tung nut UI. Neu user muon nho YOYO, luon dich sang tieng Trung gian the qua `handoff_assistant`."
             ),
             AiSkill(
@@ -276,17 +282,17 @@ class YueAiRepository(context: Context) {
             ),
             AiSkill(
                 "smart_math_code_helper",
-                "tinh, quy doi, ty gia, loi code, debug, toi uu ham, thuat toan",
+                "tinh toan, phep tinh, tinh giup, quy doi, loi code, debug, toi uu ham, thuat toan",
                 "Phep tinh toan hoc/don vi co ban uu tien tra loi chinh xac tuc thi; voi code/debug/kien truc thi phan tich nguyen nhan goc truoc roi dua doan ma sach se co giai thich ngan."
             ),
             AiSkill(
                 "cross_app_navigator",
-                "chi duong, gan day, dat bao thuc, hen gio, cai dat, wifi, bluetooth",
+                "chi duong, quan nao gan day, cho nao gan day, dat bao thuc, hen gio, cai dat may, wifi, bluetooth",
                 "Ket hop `web_search` khi hoi review dia diem roi mo Google Maps (`device_action`), hoac mo thang hen gio, bao thuc, lich va bang cai dat he thong."
             ),
             AiSkill(
                 "recall_companion",
-                "hom truoc, lan truoc, da noi, nho lai, quen mat",
+                "hom truoc, lan truoc, da noi gi, nho lai, quen mat",
                 "Kiem tra kho `ai_memory` va chu dong goi `recall_past_chats` de doi chieu ngu canh cac phien tro chuyen cu, giu mach hoi thoai xuyen suot."
             )
         )
@@ -298,6 +304,13 @@ class YueAiRepository(context: Context) {
                 put("trigger_keywords", sk.triggerKeywords)
                 put("instructions", sk.instructions)
                 put("updated_ms", now)
+            }
+            val oldTriggers = V2_TRIGGERS[sk.name]
+            if (count > 0 && savedVer == 2) {
+                // Existing installs: add what is new and fix untouched triggers; edits and deletions stay.
+                if (sk.name == "multi_source_research") db.insertWithOnConflict("ai_skills", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_IGNORE)
+                else if (oldTriggers != null) db.update("ai_skills", cv, "name = ? AND trigger_keywords = ?", arrayOf(sk.name, oldTriggers))
+                continue
             }
             val strategy = if (count > 0 && savedVer < BUILTIN_SKILLS_VERSION && sk.name in upgradeNames) {
                 android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE
@@ -420,7 +433,16 @@ class YueAiRepository(context: Context) {
     companion object {
         private const val PREF_META = "yue_ai_repo_meta"
         private const val K_BUILTIN_SKILLS_VER = "builtin_skills_version"
-        private const val BUILTIN_SKILLS_VERSION = 2
+        private const val BUILTIN_SKILLS_VERSION = 3
+        private val NON_WORD_RE = Regex("[^\\p{L}\\p{N}]+")
+
+        /** Triggers shipped in version 2 that were too broad. */
+        private val V2_TRIGGERS = mapOf(
+            "yoyo_screen_translator" to "dich man hinh, dich giup, dich cau nay, yoyo noi gi, tieng trung",
+            "smart_math_code_helper" to "tinh, quy doi, ty gia, loi code, debug, toi uu ham, thuat toan",
+            "cross_app_navigator" to "chi duong, gan day, dat bao thuc, hen gio, cai dat, wifi, bluetooth",
+            "recall_companion" to "hom truoc, lan truoc, da noi, nho lai, quen mat"
+        )
         private const val SUMMARY_KEEP_RECENT = 8
         private const val SUMMARY_EVERY = 12
     }

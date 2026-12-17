@@ -9,6 +9,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.webkit.WebView
+import vn.tp.yue.ai.YueReaderService
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.dns.YueDnsVpnService
 import vn.tp.yue.nativecore.YueNative
@@ -24,7 +26,13 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
     override fun onCreate() {
         super.onCreate()
         YueNative.ensureLoaded()
-        isIncognitoProcess = detectIncognitoProcess()
+        val process = currentProcessName()
+        if (process.endsWith(YueReaderService.PROCESS_SUFFIX)) {
+            // Own cookie jar for the hidden page reader; none of the browser services belong here.
+            if (Build.VERSION.SDK_INT >= 28) WebView.setDataDirectorySuffix("yue_reader")
+            return
+        }
+        isIncognitoProcess = process.endsWith(":incognito")
         ShieldsManager.initAsync(this)
         vn.tp.yue.media.SniffRules.init(this, allowNetwork = !isIncognitoProcess)
         if (!isIncognitoProcess) {
@@ -39,16 +47,14 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
         vn.tp.yue.ui.YueToast.install(this)
     }
 
-    private fun detectIncognitoProcess(): Boolean {
-        val name = if (Build.VERSION.SDK_INT >= 28) {
+    private fun currentProcessName(): String =
+        if (Build.VERSION.SDK_INT >= 28) {
             getProcessName()
         } else {
             val pid = Process.myPid()
             val am = getSystemService(ACTIVITY_SERVICE) as? ActivityManager
             am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.processName ?: ""
         }
-        return name.endsWith(":incognito")
-    }
 
     override fun onActivityStarted(activity: Activity) {
         if (isIncognitoProcess) {
