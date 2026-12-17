@@ -67,6 +67,7 @@ object YueAiSettingsPage {
         }
 
         lateinit var poolSummaryTv: TextView
+        lateinit var usageTv: TextView
         lateinit var keysInput: EditText
         lateinit var customUrlInput: EditText
         lateinit var customModelInput: EditText
@@ -224,6 +225,11 @@ object YueAiSettingsPage {
             }
         }
 
+        fun refreshUsage() {
+            usageTv.text = YueAiUsageText.build(act)
+            usageTv.visibility = if (usageTv.text.isEmpty()) View.GONE else View.VISIBLE
+        }
+
         fun refreshPoolSummary() {
             val active = AiProvider.entries.filter {
                 if (it == AiProvider.CUSTOM) YueAiKeyStore.getCustomBaseUrl(act).isNotBlank()
@@ -234,6 +240,7 @@ object YueAiSettingsPage {
             } else {
                 act.getString(R.string.ai_pool_active_count, active.joinToString(", ") { it.displayName })
             }
+            refreshUsage()
         }
 
         fun persistFields() {
@@ -282,6 +289,11 @@ object YueAiSettingsPage {
         }
         poolSummaryTv = YueTheme.text(act, "", 13f, palette.accent, medium = true)
         statusBlock.addView(poolSummaryTv)
+        usageTv = YueTheme.text(act, "", 12f, palette.textSecondary).apply { setPadding(0, dp(6f), 0, 0) }
+        statusBlock.addView(usageTv)
+        statusBlock.addView(YueTheme.text(act, act.getString(R.string.ai_free_tier_note), 11.8f, palette.textSecondary).apply {
+            setPadding(0, dp(6f), 0, 0)
+        })
         appendDividerRow(engineCard, statusBlock)
 
         appendDividerRow(
@@ -392,14 +404,10 @@ object YueAiSettingsPage {
                         testStatusTv.text = act.getString(R.string.ai_test_ok, modelUsed)
                     }.onFailure { err ->
                         testStatusTv.setTextColor(palette.danger)
-                        val msg = when {
-                            err.message == "NO_API_KEY" -> act.getString(R.string.ai_err_no_key)
-                            err is YueAiClient.AiException && (err.statusCode == 401 || err.statusCode == 403) -> act.getString(R.string.ai_err_invalid_key)
-                            err is YueAiClient.AiException && err.statusCode == 429 -> act.getString(R.string.ai_err_quota)
-                            else -> err.message ?: "Error"
-                        }
+                        val msg = YueAiErrorText.describe(act, err)
                         testStatusTv.text = act.getString(R.string.ai_test_fail, msg)
                     }
+                    refreshUsage()
                 }
             }
         }
@@ -424,8 +432,9 @@ object YueAiSettingsPage {
                     testStatusTv.setTextColor(palette.textPrimary)
                     testStatusTv.text = results.joinToString("\n") { (p, res) ->
                         if (res.isSuccess) "${p.displayName}: OK (${res.getOrNull()})"
-                        else "${p.displayName}: ${res.exceptionOrNull()?.message ?: "ERR"}"
+                        else "${p.displayName}: ${res.exceptionOrNull()?.let { YueAiErrorText.describe(act, it) } ?: "ERR"}"
                     }
+                    refreshUsage()
                 }
             }
         }

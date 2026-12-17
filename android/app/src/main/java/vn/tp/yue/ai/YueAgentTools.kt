@@ -32,10 +32,11 @@ object YueAgentTools {
     @Volatile var activePageTitle: String = ""
 
     enum class ToolGroup {
-        WEB_RESEARCH,
+        /** Always available: web, weather, memory and skills. */
+        CORE,
         BROWSER_DATA,
         DEVICE,
-        MEMORY_SKILLS
+        NHAC_QUAN
     }
 
     data class ToolCall(
@@ -60,21 +61,21 @@ object YueAgentTools {
 
     private val SPECS = listOf(
         ToolSpec(
-            group = ToolGroup.WEB_RESEARCH,
+            group = ToolGroup.CORE,
             name = "web_search",
-            description = "Search the public web for live news, facts, weather, prices, or general info (free, works on all keys).",
+            description = "Search the public web. Use it before answering anything that may have changed: current office holders, prices, rates, scores, schedules, news, product releases.",
             paramsJson = """{"query":{"type":"string","description":"Search query"}}""",
             required = listOf("query")
         ),
         ToolSpec(
-            group = ToolGroup.WEB_RESEARCH,
+            group = ToolGroup.CORE,
             name = "fetch_page_text",
             description = "Fetch and extract readable text from a public HTTP/HTTPS web page URL.",
             paramsJson = """{"url":{"type":"string","description":"Public http/https URL"}}""",
             required = listOf("url")
         ),
         ToolSpec(
-            group = ToolGroup.WEB_RESEARCH,
+            group = ToolGroup.BROWSER_DATA,
             name = "open_in_yue",
             description = "Open a URL or web search query directly in Yue Browser.",
             paramsJson = """{"url_or_query":{"type":"string","description":"URL or search phrase"}}""",
@@ -130,7 +131,7 @@ object YueAgentTools {
             required = listOf("action")
         ),
         ToolSpec(
-            group = ToolGroup.DEVICE,
+            group = ToolGroup.CORE,
             name = "get_current_location_weather",
             description = "Actively locate the user's current device position (GPS/network/IP fallback) and fetch live local weather. Call this whenever the user asks where they are, asks to auto-locate, or asks for local weather.",
             paramsJson = """{"force_refresh":{"type":"boolean","description":"Set true to force a fresh live location and weather fix (default true)"}}""",
@@ -151,35 +152,35 @@ object YueAgentTools {
             required = listOf("assistant_name", "query")
         ),
         ToolSpec(
-            group = ToolGroup.DEVICE,
+            group = ToolGroup.NHAC_QUAN,
             name = "nhacquan_bridge",
             description = "Full 2-way bridge into Tich Phong Nhac Quan app. STRICT CONTEXT ROUTING: (1) ask_triam: USE THIS whenever user wants to CREATE/BUILD a playlist, mood mix, or Ancient Style curation (set save_playlist=true!). (2) play_song: Play a song from Nhac Quan main catalog. (3) chieu_am_search: ONLY use when user explicitly mentions 'Chieu Am', 'Chieu Anh', 'YouTube', 'MV', or 'video' (NEVER default playlists or general songs to chieu_am_search!). (4) vault_play: Play tracks from Google Drive vault ('drive'), Telegram vault ('telegram'), or device storage ('local'). (5) set_eq: Apply EQ presets (Guqin, Pipa, Erhu, Flute, Zen, BassBoost, NightMode, Dolby, 3D, Bit-Perfect). (6) browse: Read/play Favorites, History, Charts, Playlists, Shows. (7) navigate: Open a specific Nhac Quan screen. (8) control/get_status. (9) toggle_favorite: Heart/unheart current playing track. (10) seek_offset: Seek forward/backward by delta_seconds (+/-). (11) sleep_timer: Set auto-stop timer in minutes (cancel=true to turn off). (12) queue: View queue or jump to 1-based queue index.",
             paramsJson = """{"action":{"type":"string","description":"ask_triam, play_song, chieu_am_search, vault_play, set_eq, browse, navigate, control, get_status, toggle_favorite, seek_offset, sleep_timer, or queue"},"query":{"type":"string","description":"Prompt, song name, YouTube/vault query, EQ preset, or screen name"},"source":{"type":"string","description":"For vault_play: drive, telegram, or local"},"shuffle":{"type":"boolean","description":"Shuffle tracks for vault_play"},"auto_play":{"type":"boolean","description":"Auto play returned song/tracks"},"video_mode":{"type":"boolean","description":"Open Chieu Am MV video mode"},"save_playlist":{"type":"boolean","description":"Save Tri Am playlist (set true when creating playlists)"},"delta_seconds":{"type":"integer","description":"For seek_offset: seconds forward (>0) or backward (<0)"},"minutes":{"type":"integer","description":"For sleep_timer: minutes until playback stops"},"cancel":{"type":"boolean","description":"For sleep_timer: true to cancel active timer"},"index":{"type":"integer","description":"For queue: 1-based track index to jump to"}}""",
             required = listOf("action")
         ),
         ToolSpec(
-            group = ToolGroup.MEMORY_SKILLS,
+            group = ToolGroup.CORE,
             name = "load_skill",
             description = "Load full step-by-step instructions of one A Yue skill by its exact name from the Skill Index before executing it.",
             paramsJson = """{"name":{"type":"string","description":"Exact skill name from the indexed list"}}""",
             required = listOf("name")
         ),
         ToolSpec(
-            group = ToolGroup.MEMORY_SKILLS,
+            group = ToolGroup.CORE,
             name = "save_memory",
             description = "Save an important user preference, name, or recurring fact to long-term memory.",
             paramsJson = """{"key":{"type":"string","description":"Short memory key"},"value":{"type":"string","description":"Memory value"}}""",
             required = listOf("key", "value")
         ),
         ToolSpec(
-            group = ToolGroup.MEMORY_SKILLS,
+            group = ToolGroup.CORE,
             name = "save_skill",
             description = "Save a reusable user-taught workflow or custom instruction rule as a persistent skill.",
             paramsJson = """{"name":{"type":"string","description":"Skill name"},"trigger_keywords":{"type":"string","description":"Comma-separated trigger words"},"instructions":{"type":"string","description":"Step-by-step instructions"}}""",
             required = listOf("name", "trigger_keywords", "instructions")
         ),
         ToolSpec(
-            group = ToolGroup.MEMORY_SKILLS,
+            group = ToolGroup.CORE,
             name = "recall_past_chats",
             description = "Search previous A Yue chat conversations by keyword for cross-session recall.",
             paramsJson = """{"keyword":{"type":"string","description":"Keyword to search in past chats"}}""",
@@ -187,10 +188,9 @@ object YueAgentTools {
         )
     )
 
-    private val WEB_RE = Regex("(?i)(https?://|\\b(tìm|tim|search|tra cứu|tra cuu|giá|gia|tin tức|tin tuc|thời tiết|thoi tiet|mới nhất|moi nhat|hôm nay|hom nay|đọc trang|doc trang|tóm tắt link|web|google|news|weather|price)\\b)")
-    private val BROWSER_RE = Regex("(?i)\\b(lịch sử|lich su|dấu trang|dau trang|lưu trang|luu trang|bookmark|history|đã xem|da xem|hôm qua|hom qua|tab|ẩn danh|an danh|incognito|chặn quảng cáo|chan quang cao|shields|khiên)\\b")
-    private val DEVICE_RE = Regex("(?i)\\b(mở |mo |open |hẹn giờ|hen gio|đồng hồ|dong ho|timer|alarm|báo thức|bao thuc|gọi |goi |call |nhắn|nhan|sms|nhờ |nho |trợ lý|tro ly|yoyo|bixby|siri|wifi|wi-fi|bluetooth|pin|âm lượng|am luong|màn hình|man hinh|độ sáng|do sang|cài đặt|cai dat|camera|máy ảnh|chụp ảnh|bản đồ|chỉ đường|maps|lịch hẹn|tạo lịch|phát nhạc|nghe bài|nhạc quán|nhac quan|tri âm|tri am|chiếu âm|chieu am|chiếu ảnh|chieu anh|tọa thiền|toa thien|tiết khí|tiet khi|vạn thanh lưu|van thanh luu|tàng thư|tang thu|drive|telegram|nhạc trên máy|nhac tren may|eq|equalizer|bass|dolby|bit-perfect|bit perfect|cổ cầm|sáo trúc|lặp lại|repeat|bảng xếp hạng|bang xep hang|gieo quẻ|gieo que|youtube|cổ phong|co phong|playlist|email|4g|gps|định vị|tự định vị|tu dinh vi|đang ở đâu|dang o dau|tôi ở đâu|toi o dau|vị trí hiện tại|vi tri hien tai|vị trí của tôi|vi tri cua toi|chỗ tôi|cho toi|khu vực của tôi|khu vuc cua toi|thời tiết|thoi tiet|weather|my location|where am i|thả tim|tha tim|yêu thích|yeu thich|tua |hàng đợi|hang doi|queue|tịch phong|tich phong)\\b")
-    private val MEM_RE = Regex("(?i)\\b(nhớ |nho |ghi nhớ|ghi nho|remember|kỹ năng|ky nang|skill|thói quen|thoi quen|hôm trước|hom truoc|lần trước|lan truoc|lịch sử chat|buổi sáng|buoi sang|tóm tắt|tom tat|dịch|dich|tập trung|tap trung|đi ngủ|di ngu|yoyo)\\b")
+    private val BROWSER_RE = Regex("(?i)(?<![\\p{L}])(lịch sử|lich su|dấu trang|dau trang|lưu trang|luu trang|bookmarks?|history|đã xem|da xem|hôm qua|hom qua|tab|ẩn danh|an danh|incognito|chặn quảng cáo|chan quang cao|shields|khiên|mở trang|mo trang|mở web|mo web|vào trang|vao trang|trang web|website|link)(?![\\p{L}])")
+    private val DEVICE_RE = Regex("(?i)(?<![\\p{L}])(mở|mo|open|bật|bat|tắt|tat|hẹn giờ|hen gio|đồng hồ|dong ho|timer|alarm|báo thức|bao thuc|nhắc|đánh thức|gọi|goi|call|nhắn|sms|nhờ|trợ lý|tro ly|yoyo|bixby|siri|google assistant|chatgpt|wifi|wi-fi|bluetooth|pin|âm lượng|am luong|màn hình|man hinh|độ sáng|do sang|cài đặt|cai dat|camera|máy ảnh|may anh|chụp|chup|bản đồ|ban do|chỉ đường|chi duong|đường đi|đường đến|duong den|maps|lịch hẹn|lich hen|tạo lịch|tao lich|đặt lịch|dat lich|thêm lịch|lịch họp|email|mail|4g|5g|hotspot|gps|định vị|dinh vi|ứng dụng|ung dung|app)(?![\\p{L}])")
+    private val NHAC_QUAN_RE = Regex("(?i)(?<![\\p{L}])(nhạc|nhac|playlist|bài hát|bai hat|ca khúc|ca khuc|ca sĩ|nghe|phát|phat|eq|equalizer|bass|dolby|bit-perfect|tri âm|tri am|chiếu âm|chieu am|chiếu ảnh|chieu anh|tọa thiền|toa thien|tiết khí|tiet khi|vạn thanh lưu|van thanh luu|tàng thư|tang thu|cổ cầm|sáo trúc|lặp lại|repeat|bảng xếp hạng|bang xep hang|gieo quẻ|gieo que|youtube|mv|cổ phong|co phong|tua|thả tim|tha tim|yêu thích|yeu thich|hàng đợi|hang doi|queue|thư giãn|thu gian|đi ngủ|di ngu|ngủ ngon|ngu ngon|music|songs?|play)(?![\\p{L}])")
 
     private const val WEB_CACHE_TTL_MS = 15 * 60 * 1000L
     private const val MAX_WEB_CACHE_ENTRIES = 24
@@ -205,24 +205,17 @@ object YueAgentTools {
     @Volatile private var consecutiveWebFailures = 0
     @Volatile private var webCircuitOpenUntilMs = 0L
 
-    /** Selects only the 1-2 relevant tool groups for this turn (saves ~60% input tokens). */
-    fun selectRelevantGroups(prompt: String, webSearchForced: Boolean, isSmartTier: Boolean): Set<ToolGroup> {
-        val groups = LinkedHashSet<ToolGroup>()
-        val isSelfKnowledgeQuery = YueAiEcosystemKnowledge.isYueSelfSearchQuery(prompt) &&
-            !prompt.contains("http://", true) &&
-            !prompt.contains("https://", true)
-        if (!isSelfKnowledgeQuery && (webSearchForced || WEB_RE.containsMatchIn(prompt))) {
-            groups.add(ToolGroup.WEB_RESEARCH)
-        }
+    /** Core tools always ship so the model can decide by itself; the bulky app/device groups join when relevant. */
+    fun selectRelevantGroups(prompt: String): Set<ToolGroup> {
+        val groups = linkedSetOf(ToolGroup.CORE)
         if (BROWSER_RE.containsMatchIn(prompt)) groups.add(ToolGroup.BROWSER_DATA)
         if (DEVICE_RE.containsMatchIn(prompt)) groups.add(ToolGroup.DEVICE)
-        if (isSelfKnowledgeQuery || MEM_RE.containsMatchIn(prompt)) groups.add(ToolGroup.MEMORY_SKILLS)
-        if (groups.isEmpty() && isSmartTier && !isSelfKnowledgeQuery) {
-            groups.add(ToolGroup.WEB_RESEARCH)
-            groups.add(ToolGroup.MEMORY_SKILLS)
-        }
+        if (NHAC_QUAN_RE.containsMatchIn(prompt)) groups.add(ToolGroup.NHAC_QUAN)
         return groups
     }
+
+    fun approxSchemaChars(groups: Set<ToolGroup>): Int =
+        SPECS.filter { it.group in groups }.sumOf { it.name.length + it.description.length + it.paramsJson.length + 110 }
 
     fun geminiFunctionDeclarations(groups: Set<ToolGroup>): JSONArray {
         val arr = JSONArray()

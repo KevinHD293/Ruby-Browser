@@ -42,6 +42,7 @@ import vn.tp.yue.ai.AiPageContext
 import vn.tp.yue.ai.AiPersona
 import vn.tp.yue.ai.AiProvider
 import vn.tp.yue.ai.YueAiClient
+import vn.tp.yue.ai.YueAiModelCatalog
 import vn.tp.yue.ai.YueAiEcosystemKnowledge
 import vn.tp.yue.ai.YueAiKeyStore
 import vn.tp.yue.ai.YueAiRepository
@@ -219,7 +220,9 @@ class YueAiChatActivity : Activity() {
         }
         uiScope.launch(Dispatchers.IO) {
             repo.seedDefaultSkillsIfEmpty()
+            YueAiClient.prewarm(this@YueAiChatActivity)
             YueAiEcosystemKnowledge.refreshManifestIfStale(this@YueAiChatActivity)
+            YueAiModelCatalog.refreshIfStale(this@YueAiChatActivity)
         }
     }
 
@@ -980,7 +983,7 @@ class YueAiChatActivity : Activity() {
         val memories = repo.listMemories()
         val matchedSkills = repo.matchSkills(effectivePrompt)
         val skillIndex = if (matchedSkills.isEmpty()) repo.skillIndexBlock() else ""
-        val rollingSummary = repo.buildRollingSummary(historySnapshot, recentLimit = 8)
+        val turnSessionId = currentSessionId
         val wxPromptLine = (lastWeatherBrief ?: YueWeatherHelper.getCachedBrief(this))?.promptLine().orEmpty()
         val systemPrompt = YueAiEcosystemKnowledge.buildSystemPrompt(
             ctx = this,
@@ -990,7 +993,6 @@ class YueAiChatActivity : Activity() {
             memories = memories,
             matchedSkills = matchedSkills,
             skillIndex = skillIndex,
-            rollingSummary = rollingSummary,
             weatherBrief = wxPromptLine
         )
         if (speakStream) voiceEngine.startStreamingSession()
@@ -1002,7 +1004,8 @@ class YueAiChatActivity : Activity() {
         var lastUiTick = 0L
         lastUsedModel = ""
 
-        activeJob = uiScope.launch {
+        lateinit var thisJob: kotlinx.coroutines.Job
+        thisJob = uiScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             refreshGlowState()
             if (imagePayload.isNullOrBlank()) {
                 val readAloudRe = Regex("(?i)^(?:(?:đọc to|doc to|nghe đọc(?:\\s+to)?|nghe doc(?:\\s+to)?)(?:\\s+(?:bài|trang)(?:\\s+này)?)?|read\\s+(?:this\\s+page\\s+)?aloud)\\s*$")
@@ -1051,7 +1054,8 @@ class YueAiChatActivity : Activity() {
                     systemPrompt = systemPrompt,
                     imageBase64 = imagePayload,
                     enableTools = true,
-                    currentSessionId = currentSessionId,
+                    currentSessionId = turnSessionId,
+                    storedSummary = repo.storedSummary(turnSessionId),
                     callbacks = YueAiClient.StreamCallbacks(
                         onDelta = { delta ->
                             replyBuf.append(delta)
@@ -1093,35 +1097,51 @@ class YueAiChatActivity : Activity() {
                 if (messages.isNotEmpty() && messages.last().role == "assistant") {
                     messages[messages.lastIndex] = messages.last().copy(content = cleanFinal)
                 }
-                repo.appendMessage(currentSessionId, "assistant", cleanFinal)
+                repo.appendMessage(turnSessionId, "assistant", cleanFinal)
                 if (speakStream && !suppressTtsThisTurn) voiceEngine.finishStreamingSession()
                 statusLineTv.visibility = View.GONE
                 finalizeStreamingBubble(cleanFinal, lastUsedModel)
+                uiScope.launch(Dispatchers.IO) {
+                    runCatching { repo.refreshSummaryIfNeeded(turnSessionId) }
+                }
             } catch (e: Exception) {
-                val baseErr = when {
-                    e is YueAiClient.AiException && e.statusCode == 499 -> replyBuf.toString()
-                    e.message == "NO_API_KEY" -> getString(R.string.ai_err_no_key)
-                    e is YueAiClient.AiException && (e.statusCode == 401 || e.statusCode == 403) -> getString(R.string.ai_err_invalid_key)
-                    e is YueAiClient.AiException && e.statusCode == 429 -> getString(R.string.ai_err_quota)
-                    else -> e.message ?: "Error"
-                }
-                val errText = if (e is YueAiClient.AiException && e.statusCode == 499) {
-                    baseErr
+                val stopped = e is kotlinx.coroutines.CancellationException
+                val partial = replyBuf.toString().trim()
+                if (stopped || currentSessionId != turnSessionId) {
+                    // Stopped by the user or the chat was switched: keep what was written in its own session.
+                    if (partial.isNotEmpty()) repo.appendMessage(turnSessionId, "assistant", partial)
+                    if (currentSessionId == turnSessionId) {
+                        cleanUpdateOnFailure(partial)
+                        if (speakStream) voiceEngine.stopSpeaking()
+                        statusLineTv.visibility = View.GONE
+                        finalizeStreamingBubble(partial.ifBlank { "..." }, lastUsedModel)
+                    }
                 } else {
-                    buildOfflineGracefulReply(effectivePrompt, baseErr)
+                    val reason = YueAiErrorText.describe(this@YueAiChatActivity, e)
+                    val shown: String
+                    if (partial.isNotEmpty()) {
+                        shown = "$partial\n\n$reason"
+                        cleanUpdateOnFailure(partial)
+                        repo.appendMessage(turnSessionId, "assistant", partial)
+                    } else {
+                        shown = buildOfflineGracefulReply(effectivePrompt, reason)
+                        cleanUpdateOnFailure(shown, role = "notice")
+                        repo.appendMessage(turnSessionId, "notice", shown)
+                    }
+                    if (speakStream) voiceEngine.finishStreamingSession()
+                    statusLineTv.visibility = View.GONE
+                    finalizeStreamingBubble(shown, lastUsedModel)
                 }
-                if (cleanUpdateOnFailure(errText)) {
-                    repo.appendMessage(currentSessionId, "assistant", errText)
-                }
-                if (speakStream) voiceEngine.finishStreamingSession()
-                statusLineTv.visibility = View.GONE
-                finalizeStreamingBubble(errText.ifBlank { "..." }, lastUsedModel)
             } finally {
-                activeJob = null
-                updateSendButton(false)
-                refreshGlowState()
+                if (activeJob === thisJob) {
+                    activeJob = null
+                    updateSendButton(false)
+                    refreshGlowState()
+                }
             }
         }
+        activeJob = thisJob
+        thisJob.start()
     }
 
     private fun buildOfflineGracefulReply(query: String, reason: String): String {
@@ -1154,11 +1174,10 @@ class YueAiChatActivity : Activity() {
         return getString(R.string.ai_offline_graceful_fallback, reason)
     }
 
-    private fun cleanUpdateOnFailure(errText: String): Boolean {
-        if (messages.isEmpty() || messages.last().role != "assistant") return false
-        val finalErr = errText.ifBlank { "..." }
-        messages[messages.lastIndex] = messages.last().copy(content = finalErr)
-        return errText.isNotBlank()
+    /** Fills the waiting bubble; "notice" messages are shown to the user but never sent back to a model. */
+    private fun cleanUpdateOnFailure(text: String, role: String = "assistant") {
+        if (messages.isEmpty() || messages.last().role != "assistant") return
+        messages[messages.lastIndex] = messages.last().copy(role = role, content = text.ifBlank { "..." })
     }
 
     private fun renderEmptyStateCard() {

@@ -68,6 +68,7 @@ class YueAiRepository(context: Context) {
         val db = dbHelper.writableDatabase
         db.delete("ai_messages", "session_id = ?", arrayOf(sessionId.toString()))
         db.delete("ai_sessions", "id = ?", arrayOf(sessionId.toString()))
+        summaryPrefs().edit().remove("text_$sessionId").remove("upto_$sessionId").apply()
     }
 
     fun appendMessage(
@@ -326,19 +327,33 @@ class YueAiRepository(context: Context) {
         }
     }
 
-    /** Compacts older turns beyond `recentLimit` into a lightweight rolling context block. */
-    fun buildRollingSummary(history: List<AiMessage>, recentLimit: Int): String {
-        if (history.size <= recentLimit) return ""
-        val older = history.dropLast(recentLimit).takeLast(12)
-        val sb = StringBuilder("Tom tat phan truoc cua cuoc tro chuyen:\n")
-        for (m in older) {
-            if (m.content.isBlank()) continue
-            val who = if (m.role == "user") "User" else "A Yue"
-            val snippet = m.content.replace('\n', ' ').trim().take(95)
-            sb.append("- ").append(who).append(": ").append(snippet).append('\n')
+    /** AI-written summary of the older part of a chat, or "" when the chat is still short. */
+    fun storedSummary(sessionId: Long): String =
+        summaryPrefs().getString("text_$sessionId", "").orEmpty()
+
+    /**
+     * Refreshes the stored summary once enough new messages piled up. Costs one light request roughly
+     * every [SUMMARY_EVERY] messages, and is skipped while quota is tight.
+     */
+    suspend fun refreshSummaryIfNeeded(sessionId: Long) {
+        val all = getMessages(sessionId).filter { it.role == "user" || it.role == "assistant" }
+        val done = summaryPrefs().getInt("upto_$sessionId", 0)
+        val target = all.size - SUMMARY_KEEP_RECENT
+        if (target - done < SUMMARY_EVERY || !YueAiClient.hasSpareQuota(appCtx)) return
+        val body = all.subList(done, target).joinToString("\n") {
+            (if (it.role == "user") "Người dùng: " else "A Yue: ") + it.content.take(900)
         }
-        return sb.toString().trim()
+        val previous = storedSummary(sessionId)
+        val text = YueAiClient.quickComplete(
+            appCtx,
+            prompt = (if (previous.isBlank()) "" else "Tóm tắt trước đó:\n$previous\n\n") + "Đoạn mới:\n$body",
+            systemPrompt = "Gộp thành bản tóm tắt tối đa 12 gạch đầu dòng bằng ngôn ngữ của người dùng: chủ đề, quyết định, số liệu, tên riêng, yêu cầu còn dang dở. Chỉ xuất bản tóm tắt."
+        )
+        if (text.isBlank()) return
+        summaryPrefs().edit().putString("text_$sessionId", text.take(3_000)).putInt("upto_$sessionId", target).apply()
     }
+
+    private fun summaryPrefs() = appCtx.getSharedPreferences("yue_ai_summaries", Context.MODE_PRIVATE)
 
     private fun normalizeText(s: String): String =
         Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD)
@@ -355,7 +370,7 @@ class YueAiRepository(context: Context) {
         val q = keyword.trim()
         val recent = ArrayList<Pair<String, String>>()
         dbHelper.readableDatabase.rawQuery(
-            "SELECT s.title, m.role || ': ' || m.content FROM ai_messages m JOIN ai_sessions s ON m.session_id = s.id WHERE m.session_id != ? ORDER BY m.created_ms DESC LIMIT 120",
+            "SELECT s.title, m.role || ': ' || m.content FROM ai_messages m JOIN ai_sessions s ON m.session_id = s.id WHERE m.role != 'notice' AND m.session_id != ? ORDER BY m.created_ms DESC LIMIT 120",
             arrayOf(excludeSessionId.toString())
         ).use { c ->
             while (c.moveToNext()) {
@@ -392,7 +407,7 @@ class YueAiRepository(context: Context) {
         val clean = "%$q%"
         val out = ArrayList<Pair<String, String>>()
         dbHelper.readableDatabase.rawQuery(
-            "SELECT s.title, m.role || ': ' || m.content FROM ai_messages m JOIN ai_sessions s ON m.session_id = s.id WHERE m.session_id != ? AND m.content LIKE ? ORDER BY m.created_ms DESC LIMIT ?",
+            "SELECT s.title, m.role || ': ' || m.content FROM ai_messages m JOIN ai_sessions s ON m.session_id = s.id WHERE m.role != 'notice' AND m.session_id != ? AND m.content LIKE ? ORDER BY m.created_ms DESC LIMIT ?",
             arrayOf(excludeSessionId.toString(), clean, limit.toString())
         ).use { c ->
             while (c.moveToNext()) {
@@ -406,5 +421,7 @@ class YueAiRepository(context: Context) {
         private const val PREF_META = "yue_ai_repo_meta"
         private const val K_BUILTIN_SKILLS_VER = "builtin_skills_version"
         private const val BUILTIN_SKILLS_VERSION = 2
+        private const val SUMMARY_KEEP_RECENT = 8
+        private const val SUMMARY_EVERY = 12
     }
 }

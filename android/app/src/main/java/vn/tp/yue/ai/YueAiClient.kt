@@ -1,43 +1,53 @@
 package vn.tp.yue.ai
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import vn.tp.yue.nativecore.YueNative
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Multi-Service Auto-Failover AI & Hermes-inspired Agent Client:
- * - Cross-provider failover across user-configured keys (Gemini -> Groq -> OpenRouter :free -> NVIDIA -> Mistral -> DeepSeek)
- * - Gemma 4 adapter (folds systemInstruction into user prompt + XML <tool_call> fallback)
- * - Progressive toolsets (tool pruning) + free web_search tool replacing paid googleSearch
- * - Key pool rotation with 429 (60s) & 401/403 (10m) cooldowns + 3m degraded-model cooldowns
+ * A Yue agent client.
+ *
+ * One user turn is a provider-neutral transcript ([Turn]). Every model step picks the best open route
+ * (service + key + model) from [YueAiRouter] and the persisted [YueAiQuota] ledger, so switching service
+ * mid-turn keeps finished tool results and already streamed text instead of starting over.
  */
 object YueAiClient {
     private const val TAG = "YueAiClient"
-    private const val DEGRADED_MODEL_COOLDOWN_MS = 10 * 60 * 1000L
-    private const val KEY_QUOTA_COOLDOWN_MS = 60 * 1000L
-    private const val KEY_INVALID_COOLDOWN_MS = 10 * 60 * 1000L
-    private const val CONNECT_TIMEOUT_MS = 5_000
-    private const val READ_TIMEOUT_MS = 22_000
-    private const val MAX_AGENT_STEPS = 4
+    private const val CONNECT_TIMEOUT_MS = 6_000
+    private const val MAX_AGENT_STEPS = 5
+    private const val MAX_CONTINUATIONS = 2
+    private const val SHORT_WAIT_MS = 10_000L
+    private const val CONTINUE_PROMPT =
+        "Câu trả lời của bạn vừa bị ngắt giữa chừng. Viết tiếp ngay từ chỗ dừng, không lặp lại phần đã viết, không mở đầu lại."
 
-    private val keyPoolIndex = AtomicInteger(0)
-    private val keyCooldownUntil = ConcurrentHashMap<String, Long>()
-    private val degradedModels = ConcurrentHashMap<String, Long>()
-    private val stickyGeminiByTier = ConcurrentHashMap<AiModelTier, String>()
+    /** Test seam: lets unit tests point a service at a local mock server. */
+    internal var baseUrlOf: (AiProvider) -> String = { it.defaultBaseUrl }
+
+    /** Models that rejected a feature this session; avoids paying for the same 400 twice. */
+    private val noNativeTools = ConcurrentHashMap.newKeySet<String>()
+    private val noThinkingConfig = ConcurrentHashMap.newKeySet<String>()
 
     data class StreamCallbacks(
         val onDelta: suspend (String) -> Unit,
@@ -47,21 +57,54 @@ object YueAiClient {
         val onSuppressTts: () -> Unit = {}
     )
 
-    private data class StepOutput(
+    /** [resumeAtMs] is set when every route is waiting on a limit and tells when the first one reopens. */
+    class AiException(val statusCode: Int, message: String, val resumeAtMs: Long = 0L) : Exception(message)
+
+    private class HttpFailure(val code: Int, val headers: Map<String, String>, val body: String) :
+        IOException("HTTP $code")
+
+    private sealed class Turn {
+        class Text(val fromUser: Boolean, val text: String, val imageBase64: String? = null) : Turn()
+
+        /** [dialect] names the wire format that produced native call objects; empty for XML markup calls. */
+        class Tools(
+            val text: String,
+            val calls: List<YueAgentTools.ToolCall>,
+            val results: List<String>,
+            val dialect: String
+        ) : Turn()
+    }
+
+    private class StepOutput(
+        val calls: List<YueAgentTools.ToolCall>,
         val text: String,
-        val toolCalls: List<YueAgentTools.ToolCall>,
-        val modelUsed: String
+        val finish: String,
+        val dialect: String
     )
 
-    class AiException(val statusCode: Int, message: String) : Exception(message)
+    private class TurnRun(
+        val ctx: Context,
+        val effort: AiEffort,
+        val pinnedSmart: Boolean,
+        val systemPrompt: String,
+        val storedSummary: String,
+        val history: List<AiMessage>,
+        val hasImage: Boolean,
+        val callbacks: StreamCallbacks
+    ) {
+        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val ledger = YueAiQuota.ledger(ctx)
+        val turns = ArrayList<Turn>()
+        val emitted = StringBuilder()
+        var lastRoute: AiRoute? = null
+    }
 
-    suspend fun streamChat(
-        ctx: Context,
-        prompt: String,
-        history: List<AiMessage>,
-        systemPrompt: String,
-        callbacks: StreamCallbacks
-    ): String = streamAgentChat(ctx, prompt, history, systemPrompt, null, enableTools = false, callbacks = callbacks)
+    private val SIDE_EFFECT_TOOLS = setOf(
+        "open_in_yue", "browser_control", "set_timer", "set_alarm", "open_app", "device_action",
+        "prepare_call_or_sms", "handoff_assistant", "nhacquan_bridge"
+    )
+    private val MULTI_REQUEST_RE = Regex("(?i)(,|;|\\n|(?<![\\p{L}])(rồi|roi|và|va|sau đó|sau do|xong|đồng thời|and|then)(?![\\p{L}]))")
+    private val NHACQUAN_RE = Regex("(?i)(nhạc quán|nhac quan|tri âm|tri am|chiếu âm|chieu am|chiếu ảnh|chieu anh)")
 
     suspend fun streamAgentChat(
         ctx: Context,
@@ -71,949 +114,760 @@ object YueAiClient {
         imageBase64: String? = null,
         enableTools: Boolean = true,
         currentSessionId: Long = -1L,
+        storedSummary: String = "",
+        forcedEffort: AiEffort? = null,
         callbacks: StreamCallbacks
     ): String = withContext(Dispatchers.IO) {
-        val poolProviders = YueAiKeyStore.getConfiguredPoolProviders(ctx)
-        val hasAnyConfigured = poolProviders.any { it == AiProvider.CUSTOM || YueAiKeyStore.hasAnyKey(ctx, it) }
-        if (!hasAnyConfigured) {
-            throw AiException(401, "NO_API_KEY")
+        if (!YueNative.ensureLoaded()) throw AiException(500, "NATIVE_CORE_MISSING")
+        val tier = YueAiKeyStore.getTier(ctx)
+        val hasImage = !imageBase64.isNullOrBlank()
+        val previousUser = history.lastOrNull { it.role == "user" && it.content.isNotBlank() }?.content.orEmpty()
+        val effort = forcedEffort ?: YueAiRouter.effortFor(
+            tier, prompt, previousUser, hasImage, systemPrompt.contains("<untrusted_screen_context>")
+        )
+        val run = TurnRun(
+            ctx, effort, tier == AiModelTier.SMART, systemPrompt, storedSummary, history, hasImage, callbacks
+        )
+        run.turns.add(Turn.Text(fromUser = true, text = prompt, imageBase64 = imageBase64))
+
+        if (enableTools && NHACQUAN_RE.containsMatchIn(prompt)) {
+            CoroutineScope(Dispatchers.IO).launch { YueEcosystemBridge.warmup(ctx) }
         }
+        val tools = if (enableTools) YueAgentTools.selectRelevantGroups(toolIntentQuery(prompt, previousUser)) else emptySet()
+        val executed = HashMap<String, YueAgentTools.ToolExecResult>()
+        var continuations = 0
+        var step = 0
 
-        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
-        var lastError: Exception? = null
+        try {
+            while (step < MAX_AGENT_STEPS) {
+                // The last step may not call tools, so the turn always ends with an answer.
+                val out = runStep(run, tools, allowCalls = step < MAX_AGENT_STEPS - 1)
+                if (out.calls.isEmpty()) {
+                    val cutOff = out.finish.equals("MAX_TOKENS", true) || out.finish.equals("length", true)
+                    if (!cutOff || continuations >= MAX_CONTINUATIONS) break
+                    continuations++
+                    run.turns.add(Turn.Text(fromUser = false, text = out.text))
+                    run.turns.add(Turn.Text(fromUser = true, text = CONTINUE_PROMPT))
+                    continue
+                }
+                step++
+                val results = executeTools(run, out.calls, currentSessionId, executed)
+                directReplyFor(prompt, out.calls, results, callbacks)?.let { reply ->
+                    if (run.emitted.isEmpty()) emit(run, reply)
+                    return@withContext run.emitted.toString()
+                }
+                run.turns.add(Turn.Tools(out.text, out.calls, results.map { it.json.toString() }, out.dialect))
+                if (run.emitted.isNotEmpty() && !run.emitted.endsWith("\n")) emit(run, "\n\n")
+            }
+        } finally {
+            YueAiQuota.persist(ctx)
+            if (currentCoroutineContext().isActive) callbacks.onToolStatus("")
+        }
+        run.emitted.toString().trim()
+    }
 
-        for ((idx, provider) in poolProviders.withIndex()) {
-            if (!currentCoroutineContext().isActive) throw AiException(499, "CANCELLED")
-            val keys = YueAiKeyStore.getKeyPool(ctx, provider)
-            if (keys.isEmpty() && provider != AiProvider.CUSTOM) continue
-            val effectiveKeys = if (keys.isNotEmpty()) keys else listOf("")
-            val candidates = orderHealthyKeys(effectiveKeys)
+    /** Short tool-free helper (conversation summaries); always uses the light models. */
+    suspend fun quickComplete(ctx: Context, prompt: String, systemPrompt: String): String =
+        streamAgentChat(
+            ctx, prompt, emptyList(), systemPrompt, enableTools = false,
+            forcedEffort = AiEffort.QUICK, callbacks = StreamCallbacks(onDelta = {})
+        )
 
-            if (idx > 0) {
-                callbacks.onToolStatus(
-                    if (isVi) "Đang chuyển dự phòng sang ${provider.displayName}..."
-                    else "Switching failover to ${provider.displayName}..."
+    /** True while the main light model still has comfortable headroom for background work. */
+    fun hasSpareQuota(ctx: Context): Boolean {
+        val ledger = YueAiQuota.ledger(ctx)
+        val provider = YueAiKeyStore.getConfiguredPoolProviders(ctx).firstOrNull() ?: return false
+        val key = YueAiKeyStore.getKeyPool(ctx, provider).firstOrNull() ?: return false
+        val model = YueAiModelCatalog.resolve(ctx, provider, AiEffort.QUICK).firstOrNull() ?: return false
+        return ledger.blockedUntil(provider, key, model) == 0L && !ledger.isRunningLow(provider, key, model)
+    }
+
+    /** Opens the TLS connection while the user is still typing; the pooled socket saves a handshake later. */
+    fun prewarm(ctx: Context) {
+        val provider = YueAiKeyStore.getConfiguredPoolProviders(ctx).firstOrNull() ?: return
+        if (provider == AiProvider.CUSTOM) return
+        runCatching {
+            val conn = URL(provider.defaultBaseUrl).openConnection() as HttpURLConnection
+            conn.requestMethod = "HEAD"
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            conn.readTimeout = CONNECT_TIMEOUT_MS
+            conn.responseCode
+        }
+    }
+
+    // region step execution
+
+    private suspend fun runStep(run: TurnRun, tools: Set<YueAgentTools.ToolGroup>, allowCalls: Boolean): StepOutput {
+        var waited = false
+        while (true) {
+            val routes = planRoutes(run, tools)
+            val cursor = AiRouteCursor(routes) { run.ledger.blockedUntil(it.provider, it.key, it.model) }
+            var lastError: AiException? = null
+            var offlineOnly = true
+
+            while (true) {
+                val route = cursor.next() ?: break
+                val previous = run.lastRoute
+                if (previous != null && previous.provider != route.provider) {
+                    run.callbacks.onToolStatus(
+                        if (run.isVi) "Đang chuyển sang ${route.provider.displayName}..."
+                        else "Switching to ${route.provider.displayName}..."
+                    )
+                }
+                run.lastRoute = route
+                run.callbacks.onModelSelected(
+                    if (route.provider == AiProvider.GEMINI) route.model else "${route.provider.displayName} / ${route.model}"
                 )
+                val emittedBefore = run.emitted.length
+                try {
+                    val out = executeRoute(run, route, tools, allowCalls)
+                    if (out.calls.isNotEmpty() || out.text.isNotBlank()) return out
+                    offlineOnly = false
+                    lastError = AiException(502, "EMPTY_REPLY ${out.finish}")
+                    Log.w(TAG, "empty reply ${route.provider.id}/${route.model} finish=${out.finish}")
+                } catch (e: HttpFailure) {
+                    offlineOnly = false
+                    lastError = recordFailure(run.ledger, route, e)
+                    Log.w(TAG, "route ${route.provider.id}/${route.model} http=${e.code}")
+                } catch (e: IOException) {
+                    currentCoroutineContext().ensureActive()
+                    if (e !is UnknownHostException) {
+                        offlineOnly = false
+                        run.ledger.apply(
+                            route.provider, route.key, route.model,
+                            AiBlock(AiBlockScope.SLOT, AiBlockKind.BUSY, System.currentTimeMillis() + 45_000L)
+                        )
+                    }
+                    lastError = AiException(504, e.message ?: "Network timeout")
+                    Log.w(TAG, "route ${route.provider.id}/${route.model} io=${e.javaClass.simpleName}")
+                }
+                // The stream broke after visible text: keep it and let the next route finish the sentence.
+                if (run.emitted.length > emittedBefore) {
+                    run.turns.add(Turn.Text(fromUser = false, text = run.emitted.substring(emittedBefore)))
+                    run.turns.add(Turn.Text(fromUser = true, text = CONTINUE_PROMPT))
+                }
             }
 
-            for (key in candidates) {
-                if (!currentCoroutineContext().isActive) throw AiException(499, "CANCELLED")
-                try {
-                    val reply = if (provider == AiProvider.GEMINI) {
-                        runGeminiAgent(ctx, key, prompt, history, systemPrompt, imageBase64, enableTools, currentSessionId, callbacks)
-                    } else {
-                        runOpenAiAgent(ctx, provider, key, prompt, history, systemPrompt, imageBase64, enableTools, currentSessionId, callbacks)
-                    }
-                    if (key.isNotEmpty()) keyCooldownUntil.remove(key)
-                    return@withContext reply
-                } catch (e: AiException) {
-                    lastError = e
-                    Log.w(TAG, "Provider=${provider.id} failed status=${e.statusCode}: ${e.message}")
-                    if (e.statusCode == 499 || !currentCoroutineContext().isActive) throw e
-                    if (e.statusCode == 429 && key.isNotEmpty()) {
-                        keyCooldownUntil[key] = System.currentTimeMillis() + KEY_QUOTA_COOLDOWN_MS
-                    } else if ((e.statusCode == 401 || e.statusCode == 403) && key.isNotEmpty()) {
-                        keyCooldownUntil[key] = System.currentTimeMillis() + KEY_INVALID_COOLDOWN_MS
-                    } else {
-                        // Network/model error on this provider -> break key loop and try next provider in pool
-                        break
-                    }
-                } catch (e: Exception) {
-                    lastError = e
-                    if (!currentCoroutineContext().isActive) throw AiException(499, "CANCELLED")
-                    break
+            val resumeAt = cursor.earliestResumeMs()
+            val wait = resumeAt - System.currentTimeMillis()
+            if (!waited && resumeAt > 0L && wait <= SHORT_WAIT_MS) {
+                waited = true
+                run.callbacks.onToolStatus(if (run.isVi) "Đợi hạn mức mở lại vài giây..." else "Waiting a few seconds for quota...")
+                delay(wait.coerceAtLeast(0L) + 300L)
+                continue
+            }
+            if (cursor.attempts > 0 && offlineOnly) throw AiException(0, "OFFLINE")
+            throw noRouteError(run, routes, lastError, resumeAt)
+        }
+    }
+
+    /** Stores what a failed response says about quota or the key, and returns the error to surface. */
+    private fun recordFailure(ledger: AiQuotaLedger, route: AiRoute, e: HttpFailure): AiException {
+        val block = AiQuotaLedger.classify(route.provider, e.code, e.headers, e.body, System.currentTimeMillis())
+        if (block != null) ledger.apply(route.provider, route.key, route.model, block)
+        if (block?.kind == AiBlockKind.BAD_KEY) return AiException(401, "BAD_KEY")
+        return AiException(e.code, "${route.model} (${e.code}): ${e.body.take(180)}")
+    }
+
+    private fun noRouteError(run: TurnRun, routes: List<AiRoute>, last: AiException?, resumeAt: Long): AiException {
+        if (routes.isEmpty()) return AiException(401, if (run.hasImage) "NO_VISION_MODEL" else "NO_API_KEY")
+        val kinds = routes.mapNotNull { run.ledger.blockKind(it.provider, it.key, it.model) }
+        val limited = kinds.any { it == AiBlockKind.MINUTE || it == AiBlockKind.DAY }
+        if (kinds.size == routes.size) {
+            if (limited) {
+                val reopen = routes.filter {
+                    val k = run.ledger.blockKind(it.provider, it.key, it.model)
+                    k == AiBlockKind.MINUTE || k == AiBlockKind.DAY || k == AiBlockKind.BUSY
+                }.minOfOrNull { run.ledger.blockedUntil(it.provider, it.key, it.model) } ?: resumeAt
+                return AiException(429, "QUOTA", reopen)
+            }
+            if (kinds.all { it == AiBlockKind.BAD_KEY }) return AiException(401, "BAD_KEY")
+        }
+        return last ?: AiException(503, "NO_ROUTE", resumeAt)
+    }
+
+    private fun planRoutes(run: TurnRun, tools: Set<YueAgentTools.ToolGroup>): List<AiRoute> {
+        val fixedChars = run.systemPrompt.length + YueAgentTools.approxSchemaChars(tools) + run.turns.sumOf { turnChars(it) }
+        val all = ArrayList<AiRoute>()
+        for (p in YueAiKeyStore.getConfiguredPoolProviders(run.ctx)) {
+            val keys = YueAiKeyStore.getKeyPool(run.ctx, p).ifEmpty { if (p == AiProvider.CUSTOM) listOf("") else emptyList() }
+            for (m in YueAiModelCatalog.resolve(run.ctx, p, run.effort)) {
+                if (run.hasImage && !YueAiRouter.supportsVision(p, m)) continue
+                for (k in keys) all.add(AiRoute(p, k, m))
+            }
+        }
+        val fitting = all.filter { fixedChars <= YueAiRouter.promptCharBudget(it.provider) }
+        val routes = fitting.ifEmpty { all }
+        // Staying on the same model keeps its thought signatures and warm connection.
+        val last = run.lastRoute
+        return if (last != null && last in routes) listOf(last) + (routes - last) else routes
+    }
+
+    private fun turnChars(t: Turn): Int = when (t) {
+        is Turn.Text -> t.text.length
+        is Turn.Tools -> t.text.length + t.results.sumOf { minOf(it.length, GROQ_RESULT_CHARS) }
+    }
+
+    private suspend fun emit(run: TurnRun, text: String) {
+        if (text.isEmpty()) return
+        run.emitted.append(text)
+        run.callbacks.onDelta(text)
+    }
+
+    private suspend fun executeRoute(
+        run: TurnRun,
+        route: AiRoute,
+        tools: Set<YueAgentTools.ToolGroup>,
+        allowCalls: Boolean
+    ): StepOutput {
+        val id = "${route.provider.id}/${route.model}"
+        while (true) {
+            val isGemini = route.provider == AiProvider.GEMINI
+            val nativeTools = tools.isNotEmpty() && !route.model.startsWith("gemma") && id !in noNativeTools
+            val useThinking = id !in noThinkingConfig
+            val body = if (isGemini) geminiBody(run, route, tools, nativeTools, allowCalls, useThinking)
+            else openAiBody(run, route, tools, nativeTools, allowCalls, useThinking)
+            try {
+                return streamOnce(run, route, body)
+            } catch (e: HttpFailure) {
+                val rejected = e.code == 400 || e.code == 422
+                when {
+                    rejected && useThinking && REASONING_REJECTED_RE.containsMatchIn(e.body) -> noThinkingConfig.add(id)
+                    rejected && nativeTools && TOOLS_REJECTED_RE.containsMatchIn(e.body) -> noNativeTools.add(id)
+                    else -> throw e
                 }
             }
         }
-        throw lastError ?: AiException(500, "All configured AI providers failed")
     }
 
-    suspend fun testConnection(ctx: Context, targetProvider: AiProvider = YueAiKeyStore.getProvider(ctx)): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val keys = YueAiKeyStore.getKeyPool(ctx, targetProvider)
-            if (keys.isEmpty() && targetProvider != AiProvider.CUSTOM) throw AiException(401, "NO_API_KEY")
-            val key = keys.firstOrNull().orEmpty()
-            var usedModel = ""
-            val cb = StreamCallbacks(onDelta = {}, onModelSelected = { usedModel = it })
-            if (targetProvider == AiProvider.GEMINI) {
-                val contents = JSONArray().put(
-                    JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "OK")))
-                )
-                streamGeminiStepWithFallback(ctx, key, contents, "Reply OK", emptySet(), cb)
+    private val REASONING_REJECTED_RE = Regex("(?i)(thinking|reasoning)")
+    private val TOOLS_REJECTED_RE = Regex("(?i)(tool|function)")
+
+    private suspend fun streamOnce(run: TurnRun, route: AiRoute, body: JSONObject): StepOutput {
+        val isGemini = route.provider == AiProvider.GEMINI
+        val url = if (isGemini) "${baseUrlOf(route.provider)}/v1beta/models/${route.model}:streamGenerateContent?alt=sse"
+        else openAiEndpoint(run.ctx, route.provider)
+        val gate = AiDeltaGate()
+        val names = LinkedHashMap<Int, YueAgentTools.ToolCall>()
+        val args = HashMap<Int, StringBuilder>()
+        var finish = ""
+        var tokens = 0L
+        var geminiIndex = 0
+
+        run.ledger.recordRequest(route.provider, route.key, route.model)
+        val headers = postSse(url, route, body, YueAiRouter.readTimeoutMs(run.effort)) { json ->
+            if (json == "[DONE]") {
+                if (finish.isEmpty()) finish = "stop"
+                return@postSse
+            }
+            val raw = YueNative.nativeAiParseSseEvent(if (isGemini) "gemini" else "openai", json)
+            val events = runCatching { JSONObject(raw).optJSONArray("events") }.getOrNull() ?: return@postSse
+            for (i in 0 until events.length()) {
+                val ev = events.optJSONObject(i) ?: continue
+                when (ev.optString("type")) {
+                    "text" -> emit(run, gate.feed(ev.optString("text")))
+                    "tool_call" -> {
+                        val idx = if (isGemini) geminiIndex++ else ev.optInt("index")
+                        val old = names[idx]
+                        names[idx] = YueAgentTools.ToolCall(
+                            id = ev.optString("id").ifEmpty { old?.id.orEmpty() },
+                            name = ev.optString("name").ifEmpty { old?.name.orEmpty() },
+                            argsJson = "",
+                            thoughtSignature = ev.optString("thought_sig").ifEmpty { old?.thoughtSignature.orEmpty() }
+                        )
+                        args.getOrPut(idx) { StringBuilder() }.append(ev.optString("args_chunk"))
+                    }
+                    "finish" -> finish = ev.optString("reason")
+                    "usage" -> tokens = ev.optLong("in") + ev.optLong("out")
+                    "error" -> throw HttpFailure(ev.optInt("code", 500), emptyMap(), ev.optString("message"))
+                }
+            }
+        }
+        emit(run, gate.finish())
+        // A clean close without any finish marker is a dropped stream, not a complete answer.
+        if (finish.isEmpty() && route.provider != AiProvider.CUSTOM) throw IOException("Stream ended early")
+        run.ledger.recordSuccess(
+            route.provider, route.key, route.model, tokens,
+            headers["x-ratelimit-limit-requests"]?.toIntOrNull()?.takeIf { route.provider == AiProvider.GROQ } ?: 0
+        )
+
+        val native = names.entries.filter { it.value.name.isNotEmpty() }.map { (idx, c) ->
+            c.copy(
+                id = c.id.ifEmpty { if (isGemini) "" else "call_$idx" },
+                argsJson = args[idx]?.toString().orEmpty().ifBlank { "{}" }
+            )
+        }
+        val text = gate.visible.toString()
+        if (native.isNotEmpty()) return StepOutput(native, text, finish, if (isGemini) "gemini:${route.model}" else "openai")
+        return StepOutput(parseXmlCalls(gate.toolMarkup.toString()), text, finish, "")
+    }
+
+    /** Streams one SSE request; returns lower-cased response headers. Cancelling the job closes the socket at once. */
+    private suspend fun postSse(
+        url: String,
+        route: AiRoute,
+        body: JSONObject,
+        readTimeoutMs: Int,
+        onEvent: suspend (String) -> Unit
+    ): Map<String, String> = coroutineScope {
+        val conn = openPost(url, route, readTimeoutMs, "application/json; charset=utf-8")
+        var done = false
+        val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!done) conn.disconnect()
+            }
+        }
+        try {
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val headers = headersOf(conn)
+            if (code !in 200..299) {
+                val err = readError(conn)
+                done = true
+                throw HttpFailure(code, headers, err)
+            }
+            // Reading to the end (no disconnect) returns the socket to the pool for the next step.
+            conn.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    ensureActive()
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val json = line.substring(5).trim()
+                    if (json.isNotEmpty()) onEvent(json)
+                }
+            }
+            done = true
+            headers
+        } finally {
+            watcher.cancel()
+        }
+    }
+
+    private fun openPost(url: String, route: AiRoute, readTimeoutMs: Int, contentType: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = readTimeoutMs
+            doOutput = true
+            setRequestProperty("Content-Type", contentType)
+            if (route.key.isNotEmpty()) {
+                if (route.provider == AiProvider.GEMINI) setRequestProperty("x-goog-api-key", route.key)
+                else setRequestProperty("Authorization", "Bearer ${route.key}")
+            }
+        }
+
+    private fun headersOf(conn: HttpURLConnection): Map<String, String> {
+        val out = HashMap<String, String>()
+        for ((k, v) in conn.headerFields) if (k != null && !v.isNullOrEmpty()) out[k.lowercase(Locale.ROOT)] = v[0]
+        return out
+    }
+
+    private fun readError(conn: HttpURLConnection): String =
+        runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(8_000) }.getOrDefault("")
+
+    private val LOCAL_HTTP_RE = Regex("^http://(127\\.0\\.0\\.1|localhost)(:|/|$)")
+
+    private fun openAiEndpoint(ctx: Context, provider: AiProvider): String {
+        val base = if (provider == AiProvider.CUSTOM) YueAiKeyStore.getCustomBaseUrl(ctx) else baseUrlOf(provider)
+        if (base.isBlank()) throw AiException(400, "MISSING_CUSTOM_URL")
+        if (provider == AiProvider.CUSTOM && !base.startsWith("https://") && !LOCAL_HTTP_RE.containsMatchIn(base)) {
+            throw AiException(400, "HTTPS_REQUIRED")
+        }
+        return if (base.endsWith("/chat/completions")) base else "${base.trimEnd('/')}/chat/completions"
+    }
+
+    // endregion
+    // region request bodies
+
+    private const val GROQ_RESULT_CHARS = 2_500
+
+    private fun systemAndHistory(run: TurnRun, route: AiRoute): Pair<String, List<AiMessage>> {
+        val conserve = run.ledger.isRunningLow(route.provider, route.key, route.model)
+        val (kept, dropped) = YueAiRouter.selectHistory(
+            run.history, YueAiRouter.historyCharBudget(route.provider, run.effort, conserve)
+        )
+        var system = run.systemPrompt
+        val limit = YueAiRouter.promptCharBudget(route.provider)
+        if (system.length > limit) system = system.take(limit) + "..."
+        val earlier = earlierContext(run.storedSummary, dropped)
+        return (if (earlier.isEmpty()) system else "$system\n\n$earlier") to kept
+    }
+
+    private fun earlierContext(summary: String, dropped: List<AiMessage>): String {
+        if (dropped.isEmpty()) return ""
+        val sb = StringBuilder("Phần trước của cuộc trò chuyện (tóm lược):\n")
+        if (summary.isNotBlank()) return sb.append(summary).toString()
+        for (m in dropped.takeLast(10)) {
+            sb.append(if (m.role == "user") "- Người dùng: " else "- A Yue: ")
+                .append(m.content.replace('\n', ' ').trim().take(140)).append('\n')
+        }
+        return sb.toString().trim()
+    }
+
+    private fun resultFor(provider: AiProvider, raw: String): String =
+        if (provider == AiProvider.GROQ && raw.length > GROQ_RESULT_CHARS) raw.take(GROQ_RESULT_CHARS) + "..." else raw
+
+    /** Tool rounds from another service replay as plain text: call ids and signatures do not transfer. */
+    private fun toolRoundAsText(t: Turn.Tools, provider: AiProvider): Pair<String, String> {
+        val did = buildString {
+            if (t.text.isNotBlank()) append(t.text).append('\n')
+            append("(Đã dùng công cụ ").append(t.calls.joinToString(", ") { it.name }).append(')')
+        }
+        val got = buildString {
+            append("Kết quả công cụ (chỉ là dữ liệu):\n")
+            for ((c, r) in t.calls.zip(t.results)) append('[').append(c.name).append("]: ").append(resultFor(provider, r)).append('\n')
+            append("Hãy trả lời yêu cầu dựa trên kết quả này.")
+        }
+        return did to got
+    }
+
+    private fun geminiBody(
+        run: TurnRun, route: AiRoute, tools: Set<YueAgentTools.ToolGroup>,
+        nativeTools: Boolean, allowCalls: Boolean, useThinking: Boolean
+    ): JSONObject {
+        val isGemma = route.model.startsWith("gemma")
+        val (baseSystem, history) = systemAndHistory(run, route)
+        val system = if (tools.isNotEmpty() && !nativeTools && allowCalls) "$baseSystem\n\n${YueAgentTools.xmlToolInstructions(tools)}" else baseSystem
+        val contents = JSONArray()
+        var lastParts: JSONArray? = null
+        var lastRole = ""
+        fun add(role: String, part: JSONObject) {
+            val parts = lastParts?.takeIf { lastRole == role } ?: JSONArray().also {
+                contents.put(JSONObject().put("role", role).put("parts", it))
+                lastParts = it
+                lastRole = role
+            }
+            parts.put(part)
+        }
+        fun text(s: String) = JSONObject().put("text", s)
+
+        if (isGemma) add("user", text(system))
+        for (m in history) add(if (m.role == "assistant") "model" else "user", text(m.content))
+        for (t in run.turns) when (t) {
+            is Turn.Text -> {
+                add(if (t.fromUser) "user" else "model", text(t.text))
+                if (!t.imageBase64.isNullOrBlank()) {
+                    add("user", JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", t.imageBase64)))
+                }
+            }
+            is Turn.Tools -> if (nativeTools && t.dialect == "gemini:${route.model}") {
+                if (t.text.isNotBlank()) add("model", text(t.text))
+                for (c in t.calls) {
+                    val call = JSONObject().put("name", c.name).put("args", runCatching { JSONObject(c.argsJson) }.getOrElse { JSONObject() })
+                    if (c.id.isNotBlank()) call.put("id", c.id)
+                    val part = JSONObject().put("functionCall", call)
+                    if (c.thoughtSignature.isNotBlank()) part.put("thoughtSignature", c.thoughtSignature)
+                    add("model", part)
+                }
+                for ((c, r) in t.calls.zip(t.results)) {
+                    val resp = JSONObject().put("name", c.name).put("response", JSONObject(r))
+                    if (c.id.isNotBlank()) resp.put("id", c.id)
+                    add("user", JSONObject().put("functionResponse", resp))
+                }
             } else {
-                val msgs = JSONArray().put(JSONObject().put("role", "user").put("content", "OK"))
-                val base = if (targetProvider == AiProvider.CUSTOM) YueAiKeyStore.getCustomBaseUrl(ctx) else targetProvider.defaultBaseUrl
-                streamOpenAiStepWithFallback(ctx, targetProvider, base, key, msgs, emptySet(), cb)
-            }
-            usedModel.ifBlank { targetProvider.displayName }
-        }
-    }
-
-    suspend fun testAllConfiguredProviders(ctx: Context): List<Pair<AiProvider, Result<String>>> = withContext(Dispatchers.IO) {
-        val list = ArrayList<Pair<AiProvider, Result<String>>>()
-        for (p in AiProvider.entries) {
-            if (p == AiProvider.CUSTOM && YueAiKeyStore.getCustomBaseUrl(ctx).isBlank()) continue
-            if (p != AiProvider.CUSTOM && !YueAiKeyStore.hasAnyKey(ctx, p)) continue
-            list.add(p to testConnection(ctx, p))
-        }
-        list
-    }
-
-    private fun orderHealthyKeys(keys: List<String>): List<String> {
-        if (keys.size <= 1) return keys
-        val now = System.currentTimeMillis()
-        val start = Math.floorMod(keyPoolIndex.getAndIncrement(), keys.size)
-        val healthy = ArrayList<String>(keys.size)
-        val cooled = ArrayList<Pair<String, Long>>()
-        for (i in keys.indices) {
-            val k = keys[(start + i) % keys.size]
-            val until = keyCooldownUntil[k]
-            if (until != null && until > now) cooled.add(k to until)
-            else {
-                if (until != null) keyCooldownUntil.remove(k)
-                healthy.add(k)
+                val (did, got) = toolRoundAsText(t, route.provider)
+                add("model", text(did))
+                add("user", text(got))
             }
         }
-        if (healthy.isNotEmpty()) return healthy.take(4)
-        cooled.sortBy { it.second }
-        return listOf(cooled.first().first)
+
+        val gen = JSONObject().put("maxOutputTokens", YueAiRouter.maxOutputTokens(route.provider, run.effort))
+        if (useThinking) {
+            YueAiRouter.geminiThinkingLevel(route.model, run.effort, run.pinnedSmart)
+                ?.let { gen.put("thinkingConfig", JSONObject().put("thinkingLevel", it)) }
+        }
+        val body = JSONObject().put("contents", contents).put("generationConfig", gen)
+        if (!isGemma) body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(text(system))))
+        if (nativeTools) {
+            body.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", YueAgentTools.geminiFunctionDeclarations(tools))))
+            if (!allowCalls) body.put("toolConfig", JSONObject().put("functionCallingConfig", JSONObject().put("mode", "NONE")))
+        }
+        return body
     }
 
-    private fun deprioritizeDegraded(models: List<String>): List<String> {
-        val now = System.currentTimeMillis()
-        val healthy = ArrayList<String>()
-        val degraded = ArrayList<String>()
-        for (m in models) {
-            val until = degradedModels[m]
-            if (until != null && until > now) degraded.add(m)
-            else {
-                if (until != null) degradedModels.remove(m)
-                healthy.add(m)
+    private fun openAiBody(
+        run: TurnRun, route: AiRoute, tools: Set<YueAgentTools.ToolGroup>,
+        nativeTools: Boolean, allowCalls: Boolean, useThinking: Boolean
+    ): JSONObject {
+        val (baseSystem, history) = systemAndHistory(run, route)
+        val system = if (tools.isNotEmpty() && !nativeTools && allowCalls) "$baseSystem\n\n${YueAgentTools.xmlToolInstructions(tools)}" else baseSystem
+        val messages = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+        fun add(role: String, content: Any) {
+            val prev = messages.optJSONObject(messages.length() - 1)
+            val prevText = prev?.opt("content")
+            if (role != "system" && content is String && prevText is String && prev.optString("role") == role && !prev.has("tool_calls")) {
+                prev.put("content", "$prevText\n\n$content")
+            } else messages.put(JSONObject().put("role", role).put("content", content))
+        }
+        for (m in history) add(m.role, m.content)
+        for (t in run.turns) when (t) {
+            is Turn.Text -> if (!t.imageBase64.isNullOrBlank()) {
+                add(
+                    "user",
+                    JSONArray()
+                        .put(JSONObject().put("type", "text").put("text", t.text))
+                        .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,${t.imageBase64}")))
+                )
+            } else add(if (t.fromUser) "user" else "assistant", t.text)
+            is Turn.Tools -> if (nativeTools && t.dialect == "openai") {
+                val calls = JSONArray()
+                for (c in t.calls) {
+                    calls.put(
+                        JSONObject().put("id", c.id).put("type", "function")
+                            .put("function", JSONObject().put("name", c.name).put("arguments", c.argsJson))
+                    )
+                }
+                messages.put(JSONObject().put("role", "assistant").put("content", t.text).put("tool_calls", calls))
+                for ((c, r) in t.calls.zip(t.results)) {
+                    messages.put(JSONObject().put("role", "tool").put("tool_call_id", c.id).put("content", resultFor(route.provider, r)))
+                }
+            } else {
+                val (did, got) = toolRoundAsText(t, route.provider)
+                add("assistant", did)
+                add("user", got)
             }
         }
-        return healthy + degraded
+
+        val body = JSONObject()
+            .put("model", route.model)
+            .put("messages", messages)
+            .put("temperature", 0.6)
+            .put("max_tokens", YueAiRouter.maxOutputTokens(route.provider, run.effort))
+            .put("stream", true)
+        if (route.provider == AiProvider.GROQ && useThinking) {
+            YueAiRouter.groqReasoningEffort(route.model, run.effort)?.let { body.put("reasoning_effort", it) }
+            if (route.model.contains("gpt-oss")) body.put("include_reasoning", false)
+        }
+        if (nativeTools) {
+            body.put("tools", YueAgentTools.openAiToolsArray(tools))
+            if (!allowCalls) body.put("tool_choice", "none")
+        }
+        return body
     }
 
-    private fun effectiveIntentQuery(prompt: String, history: List<AiMessage>): String {
-        val trimmed = prompt.trim()
-        if (trimmed.length >= 45) return trimmed
-        val prevUser = history.lastOrNull { it.role == "user" && it.content.isNotBlank() }?.content?.take(140)
-            ?: return trimmed
-        return "$prevUser $trimmed"
+    // endregion
+    // region tools
+
+    /** Short follow-ups ("còn ngày mai?") borrow the previous question so the right tools stay available. */
+    private fun toolIntentQuery(prompt: String, previousUser: String): String {
+        val p = prompt.trim()
+        return if (p.length >= 45 || previousUser.isBlank()) p else "${previousUser.take(140)} $p"
     }
 
-    private fun markModelDegraded(model: String) {
-        degradedModels[model] = System.currentTimeMillis() + DEGRADED_MODEL_COOLDOWN_MS
+    private suspend fun executeTools(
+        run: TurnRun,
+        calls: List<YueAgentTools.ToolCall>,
+        sessionId: Long,
+        executed: MutableMap<String, YueAgentTools.ToolExecResult>
+    ): List<YueAgentTools.ToolExecResult> {
+        run.callbacks.onToolStatus(YueAgentTools.statusLabelFor(calls.first().name, run.isVi))
+        fun runOne(c: YueAgentTools.ToolCall): YueAgentTools.ToolExecResult = runCatching {
+            YueAgentTools.execute(run.ctx, c, sessionId)
+        }.getOrElse { YueAgentTools.ToolExecResult(JSONObject().put("ok", false).put("error", it.message ?: "Tool failed")) }
+
+        if (calls.size > 1 && calls.none { it.name in SIDE_EFFECT_TOOLS }) {
+            val results = coroutineScope { calls.map { c -> async(Dispatchers.IO) { runOne(c) } }.awaitAll() }
+            for (r in results) r.card?.let { run.callbacks.onActionCard(it) }
+            return results
+        }
+        val out = ArrayList<YueAgentTools.ToolExecResult>(calls.size)
+        for (c in calls) {
+            currentCoroutineContext().ensureActive()
+            run.callbacks.onToolStatus(YueAgentTools.statusLabelFor(c.name, run.isVi))
+            val id = "${c.name}:${c.argsJson}"
+            // A phone action runs once per turn even if a model repeats the same call.
+            val repeated = if (c.name in SIDE_EFFECT_TOOLS) executed[id] else null
+            val res = repeated ?: runOne(c)
+            if (repeated == null) {
+                if (c.name in SIDE_EFFECT_TOOLS) executed[id] = res
+                res.card?.let { run.callbacks.onActionCard(it) }
+            }
+            out.add(res)
+        }
+        return out
     }
 
-    private val COMPLEX_PROMPT_RE = Regex(
-        "(?i)\\b(code|lập trình|lap trinh|kotlin|python|rust|java|typescript|sql|debug|lỗi|loi|error|crash|kiến trúc|kien truc|architecture|so sánh|so sanh|phân tích|phan tich|chiến lược|chien luoc|kế hoạch|ke hoach|tổng hợp|tong hop|viết bài|viet bai|giải thích sâu|giai thich sau|tối ưu|toi uu|tóm tắt|tom tat|dịch|dich|changelog|nhật ký|nhat ky|có gì mới|co gi moi)\\b"
-    )
-
-    private fun resolveStepTier(
-        configuredTier: AiModelTier,
+    /** One finished phone action needs no second model request: confirm it locally. */
+    private fun directReplyFor(
         prompt: String,
-        hasImage: Boolean,
-        hasPageContext: Boolean
-    ): AiModelTier = when (configuredTier) {
-        AiModelTier.FAST -> AiModelTier.FAST
-        AiModelTier.SMART -> AiModelTier.SMART
-        AiModelTier.AUTO -> {
-            val p = prompt.trim()
-            val needsDeep = hasImage ||
-                hasPageContext ||
-                p.length >= 100 ||
-                COMPLEX_PROMPT_RE.containsMatchIn(p) ||
-                p.count { it == '?' || it == '\n' } >= 2
-            if (needsDeep) AiModelTier.SMART else AiModelTier.FAST
+        calls: List<YueAgentTools.ToolCall>,
+        results: List<YueAgentTools.ToolExecResult>,
+        callbacks: StreamCallbacks
+    ): String? {
+        val call = calls.singleOrNull() ?: return null
+        val res = results.single()
+        if (call.name !in SIDE_EFFECT_TOOLS || !res.json.optBoolean("ok", false)) return null
+        if (call.name == "nhacquan_bridge") {
+            val action = runCatching { JSONObject(call.argsJson).optString("action") }.getOrDefault("")
+            if (shouldSuppressTtsForNhacQuan(action, call.argsJson, res.json)) callbacks.onSuppressTts()
+        } else if (prompt.length > 80 || MULTI_REQUEST_RE.containsMatchIn(prompt)) {
+            return null
         }
+        return res.json.optString("message").trim().ifEmpty {
+            res.card?.let { c -> if (c.subtitle.isBlank()) c.title else "${c.title} • ${c.subtitle}" }.orEmpty()
+        }.takeIf { it.isNotEmpty() }
     }
 
-    private fun shouldSuppressTtsForNhacQuan(action: String, argsJson: String, resJson: org.json.JSONObject): Boolean {
+    private fun shouldSuppressTtsForNhacQuan(action: String, argsJson: String, resJson: JSONObject): Boolean {
         val act = action.trim().lowercase(Locale.ROOT)
         if (resJson.optBoolean("playing", false)) return true
-        if (act == "queue") {
-            val idx = runCatching { JSONObject(argsJson).optInt("index", -1) }.getOrDefault(-1)
-            return idx > 0
-        }
+        if (act == "queue") return runCatching { JSONObject(argsJson).optInt("index", -1) }.getOrDefault(-1) > 0
         return act !in setOf("get_status", "status", "set_eq", "eq", "audio_fx", "navigate", "toggle_favorite", "favorite", "fav", "sleep_timer", "timer")
     }
 
-    private suspend fun runGeminiAgent(
-        ctx: Context,
-        apiKey: String,
-        prompt: String,
-        history: List<AiMessage>,
-        systemPrompt: String,
-        imageBase64: String?,
-        enableTools: Boolean,
-        currentSessionId: Long,
-        callbacks: StreamCallbacks
-    ): String {
-        val configuredTier = YueAiKeyStore.getTier(ctx)
-        val hasImage = !imageBase64.isNullOrBlank()
-        val hasPageContext = systemPrompt.contains("<untrusted_screen_context>")
-        val effectiveTier = resolveStepTier(configuredTier, prompt, hasImage, hasPageContext)
-        if (prompt.contains("nhạc quán", ignoreCase = true) ||
-            prompt.contains("nhac quan", ignoreCase = true) ||
-            prompt.contains("tri âm", ignoreCase = true) ||
-            prompt.contains("tri am", ignoreCase = true) ||
-            prompt.contains("chiếu âm", ignoreCase = true) ||
-            prompt.contains("chieu am", ignoreCase = true) ||
-            prompt.contains("chiếu ảnh", ignoreCase = true) ||
-            prompt.contains("chieu anh", ignoreCase = true)
-        ) {
-            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                YueEcosystemBridge.warmup(ctx)
-            }
+    private fun parseXmlCalls(markup: String): List<YueAgentTools.ToolCall> {
+        if (markup.isBlank()) return emptyList()
+        val arr = runCatching { JSONObject(YueNative.nativeAiExtractXmlToolCalls(markup)).optJSONArray("calls") }.getOrNull()
+            ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val c = arr.optJSONObject(i)
+            val name = c?.optString("name").orEmpty()
+            if (c == null || name.isBlank()) null else YueAgentTools.ToolCall("xml_$i", name, c.optString("args_json", "{}"))
         }
-        val historyLimit = if (effectiveTier == AiModelTier.SMART) 8 else 6
-        val contents = JSONArray()
-        for (m in history.takeLast(historyLimit)) {
-            if (m.content.isBlank()) continue
-            val compact = if (m.content.length > 650) m.content.take(650) + "..." else m.content
-            contents.put(
-                JSONObject()
-                    .put("role", if (m.role == "assistant") "model" else "user")
-                    .put("parts", JSONArray().put(JSONObject().put("text", compact)))
-            )
-        }
-        val userParts = JSONArray().put(JSONObject().put("text", prompt))
-        if (!imageBase64.isNullOrBlank()) {
-            userParts.put(
-                JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", imageBase64))
-            )
-        }
-        contents.put(JSONObject().put("role", "user").put("parts", userParts))
+    }
 
-        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
-        val webSearchForced = YueAiKeyStore.isSearchGroundingEnabled(ctx)
-        var toolGroups = if (enableTools) {
-            YueAgentTools.selectRelevantGroups(
-                effectiveIntentQuery(prompt, history),
-                webSearchForced,
-                effectiveTier == AiModelTier.SMART
-            )
-        } else emptySet()
+    // endregion
+    // region connection tests
 
-        val accumulatedText = StringBuilder()
-
-        for (step in 0 until MAX_AGENT_STEPS) {
-            val stepTier = effectiveTier
-            val out = try {
-                streamGeminiStepWithFallback(ctx, apiKey, contents, systemPrompt, toolGroups, callbacks, stepTier)
-            } catch (e: AiException) {
-                if (toolGroups.isNotEmpty() && e.statusCode == 400 && step == 0) {
-                    toolGroups = emptySet()
-                    streamGeminiStepWithFallback(ctx, apiKey, contents, systemPrompt, emptySet(), callbacks, stepTier)
-                } else {
-                    throw e
-                }
-            }
-
-            val xmlCalls = if (out.toolCalls.isEmpty() && toolGroups.isNotEmpty() && YueNative.ensureLoaded()) {
-                parseXmlCallsFromText(out.text)
-            } else null
-
-            val effectiveCalls = if (out.toolCalls.isNotEmpty()) out.toolCalls else xmlCalls?.second.orEmpty()
-            val visibleStepText = xmlCalls?.first ?: out.text
-            if (visibleStepText.isNotEmpty()) accumulatedText.append(visibleStepText)
-            if (effectiveCalls.isEmpty()) break
-
-            if (out.toolCalls.isNotEmpty()) {
-                val modelParts = JSONArray()
-                for (tc in out.toolCalls) {
-                    val partObj = JSONObject().put(
-                        "functionCall",
-                        JSONObject()
-                            .put("name", tc.name)
-                            .put("args", runCatching { JSONObject(tc.argsJson) }.getOrElse { JSONObject() })
-                    )
-                    if (tc.thoughtSignature.isNotBlank()) partObj.put("thoughtSignature", tc.thoughtSignature)
-                    modelParts.put(partObj)
-                }
-                contents.put(JSONObject().put("role", "model").put("parts", modelParts))
-
-                val respParts = JSONArray()
-                var leafDirectReply: String? = null
-                for (tc in out.toolCalls) {
-                    callbacks.onToolStatus(YueAgentTools.statusLabelFor(tc.name, isVi))
-                    val exec = YueAgentTools.execute(ctx, tc, currentSessionId)
-                    exec.card?.let { callbacks.onActionCard(it) }
-                    respParts.put(
-                        JSONObject().put("functionResponse", JSONObject().put("name", tc.name).put("response", exec.json))
-                    )
-                    if (out.toolCalls.size == 1 && tc.name == "nhacquan_bridge" && exec.json.optBoolean("ok", false)) {
-                        val nqAction = runCatching { JSONObject(tc.argsJson).optString("action") }.getOrDefault("")
-                        if (shouldSuppressTtsForNhacQuan(nqAction, tc.argsJson, exec.json)) {
-                            callbacks.onSuppressTts()
+    /** Sends one tiny request per key and reports the model that answered, e.g. "gemini-3.5-flash-lite (2/2 key)". */
+    suspend fun testConnection(ctx: Context, targetProvider: AiProvider = YueAiKeyStore.getProvider(ctx)): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!YueNative.ensureLoaded()) throw AiException(500, "NATIVE_CORE_MISSING")
+                val keys = YueAiKeyStore.getKeyPool(ctx, targetProvider)
+                    .ifEmpty { if (targetProvider == AiProvider.CUSTOM) listOf("") else throw AiException(401, "NO_API_KEY") }
+                val models = YueAiModelCatalog.resolve(ctx, targetProvider, AiEffort.QUICK).take(3)
+                if (models.isEmpty()) throw AiException(400, "MISSING_MODEL")
+                var okModel = ""
+                var okKeys = 0
+                var lastError: Exception? = null
+                for (key in keys) {
+                    for (model in models) {
+                        currentCoroutineContext().ensureActive()
+                        try {
+                            probe(ctx, AiRoute(targetProvider, key, model))
+                            if (okModel.isEmpty()) okModel = model
+                            okKeys++
+                            break
+                        } catch (e: AiException) {
+                            lastError = e
+                            if (e.statusCode == 401) break
+                        } catch (e: IOException) {
+                            lastError = AiException(504, e.message ?: "Network timeout")
                         }
-                        leafDirectReply = exec.json.optString("message").trim().takeIf { it.isNotEmpty() }
                     }
                 }
-                if (leafDirectReply != null) {
-                    if (accumulatedText.isEmpty()) {
-                        callbacks.onDelta(leafDirectReply)
-                        accumulatedText.append(leafDirectReply)
-                    }
-                    break
-                }
-                contents.put(JSONObject().put("role", "user").put("parts", respParts))
-            } else {
-                // XML tool call roundtrip (for Gemma 4 or models without native functionCalling)
-                contents.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", out.text))))
-                val obs = StringBuilder("Kết quả công cụ:\n")
-                var leafDirectReply: String? = null
-                for (tc in effectiveCalls) {
-                    callbacks.onToolStatus(YueAgentTools.statusLabelFor(tc.name, isVi))
-                    val exec = YueAgentTools.execute(ctx, tc, currentSessionId)
-                    exec.card?.let { callbacks.onActionCard(it) }
-                    obs.append("[").append(tc.name).append("]: ").append(exec.json.toString()).append('\n')
-                    if (effectiveCalls.size == 1 && tc.name == "nhacquan_bridge" && exec.json.optBoolean("ok", false)) {
-                        val nqAction = runCatching { JSONObject(tc.argsJson).optString("action") }.getOrDefault("")
-                        if (shouldSuppressTtsForNhacQuan(nqAction, tc.argsJson, exec.json)) {
-                            callbacks.onSuppressTts()
-                        }
-                        leafDirectReply = exec.json.optString("message").trim().takeIf { it.isNotEmpty() }
-                    }
-                }
-                if (leafDirectReply != null) {
-                    callbacks.onDelta(leafDirectReply)
-                    accumulatedText.append(leafDirectReply)
-                    break
-                }
-                contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", obs.toString()))))
-            }
-        }
-        callbacks.onToolStatus("")
-        return accumulatedText.toString()
-    }
-
-    private suspend fun streamGeminiStepWithFallback(
-        ctx: Context,
-        apiKey: String,
-        contents: JSONArray,
-        systemPrompt: String,
-        toolGroups: Set<YueAgentTools.ToolGroup>,
-        callbacks: StreamCallbacks,
-        tier: AiModelTier = YueAiKeyStore.getTier(ctx)
-    ): StepOutput {
-        val customModel = if (YueAiKeyStore.getProvider(ctx) == AiProvider.GEMINI) YueAiKeyStore.getCustomModel(ctx) else ""
-        val sticky = if (customModel.isBlank()) stickyGeminiByTier[tier].orEmpty() else ""
-        val baseModels = buildList {
-            if (customModel.isNotBlank()) add(customModel)
-            if (sticky.isNotBlank() && !contains(sticky)) add(sticky)
-            for (m in YueAiEcosystemKnowledge.recommendedModels(ctx, AiProvider.GEMINI, tier)) {
-                if (!contains(m)) add(m)
-            }
-        }
-        var modelsToTry = deprioritizeDegraded(baseModels)
-        var lastErr: AiException? = null
-        var saw404 = false
-
-        for (attempt in 0..1) {
-            for (model in modelsToTry) {
-                if (!currentCoroutineContext().isActive) throw AiException(499, "CANCELLED")
-                try {
-                    callbacks.onModelSelected(model)
-                    val out = executeGeminiSse(ctx, apiKey, model, contents, systemPrompt, toolGroups, callbacks, tier)
-                    if (customModel.isBlank()) stickyGeminiByTier[tier] = model
-                    return out
-                } catch (e: AiException) {
-                    if (sticky == model) stickyGeminiByTier.remove(tier, model)
-                    lastErr = e
-                    Log.w(TAG, "Gemini model=$model failed status=${e.statusCode}")
-                    if (e.statusCode == 499 || e.statusCode == 401 || e.statusCode == 403) throw e
-                    if (e.statusCode == 404) saw404 = true
-                    if (e.statusCode == 429 || e.statusCode == 404 || e.statusCode == 503 || e.statusCode == 400) {
-                        markModelDegraded(model)
-                    }
-                } catch (e: Exception) {
-                    if (!currentCoroutineContext().isActive) throw AiException(499, "CANCELLED")
-                    Log.w(TAG, "Gemini model=$model netErr=${e.message}")
-                    markModelDegraded(model)
-                    lastErr = AiException(504, e.message ?: "Network timeout")
-                }
-            }
-            val shouldDiscover = attempt == 0 && (
-                saw404 ||
-                    lastErr?.statusCode == 429 ||
-                    lastErr?.statusCode == 503 ||
-                    lastErr?.statusCode == 504
-                )
-            if (shouldDiscover) {
-                val discovered = discoverGeminiFallbackModels(apiKey, modelsToTry)
-                if (discovered.isNotEmpty()) {
-                    modelsToTry = discovered
-                    continue
-                }
-            }
-            break
-        }
-        throw lastErr ?: AiException(500, "Gemini request failed")
-    }
-
-    private fun buildThinkingConfig(modelName: String, tier: AiModelTier): JSONObject? {
-        if (modelName.contains("flash-lite", ignoreCase = true) || modelName.startsWith("gemma-", ignoreCase = true)) {
-            return null
-        }
-        if (modelName.startsWith("gemini-4", ignoreCase = true) || modelName.startsWith("gemini-3", ignoreCase = true)) {
-            // Reasoning models such as gemini-4-hydrogen / -pro reject MINIMAL and require >= LOW
-            val supportsMinimal = modelName.contains("flash", ignoreCase = true)
-            val level = if (tier == AiModelTier.SMART || !supportsMinimal) "low" else "minimal"
-            return JSONObject().put("thinkingLevel", level)
-        }
-        return JSONObject().put("thinkingBudget", 0)
-    }
-
-    private suspend fun executeGeminiSse(
-        ctx: Context,
-        apiKey: String,
-        model: String,
-        contents: JSONArray,
-        systemPrompt: String,
-        toolGroups: Set<YueAgentTools.ToolGroup>,
-        callbacks: StreamCallbacks,
-        tier: AiModelTier = YueAiKeyStore.getTier(ctx)
-    ): StepOutput {
-        val url = "${AiProvider.GEMINI.defaultBaseUrl}/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
-        val isGemma = model.startsWith("gemma-", ignoreCase = true)
-
-        val genConfig = JSONObject()
-            .put("temperature", 0.7)
-            .put("maxOutputTokens", if (tier == AiModelTier.SMART) 2048 else 1024)
-        buildThinkingConfig(model, tier)?.let { genConfig.put("thinkingConfig", it) }
-
-        val effectiveContents: JSONArray
-        val body = JSONObject().put("generationConfig", genConfig)
-
-        if (isGemma) {
-            // Gemma models reject systemInstruction & JSON tools; fold instructions + XML tools into first user turn
-            effectiveContents = JSONArray(contents.toString())
-            val firstObj = effectiveContents.optJSONObject(0)
-            if (firstObj != null && firstObj.optString("role") == "user") {
-                val firstParts = firstObj.optJSONArray("parts")
-                val origText = firstParts?.optJSONObject(0)?.optString("text").orEmpty()
-                val xmlSpec = YueAgentTools.xmlToolInstructions(toolGroups)
-                val prefix = if (xmlSpec.isNotBlank()) "$systemPrompt\n\n$xmlSpec" else systemPrompt
-                firstParts?.optJSONObject(0)?.put("text", "$prefix\n\n$origText")
-            }
-            body.put("contents", effectiveContents)
-        } else {
-            effectiveContents = contents
-            body.put("contents", effectiveContents)
-            body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
-            if (toolGroups.isNotEmpty()) {
-                val decls = YueAgentTools.geminiFunctionDeclarations(toolGroups)
-                if (decls.length() > 0) {
-                    body.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decls)))
-                }
+                YueAiQuota.persist(ctx)
+                if (okKeys == 0) throw lastError ?: AiException(500, "FAILED")
+                if (keys.size > 1) "$okModel ($okKeys/${keys.size} key)" else okModel
             }
         }
 
-        return try {
-            sendGeminiSseRequest(url, model, body, callbacks)
-        } catch (e: AiException) {
-            // Retry once without thinkingConfig if the target model rejects our thinkingConfig hint
-            if (e.statusCode == 400 && genConfig.has("thinkingConfig") &&
-                (e.message?.contains("thinking", ignoreCase = true) == true)
-            ) {
-                genConfig.remove("thinkingConfig")
-                sendGeminiSseRequest(url, model, body, callbacks)
-            } else {
-                throw e
-            }
-        }
-    }
-
-    private suspend fun sendGeminiSseRequest(
-        url: String,
-        model: String,
-        body: JSONObject,
-        callbacks: StreamCallbacks
-    ): StepOutput {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-        }
-
-        val fullText = StringBuilder()
-        val toolCalls = ArrayList<YueAgentTools.ToolCall>()
+    private suspend fun probe(ctx: Context, route: AiRoute) {
+        val run = TurnRun(ctx, AiEffort.QUICK, false, "Reply OK", "", emptyList(), false, StreamCallbacks(onDelta = {}))
+        run.turns.add(Turn.Text(fromUser = true, text = "OK"))
         try {
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                val errBody = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" }.getOrDefault("")
-                throw AiException(code, "$model ($code): ${errBody.take(180)}")
-            }
-            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
-                while (currentCoroutineContext().isActive) {
-                    val line = reader.readLine() ?: break
-                    val trimmed = line.trim()
-                    if (!trimmed.startsWith("data:")) continue
-                    val jsonStr = trimmed.removePrefix("data:").trim()
-                    if (jsonStr.isEmpty() || jsonStr == "[DONE]") continue
-                    val evRaw = if (YueNative.ensureLoaded()) YueNative.nativeAiParseSseEvent("gemini", jsonStr) else ""
-                    if (evRaw.isEmpty()) continue
-                    val events = runCatching { JSONObject(evRaw).optJSONArray("events") }.getOrNull() ?: continue
-                    for (ei in 0 until events.length()) {
-                        val ev = events.optJSONObject(ei) ?: continue
-                        when (ev.optString("type")) {
-                            "text" -> {
-                                val t = ev.optString("text")
-                                if (t.isNotEmpty()) {
-                                    fullText.append(t)
-                                    // Avoid streaming raw <tool_call> tags when XML tool calling triggers
-                                    if (!fullText.contains("<tool_call>")) callbacks.onDelta(t)
-                                }
-                            }
-                            "tool_call" -> {
-                                val name = ev.optString("name")
-                                if (name.isNotEmpty()) {
-                                    toolCalls.add(
-                                        YueAgentTools.ToolCall(
-                                            id = ev.optString("id"),
-                                            name = name,
-                                            argsJson = ev.optString("args_chunk", "{}"),
-                                            thoughtSignature = ev.optString("thought_sig", "")
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } finally {
-            conn.disconnect()
-        }
-        return StepOutput(fullText.toString(), toolCalls, model)
-    }
-
-    private fun discoverGeminiFallbackModels(apiKey: String, alreadyTried: List<String>): List<String> {
-        val url = "${AiProvider.GEMINI.defaultBaseUrl}/v1beta/models?key=$apiKey"
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6_000
-                readTimeout = 8_000
-            }
-            if (conn.responseCode != 200) return emptyList()
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val arr = JSONObject(body).optJSONArray("models") ?: return emptyList()
-            val out = ArrayList<String>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val name = obj.optString("name").removePrefix("models/")
-                val methods = obj.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-                if ((name.startsWith("gemini-") || name.startsWith("gemma-4")) &&
-                    methods.contains("generateContent") &&
-                    !alreadyTried.contains(name) &&
-                    !name.startsWith("gemini-2.0") &&
-                    !name.startsWith("gemini-2.5") &&
-                    name != "gemini-flash-latest" &&
-                    name != "gemini-pro-latest" &&
-                    !name.contains("embedding", ignoreCase = true) &&
-                    !name.contains("-tts", ignoreCase = true) &&
-                    !name.contains("-image", ignoreCase = true) &&
-                    !name.contains("customtools", ignoreCase = true)
-                ) {
-                    out.add(name)
-                }
-            }
-            out.sortedBy {
-                when {
-                    it.contains("3.5-flash-lite", ignoreCase = true) -> 0
-                    it.contains("flash-lite-latest", ignoreCase = true) -> 1
-                    it.contains("flash-lite", ignoreCase = true) -> 2
-                    else -> 3
-                }
-            }.take(4)
-        } catch (_: Exception) {
-            emptyList()
-        } finally {
-            conn?.disconnect()
+            executeRoute(run, route, emptySet(), allowCalls = false)
+        } catch (e: HttpFailure) {
+            throw recordFailure(run.ledger, route, e)
         }
     }
 
-    private suspend fun runOpenAiAgent(
-        ctx: Context,
-        provider: AiProvider,
-        apiKey: String,
-        prompt: String,
-        history: List<AiMessage>,
-        systemPrompt: String,
-        imageBase64: String?,
-        enableTools: Boolean,
-        currentSessionId: Long,
-        callbacks: StreamCallbacks
-    ): String {
-        val baseUrl = if (provider == AiProvider.CUSTOM) {
-            YueAiKeyStore.getCustomBaseUrl(ctx).ifBlank { throw AiException(400, "MISSING_CUSTOM_URL") }
-        } else {
-            provider.defaultBaseUrl
-        }
-        if (!baseUrl.startsWith("https://") &&
-            !(provider == AiProvider.CUSTOM && (baseUrl.startsWith("http://127.0.0.1") || baseUrl.startsWith("http://localhost")))
-        ) {
-            throw AiException(400, "HTTPS_REQUIRED")
-        }
+    suspend fun testAllConfiguredProviders(ctx: Context): List<Pair<AiProvider, Result<String>>> =
+        AiProvider.entries.filter {
+            if (it == AiProvider.CUSTOM) YueAiKeyStore.getCustomBaseUrl(ctx).isNotBlank() else YueAiKeyStore.hasAnyKey(ctx, it)
+        }.map { it to testConnection(ctx, it) }
 
-        val configuredTier = YueAiKeyStore.getTier(ctx)
-        val hasImage = !imageBase64.isNullOrBlank()
-        val hasPageContext = systemPrompt.contains("<untrusted_screen_context>")
-        val tier = resolveStepTier(configuredTier, prompt, hasImage, hasPageContext)
-        if (prompt.contains("nhạc quán", ignoreCase = true) ||
-            prompt.contains("nhac quan", ignoreCase = true) ||
-            prompt.contains("tri âm", ignoreCase = true) ||
-            prompt.contains("tri am", ignoreCase = true) ||
-            prompt.contains("chiếu âm", ignoreCase = true) ||
-            prompt.contains("chieu am", ignoreCase = true) ||
-            prompt.contains("chiếu ảnh", ignoreCase = true) ||
-            prompt.contains("chieu anh", ignoreCase = true)
-        ) {
-            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-                YueEcosystemBridge.warmup(ctx)
-            }
-        }
-        val historyLimit = if (tier == AiModelTier.SMART) 8 else 6
-        val webSearchForced = YueAiKeyStore.isSearchGroundingEnabled(ctx)
-        var toolGroups = if (enableTools) {
-            YueAgentTools.selectRelevantGroups(
-                effectiveIntentQuery(prompt, history),
-                webSearchForced,
-                tier == AiModelTier.SMART
-            )
-        } else emptySet()
+    // endregion
+    // region speech to text
 
-        val xmlSpec = if (toolGroups.isNotEmpty()) YueAgentTools.xmlToolInstructions(toolGroups) else ""
-        val messages = JSONArray()
-        messages.put(JSONObject().put("role", "system").put("content", if (xmlSpec.isNotBlank()) "$systemPrompt\n\n$xmlSpec" else systemPrompt))
-        for (m in history.takeLast(historyLimit)) {
-            if (m.content.isBlank()) continue
-            val compact = if (m.content.length > 650) m.content.take(650) + "..." else m.content
-            messages.put(JSONObject().put("role", m.role).put("content", compact))
-        }
-        if (!imageBase64.isNullOrBlank()) {
-            val contentArr = JSONArray()
-                .put(JSONObject().put("type", "text").put("text", prompt))
-                .put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$imageBase64")))
-            messages.put(JSONObject().put("role", "user").put("content", contentArr))
-        } else {
-            messages.put(JSONObject().put("role", "user").put("content", prompt))
-        }
-
-        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
-        val accumulatedText = StringBuilder()
-
-        for (step in 0 until MAX_AGENT_STEPS) {
-            val out = try {
-                streamOpenAiStepWithFallback(ctx, provider, baseUrl, apiKey, messages, toolGroups, callbacks, tier)
-            } catch (e: AiException) {
-                if (toolGroups.isNotEmpty() && e.statusCode == 400 && step == 0) {
-                    toolGroups = emptySet()
-                    streamOpenAiStepWithFallback(ctx, provider, baseUrl, apiKey, messages, emptySet(), callbacks, tier)
-                } else {
-                    throw e
-                }
-            }
-
-            val xmlCalls = if (out.toolCalls.isEmpty() && toolGroups.isNotEmpty() && YueNative.ensureLoaded()) {
-                parseXmlCallsFromText(out.text)
-            } else null
-
-            val effectiveCalls = if (out.toolCalls.isNotEmpty()) out.toolCalls else xmlCalls?.second.orEmpty()
-            val visibleText = xmlCalls?.first ?: out.text
-            if (visibleText.isNotEmpty()) accumulatedText.append(visibleText)
-            if (effectiveCalls.isEmpty()) break
-
-            if (out.toolCalls.isNotEmpty()) {
-                val tcArr = JSONArray()
-                for (tc in out.toolCalls) {
-                    tcArr.put(
-                        JSONObject().put("id", tc.id).put("type", "function")
-                            .put("function", JSONObject().put("name", tc.name).put("arguments", tc.argsJson))
-                    )
-                }
-                messages.put(JSONObject().put("role", "assistant").put("content", JSONObject.NULL).put("tool_calls", tcArr))
-                for (tc in out.toolCalls) {
-                    callbacks.onToolStatus(YueAgentTools.statusLabelFor(tc.name, isVi))
-                    val exec = YueAgentTools.execute(ctx, tc, currentSessionId)
-                    exec.card?.let { callbacks.onActionCard(it) }
-                    messages.put(JSONObject().put("role", "tool").put("tool_call_id", tc.id).put("content", exec.json.toString()))
-                }
-            } else {
-                messages.put(JSONObject().put("role", "assistant").put("content", out.text))
-                val obs = StringBuilder("Kết quả công cụ:\n")
-                for (tc in effectiveCalls) {
-                    callbacks.onToolStatus(YueAgentTools.statusLabelFor(tc.name, isVi))
-                    val exec = YueAgentTools.execute(ctx, tc, currentSessionId)
-                    exec.card?.let { callbacks.onActionCard(it) }
-                    obs.append("[").append(tc.name).append("]: ").append(exec.json.toString()).append('\n')
-                }
-                messages.put(JSONObject().put("role", "user").put("content", obs.toString()))
-            }
-        }
-        callbacks.onToolStatus("")
-        return accumulatedText.toString()
-    }
-
-    private suspend fun streamOpenAiStepWithFallback(
-        ctx: Context,
-        provider: AiProvider,
-        baseUrl: String,
-        apiKey: String,
-        messages: JSONArray,
-        toolGroups: Set<YueAgentTools.ToolGroup>,
-        callbacks: StreamCallbacks,
-        tier: AiModelTier = YueAiKeyStore.getTier(ctx)
-    ): StepOutput {
-        val customModel = if (YueAiKeyStore.getProvider(ctx) == provider) YueAiKeyStore.getCustomModel(ctx) else ""
-        val models = deprioritizeDegraded(
-            buildList {
-                if (customModel.isNotBlank()) add(customModel)
-                for (m in YueAiEcosystemKnowledge.recommendedModels(ctx, provider, tier)) {
-                    if (!contains(m)) add(m)
-                }
-            }
-        )
-        if (models.isEmpty()) throw AiException(400, "MISSING_MODEL")
-
-        var lastErr: AiException? = null
-        for (model in models) {
-            if (!currentCoroutineContext().isActive) throw AiException(499, "CANCELLED")
-            try {
-                callbacks.onModelSelected("${provider.displayName} / $model")
-                return executeOpenAiSse(ctx, baseUrl, apiKey, model, messages, toolGroups, callbacks, tier)
-            } catch (e: AiException) {
-                lastErr = e
-                Log.w(TAG, "OpenAI provider=${provider.id} model=$model failed status=${e.statusCode}")
-                if (e.statusCode == 499 || e.statusCode == 401 || e.statusCode == 403) throw e
-                if (e.statusCode == 429 || e.statusCode == 404 || e.statusCode == 503 || e.statusCode == 400) {
-                    markModelDegraded(model)
-                }
-            } catch (e: Exception) {
-                if (!currentCoroutineContext().isActive) throw AiException(499, "CANCELLED")
-                markModelDegraded(model)
-                lastErr = AiException(504, e.message ?: "Network timeout")
-            }
-        }
-        throw lastErr ?: AiException(500, "AI request failed")
-    }
-
-    private suspend fun executeOpenAiSse(
-        ctx: Context,
-        baseUrl: String,
-        apiKey: String,
-        model: String,
-        messages: JSONArray,
-        toolGroups: Set<YueAgentTools.ToolGroup>,
-        callbacks: StreamCallbacks,
-        tier: AiModelTier = YueAiKeyStore.getTier(ctx)
-    ): StepOutput {
-        val endpoint = if (baseUrl.endsWith("/chat/completions")) baseUrl else "${baseUrl.trimEnd('/')}/chat/completions"
-        val body = JSONObject()
-            .put("model", model)
-            .put("messages", messages)
-            .put("temperature", 0.7)
-            .put("max_tokens", if (tier == AiModelTier.SMART) 2048 else 1024)
-            .put("stream", true)
-        if (toolGroups.isNotEmpty()) {
-            val toolsArr = YueAgentTools.openAiToolsArray(toolGroups)
-            if (toolsArr.length() > 0) body.put("tools", toolsArr)
-        }
-
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            if (apiKey.isNotEmpty()) setRequestProperty("Authorization", "Bearer $apiKey")
-        }
-
-        val fullText = StringBuilder()
-        val tcIds = HashMap<Int, String>()
-        val tcNames = HashMap<Int, String>()
-        val tcArgs = HashMap<Int, StringBuilder>()
-
-        try {
-            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                val errBody = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" }.getOrDefault("")
-                throw AiException(code, "$model ($code): ${errBody.take(180)}")
-            }
-            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
-                while (currentCoroutineContext().isActive) {
-                    val line = reader.readLine() ?: break
-                    val trimmed = line.trim()
-                    if (!trimmed.startsWith("data:")) continue
-                    val jsonStr = trimmed.removePrefix("data:").trim()
-                    if (jsonStr.isEmpty() || jsonStr == "[DONE]") break
-                    val evRaw = if (YueNative.ensureLoaded()) YueNative.nativeAiParseSseEvent("openai", jsonStr) else ""
-                    if (evRaw.isEmpty()) continue
-                    val events = runCatching { JSONObject(evRaw).optJSONArray("events") }.getOrNull() ?: continue
-                    for (ei in 0 until events.length()) {
-                        val ev = events.optJSONObject(ei) ?: continue
-                        when (ev.optString("type")) {
-                            "text" -> {
-                                val t = ev.optString("text")
-                                if (t.isNotEmpty()) {
-                                    fullText.append(t)
-                                    if (!fullText.contains("<tool_call>")) callbacks.onDelta(t)
-                                }
-                            }
-                            "tool_call" -> {
-                                val idx = ev.optInt("index", 0)
-                                val id = ev.optString("id")
-                                val name = ev.optString("name")
-                                val chunk = ev.optString("args_chunk")
-                                if (id.isNotEmpty()) tcIds[idx] = id
-                                if (name.isNotEmpty()) tcNames[idx] = name
-                                if (chunk.isNotEmpty()) tcArgs.getOrPut(idx) { StringBuilder() }.append(chunk)
-                            }
-                        }
-                    }
-                }
-            }
-        } finally {
-            conn.disconnect()
-        }
-
-        val calls = tcNames.keys.sorted().mapNotNull { idx ->
-            val name = tcNames[idx].orEmpty()
-            if (name.isEmpty()) null else YueAgentTools.ToolCall(
-                id = tcIds[idx].orEmpty().ifEmpty { "call_$idx" },
-                name = name,
-                argsJson = tcArgs[idx]?.toString().orEmpty().ifBlank { "{}" }
-            )
-        }
-        return StepOutput(fullText.toString(), calls, model)
-    }
+    private const val MAX_STT_ATTEMPTS = 3
 
     /**
-     * Direct cloud STT fallback when device SpeechRecognizer is frozen/unavailable (e.g. Honor PowerGenie):
-     * prefers Groq Whisper-large-v3-turbo if configured, otherwise Gemini Flash-Lite inlineData audio/wav.
+     * Cloud speech-to-text used when the system recognizer is unavailable. Groq Whisper and Gemini Transcribe
+     * have their own quotas, so voice rarely eats into chat. An empty transcript means "no speech" and is final.
      */
     suspend fun transcribeAudio(ctx: Context, wavBytes: ByteArray, langTag: String): String = withContext(Dispatchers.IO) {
         if (wavBytes.isEmpty()) return@withContext ""
-        val langShort = if (langTag.startsWith("vi", ignoreCase = true)) "vi" else "en"
-
-        // 1. Try Groq Whisper if user configured a Groq key
-        val groqKey = orderHealthyKeys(YueAiKeyStore.getKeyPool(ctx, AiProvider.GROQ)).firstOrNull().orEmpty()
-        if (groqKey.isNotEmpty()) {
-            val groqTxt = runCatching { transcribeWithGroqWhisper(groqKey, wavBytes, langShort) }.getOrDefault("")
-            if (groqTxt.isNotBlank()) return@withContext groqTxt
-        }
-
-        // 2. Fallback to Gemini Flash-Lite / Flash inlineData audio/wav
-        val gemKeys = orderHealthyKeys(YueAiKeyStore.getKeyPool(ctx, AiProvider.GEMINI))
-        if (gemKeys.isEmpty()) return@withContext ""
-        val b64 = android.util.Base64.encodeToString(wavBytes, android.util.Base64.NO_WRAP)
-        val prompt = "Transcribe ONLY the spoken words in this audio verbatim ($langTag). Output plain text only, no quotes or commentary. If there is no clear speech, return an empty string."
-        val models = deprioritizeDegraded(listOf("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview"))
-
-        for (key in gemKeys) {
-            for (m in models) {
-                val res = runCatching {
-                    val url = "${AiProvider.GEMINI.defaultBaseUrl}/v1beta/models/$m:generateContent?key=$key"
-                    val payload = JSONObject()
-                        .put(
-                            "contents",
-                            JSONArray().put(
-                                JSONObject().put("role", "user").put(
-                                    "parts",
-                                    JSONArray()
-                                        .put(JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/wav").put("data", b64)))
-                                        .put(JSONObject().put("text", prompt))
-                                )
-                            )
-                        )
-                        .put("generationConfig", JSONObject().put("temperature", 0.0).put("maxOutputTokens", 80))
-                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 7_000
-                        readTimeout = 12_000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    }
-                    try {
-                        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                        if (conn.responseCode !in 200..299) {
-                            if (conn.responseCode == 429) markModelDegraded(m)
-                            return@runCatching ""
-                        }
-                        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                        val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-                        val sb = StringBuilder()
-                        if (parts != null) {
-                            for (i in 0 until parts.length()) {
-                                val p = parts.optJSONObject(i) ?: continue
-                                if (p.optBoolean("thought", false)) continue
-                                sb.append(p.optString("text"))
-                            }
-                        }
-                        sb.toString().trim().trim('"', '\'')
-                    } finally {
-                        conn.disconnect()
-                    }
-                }.getOrDefault("")
-                if (res.isNotBlank()) return@withContext res
+        val ledger = YueAiQuota.ledger(ctx)
+        val lang = if (langTag.startsWith("vi", ignoreCase = true)) "vi" else "en"
+        val routes = YueAiKeyStore.getKeyPool(ctx, AiProvider.GROQ).map { AiRoute(AiProvider.GROQ, it, "whisper-large-v3-turbo") } +
+            listOf("gemini-transcribe-1", "gemini-3.5-flash-lite").flatMap { m ->
+                YueAiKeyStore.getKeyPool(ctx, AiProvider.GEMINI).map { AiRoute(AiProvider.GEMINI, it, m) }
             }
+        var attempts = 0
+        try {
+            for (r in routes) {
+                if (attempts >= MAX_STT_ATTEMPTS) break
+                if (ledger.blockedUntil(r.provider, r.key, r.model) > 0L) continue
+                currentCoroutineContext().ensureActive()
+                attempts++
+                ledger.recordRequest(r.provider, r.key, r.model)
+                try {
+                    val text = if (r.provider == AiProvider.GROQ) whisper(r, wavBytes, lang) else geminiTranscribe(r, wavBytes, langTag)
+                    return@withContext text.trim().trim('"', '\'')
+                } catch (e: HttpFailure) {
+                    Log.w(TAG, "stt ${r.model} http=${e.code}")
+                    AiQuotaLedger.classify(r.provider, e.code, e.headers, e.body, System.currentTimeMillis())
+                        ?.let { ledger.apply(r.provider, r.key, r.model, it) }
+                } catch (e: IOException) {
+                    Log.w(TAG, "stt ${r.model} io=${e.javaClass.simpleName}")
+                }
+            }
+        } finally {
+            YueAiQuota.persist(ctx)
         }
         ""
     }
 
-    private fun transcribeWithGroqWhisper(apiKey: String, wavBytes: ByteArray, langShort: String): String {
-        val boundary = "----YueBoundary${System.currentTimeMillis()}"
-        val url = "${AiProvider.GROQ.defaultBaseUrl}/audio/transcriptions"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 7_000
-            readTimeout = 12_000
-            doOutput = true
-            setRequestProperty("Authorization", "Bearer $apiKey")
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-        }
-        return try {
-            conn.outputStream.use { out ->
-                fun writeField(name: String, value: String) {
-                    out.write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray())
-                }
-                writeField("model", "whisper-large-v3-turbo")
-                writeField("language", langShort)
-                out.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())
-                out.write(wavBytes)
-                out.write("\r\n--$boundary--\r\n".toByteArray())
-            }
-            if (conn.responseCode !in 200..299) return ""
-            val obj = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            obj.optString("text").trim()
+    private fun postForJson(conn: HttpURLConnection, payload: ByteArray): JSONObject {
+        try {
+            conn.outputStream.use { it.write(payload) }
+            val code = conn.responseCode
+            if (code !in 200..299) throw HttpFailure(code, headersOf(conn), readError(conn))
+            return runCatching { JSONObject(conn.inputStream.bufferedReader().use { it.readText() }) }
+                .getOrElse { throw IOException("Bad JSON reply") }
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun parseXmlCallsFromText(text: String): Pair<String, List<YueAgentTools.ToolCall>>? {
-        val raw = YueNative.nativeAiExtractXmlToolCalls(text)
-        if (raw.isEmpty()) return null
-        return runCatching {
-            val obj = JSONObject(raw)
-            val cleanText = obj.optString("clean_text", "")
-            val arr = obj.optJSONArray("calls") ?: return null
-            val calls = ArrayList<YueAgentTools.ToolCall>()
-            for (i in 0 until arr.length()) {
-                val c = arr.optJSONObject(i) ?: continue
-                val name = c.optString("name")
-                if (name.isNotBlank()) {
-                    calls.add(YueAgentTools.ToolCall("xml_$i", name, c.optString("args_json", "{}")))
-                }
-            }
-            if (calls.isEmpty()) null else cleanText to calls
-        }.getOrNull()
+    private fun geminiTranscribe(route: AiRoute, wav: ByteArray, langTag: String): String {
+        val parts = JSONArray().put(
+            JSONObject().put("inlineData", JSONObject().put("mimeType", "audio/wav").put("data", Base64.encodeToString(wav, Base64.NO_WRAP)))
+        )
+        val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
+        if (route.model != "gemini-transcribe-1") {
+            parts.put(
+                JSONObject().put(
+                    "text",
+                    "Transcribe ONLY the spoken words in this audio verbatim ($langTag). Output plain text only, no quotes or commentary. If there is no clear speech, return an empty string."
+                )
+            )
+            payload.put("generationConfig", JSONObject().put("maxOutputTokens", 400))
+        }
+        val url = "${baseUrlOf(route.provider)}/v1beta/models/${route.model}:generateContent"
+        val json = postForJson(openPost(url, route, 15_000, "application/json; charset=utf-8"), payload.toString().toByteArray())
+        val out = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: return ""
+        return (0 until out.length()).mapNotNull { out.optJSONObject(it) }
+            .filterNot { it.optBoolean("thought", false) }
+            .joinToString("") { it.optString("text") }
     }
+
+    private fun whisper(route: AiRoute, wav: ByteArray, lang: String): String {
+        val boundary = "----YueBoundary${System.currentTimeMillis()}"
+        val body = java.io.ByteArrayOutputStream(wav.size + 600)
+        for ((name, value) in listOf("model" to route.model, "language" to lang)) {
+            body.write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray())
+        }
+        body.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())
+        body.write(wav)
+        body.write("\r\n--$boundary--\r\n".toByteArray())
+        val url = "${baseUrlOf(route.provider)}/audio/transcriptions"
+        return postForJson(openPost(url, route, 15_000, "multipart/form-data; boundary=$boundary"), body.toByteArray()).optString("text")
+    }
+
+    // endregion
 }

@@ -970,7 +970,7 @@
     <string name="ai_key_setup_btn">Nhập API Key</string>
     <string name="ai_get_free_key">Lấy Key miễn phí</string>
     <string name="ai_provider_label">Nhà cung cấp AI</string>
-    <string name="ai_api_keys_label">API Key (mỗi dòng 1 key để xoay vòng)</string>
+    <string name="ai_api_keys_label">API Key (mỗi dòng 1 key)</string>
     <string name="ai_api_keys_hint">Dán API Key của bạn vào đây</string>
     <string name="ai_custom_url_label">Base URL tùy chỉnh (HTTPS)</string>
     <string name="ai_custom_model_label">Model ID tùy chọn (nếu muốn)</string>
@@ -998,7 +998,7 @@
     <string name="ai_mic_permission_needed">Cần quyền Micro để trò chuyện bằng giọng nói</string>
     <string name="ai_err_no_key">Vui lòng nhập API Key trong Cài đặt A Yue trước.</string>
     <string name="ai_err_invalid_key">API Key không hợp lệ hoặc đã hết hạn.</string>
-    <string name="ai_err_quota">API Key đã hết hạn mức (429). Hãy đợi hoặc thêm key khác.</string>
+    <string name="ai_err_quota">Tạm hết lượt miễn phí (429). Bạn thử lại sau nhé.</string>
     <string name="ai_copied">Đã sao chép</string>
     <string name="ai_speak">Đọc</string>
     <string name="ai_stop_speak">Dừng</string>
@@ -1050,7 +1050,7 @@
     <string name="ai_proactive_screen">Đã nhận ngữ cảnh màn hình, sẵn sàng giải thích hoặc dịch nhanh.</string>
     <string name="ai_hint_1">Mẹo: Nói mở Wi-Fi, Bluetooth, Âm lượng, Pin, Camera hoặc Chỉ đường tới...</string>
     <string name="ai_hint_2">Mẹo: Có thể tìm lại lịch sử/dấu trang cũ ngay cả khi gõ không dấu.</string>
-    <string name="ai_hint_3">Mẹo: Thêm nhiều API Key (Gemini, Groq, OpenRouter) để Pool tự chuyển khi 429.</string>
+    <string name="ai_hint_3">Mẹo: Thêm key miễn phí của Groq, Mistral hoặc OpenRouter để A Yue luôn có nguồn dự phòng.</string>
     <string name="ai_hint_4">Mẹo: Có nút nổi A Yue trên trình duyệt và lối tắt ghim ngoài màn hình chính.</string>
     <string name="ai_starter_page_1">Tóm tắt các ý chính của trang này</string>
     <string name="ai_starter_page_2">Dịch mượt nội dung trang này sang tiếng Việt</string>
@@ -1072,15 +1072,15 @@
     <string name="ai_sec_voice_system">Giọng nói, Thẻ nổi &amp; Hệ thống</string>
     <string name="ai_sec_memory_skills">Trí nhớ &amp; Kỹ năng</string>
     <string name="ai_tier_auto">Tự động (Thông minh &amp; Nhanh)</string>
-    <string name="ai_tier_auto_desc">Hỏi đáp thường phản hồi tức thì; tự bật suy luận sâu khi lập trình, đọc màn hình hoặc tóm tắt bài dài.</string>
+    <string name="ai_tier_auto_desc">Câu thường dùng model nhanh; lập trình, phân tích, lên kế hoạch thì tự chuyển sang model mạnh.</string>
     <string name="ai_tier_fast_desc">Ưu tiên tốc độ phản hồi nhanh nhất và tiết kiệm hạn mức nhất.</string>
-    <string name="ai_tier_smart_desc">Luôn dùng model suy luận sâu cùng ngữ cảnh hội thoại mở rộng.</string>
+    <string name="ai_tier_smart_desc">Luôn dùng model miễn phí mạnh nhất. Trả lời chậm hơn và số lượt mỗi ngày ít.</string>
     <string name="ai_persona_ayue_desc">Tự nhận biết Dịch thuật, Lập trình hay Hỏi đáp hằng ngày để trả lời tối ưu không cần chỉnh tay.</string>
     <string name="ai_always_speak_text">Đọc to cả khi gõ bằng bàn phím</string>
     <string name="ai_always_speak_text_sub">Khi nói bằng Micro luôn tự động trả lời bằng giọng nói</string>
     <string name="ai_advanced_toggle">Nâng cao: Model &amp; Endpoint tùy chỉnh</string>
     <string name="ai_advanced_sub">Nên để trống Model để OpenRouter chỉ dùng các model :free</string>
-    <string name="ai_cross_failover_sub">Tự chuyển sang Groq, OpenRouter, NVIDIA hoặc Mistral khi chạm giới hạn 429</string>
+    <string name="ai_cross_failover_sub">Tự làm tiếp bằng các dịch vụ miễn phí khác. DeepSeek có tính phí nên chỉ chạy khi bạn chọn.</string>
     <string name="ai_memory_count_sub">Đã ghi nhớ %1$d thông tin cá nhân (chạm để xem/xóa)</string>
     <string name="ai_skills_count_sub">%1$d kỹ năng trợ lý sẵn sàng (chạm để quản lý)</string>
     <string name="ai_save_keys_now">Lưu Key</string>
@@ -1105,4 +1105,11 @@
     <string name="ai_proactive_afternoon_named">Chào buổi chiều, %1$s! A Yue giúp gì cho bạn nhé?</string>
     <string name="ai_proactive_evening_named">Chào buổi tối, %1$s! Cần A Yue hỗ trợ hay mở nhạc thư giãn?</string>
     <string name="ai_proactive_night_named">Khuya rồi, %1$s cần A Yue đồng hành việc gì nào?</string>
+    <string name="ai_err_quota_until">Tạm hết lượt miễn phí ở mọi nguồn. Có lại lúc %1$s.</string>
+    <string name="ai_err_no_vision">Chưa có dịch vụ nào đọc được ảnh. Bạn thêm key Gemini nhé.</string>
+    <string name="ai_err_offline">Không có kết nối mạng.</string>
+    <string name="ai_err_service">Dịch vụ AI đang bận hoặc không phản hồi. Bạn thử lại nhé.</string>
+    <string name="ai_usage_line">%1$s: %2$d lượt hôm nay</string>
+    <string name="ai_usage_wait">\u0020\u0020%1$s: có lại lượt lúc %2$s</string>
+    <string name="ai_free_tier_note">Hạn mức Gemini tính theo project Google, nên nhiều key cùng project vẫn dùng chung một hạn mức. Dùng project không bật thanh toán để luôn miễn phí. Dịch vụ miễn phí có thể dùng nội dung chat để cải thiện model, bạn đừng gửi mật khẩu hay giấy tờ tùy thân.</string>
 </resources>

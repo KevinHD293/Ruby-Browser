@@ -8,7 +8,9 @@ Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào h�
   - Cửa sổ nổi **Kính mờ (`Frosted Glass`)** đồng bộ trọn vẹn màu sắc, viền sáng rim và họa tiết `.yth` trên toàn bộ điểm mở (thanh công cụ, trang chủ, nút nổi trên trình duyệt và phím tắt màn hình chính `AYueLauncher`).
   - Hiệu ứng mở/đóng mượt (`YueMotion`), cử chỉ kéo thanh tay cầm để ẩn xuống nhanh chóng, kèm vòng hào quang phản hồi theo giọng nói (`YueAssistantGlowView`).
 - **Trí tuệ Agent, Pool đa nhà cung cấp & Kỹ năng chuẩn xác:**
-  - Pool AI đa dịch vụ tự động chuyển khi chạm hạn mức (`Gemini`, `Gemma 4`, `Groq`, `OpenRouter :free`, `NVIDIA`, `Mistral`, `DeepSeek`) và tự chọn chế độ thông minh (`Auto`).
+  - Pool AI miễn phí (`Gemini`, `Groq`, `Mistral`, `OpenRouter :free`, `NVIDIA`) tự nhớ hạn mức từng model, báo giờ có lại lượt và làm tiếp câu trả lời khi đổi nguồn, không chạy lại thao tác đã xong. `DeepSeek` có tính phí nên chỉ dùng khi được chọn.
+  - Chế độ `Auto` chọn theo câu hỏi: `gemini-3.5-flash-lite` cho câu thường, `gemini-4-hydrogen` cho lập trình, phân tích và lên kế hoạch.
+  - Luôn có sẵn công cụ tìm web, đọc trang, thời tiết và trí nhớ; hội thoại dài được tóm tắt tự động; câu trả lời bị cắt sẽ được viết tiếp.
   - Lưu lịch sử hội thoại, bộ nhớ dài hạn và **11 kỹ năng tích hợp sẵn** — bổ sung skill `yue_browser_expert` cùng cơ chế chặn `web_search` lạc đề để không bị nhầm lẫn thông tin với các dự án khác trùng tên.
   - Hợp nhất toàn bộ cài đặt A Yue vào **Cài đặt trình duyệt → A Yue AI**, thêm mục **"Cách A Yue gọi bạn"** đồng bộ vào lời chào Smart Brief theo buổi và xưng hô tự nhiên trong hội thoại.
 - **Smart Brief Thời tiết, Giọng nói & Cầu nối Hệ sinh thái:**

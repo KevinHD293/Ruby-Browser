@@ -70,39 +70,23 @@ object YueAiKeyStore {
             clean
         }
         prefs(ctx).edit().putString(keyStorageKey(provider), toStore).apply()
+        for (k in splitKeys(clean)) YueAiQuota.ledger(ctx).clearBadKey(provider, k)
     }
 
-    fun getKeyPool(ctx: Context, provider: AiProvider = getProvider(ctx)): List<String> {
-        val raw = getRawKeys(ctx, provider)
-        if (raw.isBlank()) return emptyList()
-        val keys = ArrayList<String>()
-        for (part in raw.split(Regex("[\\s,;]+"))) {
-            val k = part.trim()
-            if (k.isNotEmpty() && !keys.contains(k)) keys.add(k)
-        }
-        return keys
-    }
+    fun getKeyPool(ctx: Context, provider: AiProvider = getProvider(ctx)): List<String> =
+        splitKeys(getRawKeys(ctx, provider))
+
+    private fun splitKeys(raw: String): List<String> =
+        raw.split(Regex("[\\s,;]+")).filter { it.isNotEmpty() }.distinct()
 
     fun hasAnyKey(ctx: Context, provider: AiProvider = getProvider(ctx)): Boolean =
         getKeyPool(ctx, provider).isNotEmpty()
 
-    /** Ordered list of providers configured in the user's multi-service pool: [primary, ...others]. */
-    fun getConfiguredPoolProviders(ctx: Context): List<AiProvider> {
-        val primary = getProvider(ctx)
-        val out = ArrayList<AiProvider>()
-        if (hasAnyKey(ctx, primary) || primary == AiProvider.CUSTOM) {
-            out.add(primary)
+    /** Services to try for a request, in order. Paid services join only when the user made them primary. */
+    fun getConfiguredPoolProviders(ctx: Context): List<AiProvider> =
+        YueAiRouter.poolOrder(getProvider(ctx), isCrossProviderFailover(ctx)) {
+            if (it == AiProvider.CUSTOM) getCustomBaseUrl(ctx).isNotBlank() else hasAnyKey(ctx, it)
         }
-        if (isCrossProviderFailover(ctx)) {
-            for (p in AiProvider.entries) {
-                if (p != primary && p != AiProvider.CUSTOM && hasAnyKey(ctx, p)) {
-                    out.add(p)
-                }
-            }
-        }
-        if (out.isEmpty()) out.add(primary)
-        return out
-    }
 
     fun getTier(ctx: Context): AiModelTier =
         AiModelTier.fromId(prefs(ctx).getString(K_TIER, AiModelTier.AUTO.id))
