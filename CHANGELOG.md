@@ -18,6 +18,9 @@ Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào h�
 - **Smart Brief Thời tiết, Giọng nói & Cầu nối Hệ sinh thái:**
   - Thẻ thời tiết minh họa vector với khả năng tự định vị đa nguồn (`Network`/`GPS`/`Fused`) kèm đổi tên khu vực tiếng Việt cho ROM nội địa không có GMS, nút làm mới vị trí trực tiếp và công cụ `get_current_location_weather` xem được mọi địa điểm, dự báo 7 ngày.
   - Hỗ trợ đọc giọng nói rảnh tay & đối thoại liên tục; cầu nối 2 chiều với **Tịch Phong Nhạc Quán** (Tri Âm tạo playlist, phát kho nhạc, Chiếu Âm, Tàng thư Drive/Telegram/Máy, chỉnh EQ, hẹn giờ tắt…) và cầu nối dịch tự động sang tiếng Trung giản thể cho trợ lý **YOYO** (Honor).
+  - **Điều khiển trọn vẹn Nhạc Quán** (cần bản Nhạc Quán mới): hàng chờ, tạo/sửa/đổi tên playlist, thích/bỏ thích, âm lượng, tốc độ, EQ tùy chỉnh, tai nghe, lời bài hát, hẹn giờ tắt. Xóa playlist luôn hỏi lại. Gõ có dấu hay không dấu đều hiểu và không tốn lượt AI.
+  - Nhạc mặc định lấy từ **kho Nhạc Quán**; chỉ dùng Chiếu Âm khi bạn nhắc Chiếu Âm, YouTube, MV hoặc video. Kho không có bài thì A Yue hỏi trước khi tìm bên Chiếu Âm.
+  - Trò chuyện nhiều lượt với **Tri Âm Đạo Sĩ**; câu trả lời chỉ báo đang phát khi nhạc thật sự chạy.
 
 ---
 

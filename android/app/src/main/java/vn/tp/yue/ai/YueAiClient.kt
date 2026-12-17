@@ -158,7 +158,7 @@ object YueAiClient {
                     continue
                 }
                 step++
-                val results = executeTools(run, out.calls, currentSessionId, executed)
+                val results = executeTools(run, out.calls, currentSessionId, executed, prompt, previousUser)
                 directReplyFor(prompt, out.calls, results, callbacks)?.let { reply ->
                     if (run.emitted.isEmpty()) emit(run, reply)
                     return@withContext run.emitted.toString()
@@ -701,11 +701,13 @@ object YueAiClient {
         run: TurnRun,
         calls: List<YueAgentTools.ToolCall>,
         sessionId: Long,
-        executed: MutableMap<String, YueAgentTools.ToolExecResult>
+        executed: MutableMap<String, YueAgentTools.ToolExecResult>,
+        userText: String,
+        previousUser: String
     ): List<YueAgentTools.ToolExecResult> {
         run.callbacks.onToolStatus(YueAgentTools.statusLabelFor(calls.first().name, run.isVi))
         fun runOne(c: YueAgentTools.ToolCall): YueAgentTools.ToolExecResult = runCatching {
-            YueAgentTools.execute(run.ctx, c, sessionId)
+            YueAgentTools.execute(run.ctx, c, sessionId, userText, previousUser)
         }.getOrElse { YueAgentTools.ToolExecResult(JSONObject().put("ok", false).put("error", it.message ?: "Tool failed")) }
 
         if (calls.size > 1 && calls.none { it.name in SIDE_EFFECT_TOOLS }) {
@@ -742,7 +744,10 @@ object YueAiClient {
         if (call.name !in SIDE_EFFECT_TOOLS || !res.json.optBoolean("ok", false)) return null
         if (call.name == "nhacquan_bridge") {
             val action = runCatching { JSONObject(call.argsJson).optString("action") }.getOrDefault("")
-            if (shouldSuppressTtsForNhacQuan(action, call.argsJson, res.json)) callbacks.onSuppressTts()
+            val asks = res.json.optBoolean("needs_user_answer", false)
+            // Lyrics are raw material for an answer; a two-part request still has work left.
+            if (action == "lyrics" || (!asks && isMultiMusicRequest(prompt))) return null
+            if (!asks && shouldSuppressTtsForNhacQuan(action, res.json)) callbacks.onSuppressTts()
         } else if (prompt.length > 80 || MULTI_REQUEST_RE.containsMatchIn(prompt)) {
             return null
         }
@@ -751,11 +756,16 @@ object YueAiClient {
         }.takeIf { it.isNotEmpty() }
     }
 
-    private fun shouldSuppressTtsForNhacQuan(action: String, argsJson: String, resJson: JSONObject): Boolean {
-        val act = action.trim().lowercase(Locale.ROOT)
-        if (resJson.optBoolean("playing", false)) return true
-        if (act == "queue") return runCatching { JSONObject(argsJson).optInt("index", -1) }.getOrDefault(-1) > 0
-        return act !in setOf("get_status", "status", "set_eq", "eq", "audio_fx", "navigate", "toggle_favorite", "favorite", "fav", "sleep_timer", "timer")
+    private val MUSIC_VERB_RE = Regex("(?i)(?<![\\p{L}])(phát|mở|bật|nghe|tắt|hẹn|chỉnh|thêm|tạo|tua|thả tim|lưu|xóa|xoá|đổi|chuyển)(?![\\p{L}])")
+
+    /** "Phát bài X rồi hẹn giờ 30 phút": one finished action is not the whole request. */
+    internal fun isMultiMusicRequest(prompt: String): Boolean =
+        MULTI_REQUEST_RE.containsMatchIn(prompt) && MUSIC_VERB_RE.findAll(prompt).count() >= 2
+
+    private fun shouldSuppressTtsForNhacQuan(action: String, resJson: JSONObject): Boolean {
+        // The bridge reports whether sound is starting; without that only a Tri Âm answer is worth reading out.
+        return resJson.optBoolean("starts_music", false) ||
+            (!resJson.has("playState") && action.trim().lowercase(Locale.ROOT) in setOf("chieu_am_search", "play_song", "vault_play"))
     }
 
     private fun parseXmlCalls(markup: String): List<YueAgentTools.ToolCall> {

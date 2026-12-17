@@ -26,7 +26,14 @@ object YueEcosystemBridge {
         val message: String,
         val rawJson: JSONObject = JSONObject(),
         val card: AgentActionCard? = null
-    )
+    ) {
+        /** The reply is a question for the user, so it must be read out and answered. */
+        val asksUser: Boolean get() = rawJson.optBoolean("needs_user_answer", false)
+
+        /** Music is starting: A Yue stays quiet instead of talking over it. */
+        val startsMusic: Boolean
+            get() = ok && !asksUser && (!rawJson.has("playState") || rawJson.optString("playState") in setOf("playing", "loading"))
+    }
 
     fun isNhacQuanInstalled(ctx: Context): Boolean = runCatching {
         val pm = ctx.packageManager
@@ -70,11 +77,18 @@ object YueEcosystemBridge {
         val title = obj.optString("title")
         val artist = obj.optString("artist")
         val songId = obj.optString("songId")
-        val msg = when {
+        val head = when {
             title.isNotBlank() && playing -> "Nhạc Quán đang phát \"$title\" (${artist.ifBlank { "Cổ Phong" }})."
             title.isNotBlank() -> "Nhạc Quán đang tạm dừng ở \"$title\" (${artist.ifBlank { "Cổ Phong" }})."
             else -> "Nhạc Quán hiện chưa phát bài nào."
         }
+        val extra = buildList {
+            val dur = obj.optLong("durationSec", 0L)
+            if (title.isNotBlank() && dur > 0) add("${clock(obj.optLong("positionSec"))}/${clock(dur)}")
+            obj.optString("nextTitle").takeIf { it.isNotBlank() }?.let { add("tiếp theo: \"$it\"") }
+            obj.optInt("sleepTimerMinutesLeft", 0).takeIf { it > 0 }?.let { add("tắt nhạc sau $it phút") }
+        }
+        val msg = if (extra.isEmpty()) head else head + " " + extra.joinToString(" • ").replaceFirstChar { it.uppercase() } + "."
         val deep = if (songId.isNotBlank()) "nhacquan://song/$songId" else "nhacquan://home"
         return BridgeOutcome(
             ok = true,
@@ -89,11 +103,15 @@ object YueEcosystemBridge {
         if (!obj.optBoolean("ok")) return BridgeOutcome(false, obj.optString("error", "Control failed"), obj)
         val title = obj.optString("title")
         val desc = when (command.lowercase()) {
-            "pause" -> "Đã tạm dừng nhạc trong Nhạc Quán."
-            "play", "toggle" -> "Đã chuyển trạng thái phát trong Nhạc Quán."
-            "next" -> "Đã chuyển sang bài tiếp theo trong Nhạc Quán."
-            "prev", "previous" -> "Đã quay lại bài trước trong Nhạc Quán."
-            "shuffle" -> "Đã phát ngẫu nhiên tuyển tập Cổ Phong trong Nhạc Quán."
+            "pause", "stop" -> "Đã tạm dừng nhạc trong Nhạc Quán."
+            "play", "toggle" ->
+                if (obj.optString("playState") == "paused") "Đã tạm dừng nhạc trong Nhạc Quán."
+                else nowPlaying(obj, "Tiếp tục phát")
+            "next" -> nowPlaying(obj, "Bài tiếp theo")
+            "prev", "previous" -> nowPlaying(obj, "Quay lại bài")
+            "shuffle" -> nowPlaying(obj, "Phát ngẫu nhiên, bắt đầu với")
+            "shuffle_on" -> "Đã bật trộn bài trong Nhạc Quán."
+            "shuffle_off" -> "Đã tắt trộn bài trong Nhạc Quán."
             "repeat_one" -> "Đã bật lặp lại 1 bài trong Nhạc Quán."
             "repeat_all" -> "Đã bật lặp lại toàn bộ danh sách trong Nhạc Quán."
             "repeat_off" -> "Đã tắt chế độ lặp lại trong Nhạc Quán."
@@ -113,6 +131,15 @@ object YueEcosystemBridge {
         if (q.isEmpty()) return BridgeOutcome(false, "Thiếu tên bài hát để tìm trong Nhạc Quán.")
         val obj = callBridge(ctx, "play_song", q, null)
         if (obj != null) {
+            if (obj.optBoolean("notInCatalog")) {
+                // Never switch to YouTube on our own: the user decides.
+                YueMusicRouting.ask(YueMusicRouting.Pending.SearchChieuAm(q))
+                return BridgeOutcome(
+                    ok = true,
+                    message = "Kho Nhạc Quán chưa có \"$q\". Có muốn tìm bên Chiếu Âm (YouTube) không?",
+                    rawJson = obj.put("ok", true).put("needs_user_answer", true)
+                )
+            }
             if (!obj.optBoolean("ok")) {
                 return BridgeOutcome(false, obj.optString("error", "Không tìm thấy bài \"$q\" trong Nhạc Quán."), obj)
             }
@@ -121,7 +148,7 @@ object YueEcosystemBridge {
             val deep = obj.optString("deepLink", "nhacquan://home")
             return BridgeOutcome(
                 ok = true,
-                message = "Đã phát \"$title\" (${artist.ifBlank { "Nhạc Quán" }}) trong Tịch Phong Nhạc Quán.",
+                message = nowPlaying(obj, "Đang phát từ kho Nhạc Quán"),
                 rawJson = obj,
                 card = AgentActionCard("app", title, "Phát trên Nhạc Quán • $artist", actionUrl = deep, actionPackage = NHAC_QUAN_PKG)
             )
@@ -220,7 +247,7 @@ object YueEcosystemBridge {
 
             val sb = StringBuilder()
             if (autoPlay) {
-                sb.append("Đã tìm thấy $count kết quả trên Chiếu Âm (YouTube) và ")
+                sb.append("Tìm thấy $count kết quả trên Chiếu Âm (YouTube) và ")
                     .append(if (videoMode) "mở MV" else "phát ngầm")
                     .append(" \"$leadTitle\"")
                 if (leadArtist.isNotBlank()) sb.append(" - ").append(leadArtist)
@@ -370,13 +397,20 @@ object YueEcosystemBridge {
         return fallbackOpenNhacQuan(ctx, fallbackDeep, query)
     }
 
-    fun toggleFavorite(ctx: Context): BridgeOutcome {
-        val obj = callBridge(ctx, "toggle_favorite", null, null) ?: return notReadyOutcome(ctx)
+    /** [favorite] null flips the heart; true/false sets it, so "thả tim" never removes one. */
+    fun setFavorite(ctx: Context, favorite: Boolean?, song: String = ""): BridgeOutcome {
+        val extras = Bundle().apply { putBoolean("favorite", favorite ?: true) }
+        val obj = (if (favorite == null) callBridge(ctx, "toggle_favorite", null, null) else callBridge(ctx, "set_favorite", song, extras))
+            ?: return notReadyOutcome(ctx)
         if (!obj.optBoolean("ok")) return BridgeOutcome(false, obj.optString("error", "Không thể thả tim bài hát."), obj)
         val title = obj.optString("title", "bài hát hiện tại")
         val isFav = obj.optBoolean("isFavorite", true)
         val deep = obj.optString("deepLink", "nhacquan://favorites")
-        val msg = if (isFav) "Đã thêm \"$title\" vào Yêu thích trên Nhạc Quán." else "Đã bỏ \"$title\" khỏi Yêu thích trên Nhạc Quán."
+        val msg = when {
+            !obj.optBoolean("changed", true) -> if (isFav) "\"$title\" đã có sẵn trong Yêu thích rồi." else "\"$title\" vốn không nằm trong Yêu thích."
+            isFav -> "Đã thêm \"$title\" vào Yêu thích trên Nhạc Quán."
+            else -> "Đã bỏ \"$title\" khỏi Yêu thích trên Nhạc Quán."
+        }
         return BridgeOutcome(
             ok = true,
             message = msg,
@@ -390,7 +424,7 @@ object YueEcosystemBridge {
         val obj = callBridge(ctx, "seek_offset", deltaMs.toString(), extras) ?: return notReadyOutcome(ctx)
         if (!obj.optBoolean("ok")) return BridgeOutcome(false, obj.optString("error", "Không tua được bài hát."), obj)
         val sec = obj.optInt("deltaSeconds", (deltaMs / 1000L).toInt())
-        val msg = if (sec >= 0) "Đã tua tới ${sec} giây trong Nhạc Quán." else "Đã lùi lại ${-sec} giây trong Nhạc Quán."
+        val msg = if (sec >= 0) "Đã tua thêm ${sec} giây trong Nhạc Quán." else "Đã lùi lại ${-sec} giây trong Nhạc Quán."
         return BridgeOutcome(
             ok = true,
             message = msg,
@@ -399,14 +433,21 @@ object YueEcosystemBridge {
         )
     }
 
-    fun setSleepTimer(ctx: Context, minutes: Int, cancel: Boolean = false): BridgeOutcome {
-        val extras = Bundle().apply { putInt("minutes", if (cancel) 0 else minutes) }
+    fun setSleepTimer(ctx: Context, minutes: Int, cancel: Boolean = false, endOfTrack: Boolean = false): BridgeOutcome {
+        val extras = Bundle().apply {
+            putInt("minutes", if (cancel) 0 else minutes)
+            putBoolean("end_of_track", endOfTrack && !cancel)
+        }
         val arg = if (cancel) "cancel" else minutes.toString()
         val obj = callBridge(ctx, "sleep_timer", arg, extras) ?: return notReadyOutcome(ctx)
         if (!obj.optBoolean("ok")) return BridgeOutcome(false, obj.optString("error", "Không đặt được hẹn giờ tắt nhạc."), obj)
         val isCancelled = obj.optBoolean("cancelled", false)
         val activeMin = obj.optInt("minutes", minutes)
-        val msg = if (isCancelled) "Đã hủy hẹn giờ tắt nhạc trên Nhạc Quán." else "Đã hẹn giờ tắt nhạc êm ái sau $activeMin phút trên Nhạc Quán."
+        val msg = when {
+            isCancelled -> if (obj.optBoolean("hadTimer", true)) "Đã hủy hẹn giờ tắt nhạc trên Nhạc Quán." else "Nhạc Quán hiện không có hẹn giờ tắt nhạc nào."
+            obj.optBoolean("endOfTrack") -> "Nhạc sẽ tắt khi hết bài này."
+            else -> "Đã hẹn giờ tắt nhạc êm ái sau $activeMin phút trên Nhạc Quán."
+        }
         return BridgeOutcome(
             ok = true,
             message = msg,
@@ -427,7 +468,7 @@ object YueEcosystemBridge {
             return BridgeOutcome(
                 ok = true,
                 message = "Đã chuyển tới bài số $oneBasedIndex trong hàng chờ: \"$t\" ($art).",
-                rawJson = obj.put("autoPlayed", true),
+                rawJson = obj,
                 card = AgentActionCard("app", t, "Hàng chờ • Nhạc Quán", actionUrl = deep, actionPackage = NHAC_QUAN_PKG)
             )
         }
@@ -453,6 +494,9 @@ object YueEcosystemBridge {
     fun openNhacQuanScreen(ctx: Context, destination: String): BridgeOutcome {
         if (!isNhacQuanInstalled(ctx)) return notReadyOutcome(ctx)
         val obj = callBridge(ctx, "navigate", destination, null)
+        if (obj != null && !obj.optBoolean("ok")) {
+            return BridgeOutcome(false, obj.optString("error", "Không tìm thấy màn hình này trong Nhạc Quán."), obj)
+        }
         val deep = obj?.optString("deepLink").takeIf { !it.isNullOrBlank() } ?: "nhacquan://home"
         val title = obj?.optString("title").takeIf { !it.isNullOrBlank() } ?: "Tịch Phong Nhạc Quán"
         return runCatching {
@@ -471,12 +515,97 @@ object YueEcosystemBridge {
         }.getOrElse { notReadyOutcome(ctx) }
     }
 
+    /** op: add, play_next, remove, clear. */
+    fun editQueue(ctx: Context, op: String, song: String = "", oneBasedIndex: Int = -1): BridgeOutcome {
+        val extras = Bundle().apply {
+            putString("op", op)
+            putString("song", song.trim())
+            putInt("index", if (oneBasedIndex >= 1) oneBasedIndex - 1 else -1)
+        }
+        return simple(ctx, "queue", null, extras, "Hàng chờ Nhạc Quán")
+    }
+
+    /** op: list, show, play, create, add, remove, rename, delete. Deleting always waits for the user's own "yes". */
+    fun playlist(ctx: Context, op: String, name: String, song: String = "", newName: String = ""): BridgeOutcome {
+        val extras = Bundle().apply {
+            putString("name", name.trim())
+            putString("song", song.trim())
+            putString("new_name", newName.trim())
+        }
+        val out = simple(ctx, "playlist", op, extras, "Playlist Nhạc Quán")
+        if (!out.rawJson.optBoolean("needsConfirm")) return out
+        val plName = out.rawJson.optString("playlistName")
+        YueMusicRouting.ask(YueMusicRouting.Pending.DeletePlaylist(out.rawJson.optString("playlistId"), plName))
+        return BridgeOutcome(
+            ok = true,
+            message = "Xóa hẳn playlist \"$plName\" (${out.rawJson.optInt("songCount")} bài)? Không khôi phục được. Trả lời \"đồng ý\" để xóa.",
+            rawJson = out.rawJson.put("ok", true).put("needs_user_answer", true)
+        )
+    }
+
+    /** Only reached from the user's own confirmation in [YueLocalActionRouter], never from a model's tool call. */
+    fun deletePlaylistConfirmed(ctx: Context, id: String, name: String): BridgeOutcome {
+        val extras = Bundle().apply {
+            putString("playlist_id", id)
+            putString("name", name)
+            putBoolean("confirm", true)
+        }
+        return simple(ctx, "playlist", "delete", extras, "Playlist Nhạc Quán")
+    }
+
+    /** option: volume, speed, crossfade, seek_to. */
+    fun playerOption(ctx: Context, option: String, value: String): BridgeOutcome =
+        simple(ctx, "player_option", option, Bundle().apply { putString("value", value) }, "Nhạc Quán")
+
+    fun lyrics(ctx: Context): BridgeOutcome {
+        val obj = callBridge(ctx, "lyrics", null, null) ?: return notReadyOutcome(ctx)
+        if (!obj.optBoolean("ok")) return BridgeOutcome(false, obj.optString("error", "Chưa lấy được lời bài hát."), obj)
+        val lines = obj.optJSONArray("lines")
+        val sb = StringBuilder("Lời bài \"${obj.optString("title")}\":\n")
+        for (i in 0 until (lines?.length() ?: 0)) {
+            val l = lines?.optJSONObject(i) ?: continue
+            sb.append('\n').append(l.optString("text"))
+            l.optString("vi").takeIf { it.isNotBlank() && it != l.optString("text") }?.let { sb.append("\n").append(it) }
+        }
+        return BridgeOutcome(
+            true, sb.toString().trim(), obj,
+            AgentActionCard("app", obj.optString("title"), "Lời bài hát • Nhạc Quán", actionUrl = obj.optString("deepLink", "nhacquan://home"), actionPackage = NHAC_QUAN_PKG)
+        )
+    }
+
+    /** For bridge methods that already return a sentence for the user. */
+    private fun simple(ctx: Context, method: String, arg: String?, extras: Bundle?, label: String): BridgeOutcome {
+        val obj = callBridge(ctx, method, arg, extras) ?: return notReadyOutcome(ctx)
+        if (!obj.optBoolean("ok")) return BridgeOutcome(false, obj.optString("error", "Nhạc Quán chưa làm được lệnh này."), obj)
+        val msg = obj.optString("message", "Đã gửi lệnh tới Nhạc Quán.")
+        return BridgeOutcome(
+            true, msg, obj,
+            AgentActionCard("app", obj.optString("playlistName").ifBlank { obj.optString("title") }.ifBlank { label }, label, actionUrl = obj.optString("deepLink", "nhacquan://home"), actionPackage = NHAC_QUAN_PKG)
+        )
+    }
+
+    private fun nowPlaying(obj: JSONObject, lead: String): String {
+        val song = "\"${obj.optString("title")}\"" + obj.optString("artist").let { if (it.isBlank()) "" else " - $it" }
+        return when (obj.optString("playState")) {
+            "loading" -> "$lead $song, nhạc đang tải."
+            "not_started" -> "Đã chọn $song nhưng Nhạc Quán chưa phát được. Kiểm tra mạng hoặc thử bài khác nhé."
+            else -> "$lead: $song."
+        }
+    }
+
+    private fun clock(sec: Long) = "%d:%02d".format(sec / 60, sec % 60)
+
     private fun callBridge(ctx: Context, method: String, arg: String?, extras: Bundle?): JSONObject? {
         if (!isNhacQuanBridgeReady(ctx)) return null
         return runCatching {
             val res = ctx.contentResolver.call(BRIDGE_URI, method, arg, extras) ?: return@runCatching null
             val raw = res.getString("json").orEmpty()
-            if (raw.isBlank()) null else JSONObject(raw)
+            if (raw.isBlank()) return@runCatching null
+            JSONObject(raw).also {
+                if (it.optString("error").startsWith("Unknown method")) {
+                    it.put("error", "Cần cập nhật Nhạc Quán lên bản mới để dùng lệnh này.")
+                }
+            }
         }.getOrNull()
     }
 
