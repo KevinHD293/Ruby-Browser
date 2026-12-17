@@ -736,6 +736,10 @@ class YueExtensionDetailActivity : Activity() {
     }
 
     private fun confirmUninstall(entry: YuePrefsClient.UserscriptEntry) {
+        if (YueBuiltinUserscripts.isBuiltin(entry.sourceUrl)) {
+            YueToast.show(this, getString(R.string.extensions_builtin_no_delete), YueToast.Kind.INFO)
+            return
+        }
         YueDialogs.showConfirm(
             ctx = this,
             title = getString(R.string.extensions_detail_uninstall),

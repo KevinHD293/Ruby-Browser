@@ -782,6 +782,7 @@
     <string name="extensions_update_same_confirm">Reinstall or update %1$s (%2$s)?\n\n%3$s</string>
     <string name="extensions_clear_data_confirm">Clear all saved storage data for %1$s?</string>
     <string name="extensions_delete_confirm">Remove %1$s and its stored settings?</string>
+    <string name="extensions_builtin_no_delete">This is a built-in extension bundled with Ruby. You can only turn it off, not remove it.</string>
     <string name="extensions_detail_requires">Required libraries</string>
     <string name="extensions_detail_excludes">Excluded pages</string>
     <string name="extensions_detail_namespace">Identifier</string>
@@ -894,6 +895,8 @@
     <string name="dns_fastest">fastest: %1$s %2$d ms</string>
     <string name="dns_fallback_title">Backup provider</string>
     <string name="dns_fallback_desc">If the chosen server does not answer, look the name up with Cloudflare (Quad9 when Cloudflare is chosen). Turn off to keep family filters strict.</string>
+    <string name="unblock_isp_title">Vượt chặn nhà mạng</string>
+    <string name="unblock_isp_desc">Open sites your network blocks by faking DNS or cutting TLS, through a local proxy. No VPN needed; works alongside Secure DNS.</string>
     <string name="dns_log_title">Query log</string>
     <string name="dns_log_desc">Keep the last 300 lookups in memory to see what is resolved or blocked. Never written to storage; cleared when DNS stops.</string>
     <string name="dns_log_view">View query log</string>

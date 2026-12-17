@@ -782,6 +782,7 @@
     <string name="extensions_update_same_confirm">Cài lại / cập nhật %1$s (%2$s)?\n\n%3$s</string>
     <string name="extensions_clear_data_confirm">Xóa toàn bộ dữ liệu đã lưu của tiện ích %1$s?</string>
     <string name="extensions_delete_confirm">Gỡ tiện ích %1$s và dữ liệu đi kèm?</string>
+    <string name="extensions_builtin_no_delete">Đây là tiện ích tích hợp sẵn trong Ruby. Bạn chỉ có thể tắt, không thể gỡ bỏ.</string>
     <string name="extensions_detail_requires">Thư viện phụ trợ</string>
     <string name="extensions_detail_excludes">Trang ngoại trừ</string>
     <string name="extensions_detail_namespace">Mã định danh</string>
@@ -894,6 +895,8 @@
     <string name="dns_fastest">nhanh nhất: %1$s %2$d ms</string>
     <string name="dns_fallback_title">Máy chủ dự phòng</string>
     <string name="dns_fallback_desc">Nếu máy chủ đã chọn không trả lời, tra tên bằng Cloudflare (Quad9 khi đang dùng Cloudflare). Tắt đi để bộ lọc gia đình luôn chặt.</string>
+    <string name="unblock_isp_title">Vượt chặn nhà mạng</string>
+    <string name="unblock_isp_desc">Mở các trang bị nhà mạng chặn bằng cách giả DNS hoặc cắt TLS, qua proxy nội bộ. Không cần VPN; hoạt động cùng Secure DNS.</string>
     <string name="dns_log_title">Nhật ký truy vấn</string>
     <string name="dns_log_desc">Giữ 300 lượt tra cứu gần nhất trong bộ nhớ để xem tên nào được phân giải hay bị chặn. Không bao giờ ghi ra bộ nhớ máy; xoá khi DNS dừng.</string>
     <string name="dns_log_view">Xem nhật ký truy vấn</string>

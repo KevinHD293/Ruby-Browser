@@ -28,6 +28,7 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
         ShieldsManager.initAsync(this)
         vn.tp.yue.media.SniffRules.init(this, allowNetwork = !isIncognitoProcess)
         if (!isIncognitoProcess) {
+            vn.tp.yue.userscripts.YueBuiltinUserscripts.ensureSeeded(this)
             onForegroundEntered = { ctx ->
                 YueDnsVpnService.ensureStartedIfForeground(ctx)
                 // Downloads that waited for the network go on as soon as Yue is back in front.

@@ -492,7 +492,8 @@ class YueUserscriptsActivity : Activity() {
         actions.addView(pill(getString(R.string.edit), palette.textPrimary) { showEditorDialog(item) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = YueTheme.dp(this@YueUserscriptsActivity, 6f)
         })
-        actions.addView(pill(getString(R.string.delete), palette.danger) {
+        if (!vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(item.sourceUrl)) {
+            actions.addView(pill(getString(R.string.delete), palette.danger) {
             YueDialogs.showConfirm(
                 ctx = this,
                 title = getString(R.string.delete),
@@ -516,7 +517,8 @@ class YueUserscriptsActivity : Activity() {
                     reloadList()
                 }
             )
-        })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
         actionsScroll.addView(actions)
         card.addView(actionsScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         return card
