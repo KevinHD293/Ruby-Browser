@@ -9,23 +9,32 @@ import vn.tp.yue.ai.YueAiKeyStore
 import vn.tp.yue.ai.YueAiModelCatalog
 import vn.tp.yue.ai.YueAiQuota
 
-/** Per-service usage lines for Settings: requests today and which models are waiting, with reopen time. */
+/** Usage of one service for Settings: requests today, models waiting for quota, rejected keys. */
 object YueAiUsageText {
-    fun build(ctx: Context): String {
+    private fun models(ctx: Context, p: AiProvider): List<String> =
+        (YueAiModelCatalog.resolve(ctx, p, AiEffort.QUICK) + YueAiModelCatalog.resolve(ctx, p, AiEffort.DEEP)).distinct()
+
+    fun requestsToday(ctx: Context, p: AiProvider): Int = YueAiQuota.ledger(ctx).requestsToday(p)
+
+    /** One line per model that is out of quota on every key, with the time it opens again. */
+    fun waiting(ctx: Context, p: AiProvider): List<String> {
         val ledger = YueAiQuota.ledger(ctx)
-        val lines = ArrayList<String>()
-        for (p in AiProvider.entries) {
-            val keys = YueAiKeyStore.getKeyPool(ctx, p)
-            if (keys.isEmpty()) continue
-            val models = (YueAiModelCatalog.resolve(ctx, p, AiEffort.QUICK) + YueAiModelCatalog.resolve(ctx, p, AiEffort.DEEP)).distinct()
-            val limited = models.mapNotNull { m ->
-                val slots = keys.map { ledger.blockKind(p, it, m) to ledger.blockedUntil(p, it, m) }
-                val waiting = slots.all { it.first == AiBlockKind.DAY || it.first == AiBlockKind.MINUTE }
-                if (waiting) m.substringAfterLast('/') to slots.minOf { it.second } else null
-            }
-            lines.add(ctx.getString(R.string.ai_usage_line, p.displayName, ledger.requestsToday(p)))
-            for ((m, until) in limited) lines.add(ctx.getString(R.string.ai_usage_wait, m, YueAiErrorText.resumeLabel(ctx, until)))
+        val keys = YueAiKeyStore.getKeyPool(ctx, p)
+        if (keys.isEmpty()) return emptyList()
+        return models(ctx, p).mapNotNull { m ->
+            val slots = keys.map { ledger.blockKind(p, it, m) to ledger.blockedUntil(p, it, m) }
+            if (slots.all { it.first == AiBlockKind.DAY || it.first == AiBlockKind.MINUTE }) {
+                ctx.getString(R.string.ai_usage_wait, m.substringAfterLast('/'), YueAiErrorText.resumeLabel(ctx, slots.minOf { it.second }))
+            } else null
         }
-        return lines.joinToString("\n")
     }
+
+    /** Every saved key of this service was turned down recently. */
+    fun allRejected(ctx: Context, p: AiProvider): Boolean {
+        val keys = YueAiKeyStore.getKeyPool(ctx, p)
+        return keys.isNotEmpty() && keys.all { isRejected(ctx, p, it) }
+    }
+
+    fun isRejected(ctx: Context, p: AiProvider, key: String): Boolean =
+        YueAiQuota.ledger(ctx).blockKind(p, key, "") == AiBlockKind.BAD_KEY
 }

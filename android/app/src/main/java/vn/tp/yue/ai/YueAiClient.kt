@@ -828,7 +828,7 @@ object YueAiClient {
 
     suspend fun testAllConfiguredProviders(ctx: Context): List<Pair<AiProvider, Result<String>>> =
         AiProvider.entries.filter {
-            if (it == AiProvider.CUSTOM) YueAiKeyStore.getCustomBaseUrl(ctx).isNotBlank() else YueAiKeyStore.hasAnyKey(ctx, it)
+            YueAiKeyStore.isReady(ctx, it)
         }.map { it to testConnection(ctx, it) }
 
     // endregion

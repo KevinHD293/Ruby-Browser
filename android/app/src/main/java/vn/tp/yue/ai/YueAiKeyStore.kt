@@ -49,6 +49,7 @@ object YueAiKeyStore {
         AiProvider.fromId(prefs(ctx).getString(K_PROVIDER, AiProvider.GEMINI.id))
 
     fun setProvider(ctx: Context, provider: AiProvider) {
+        moveLegacyModel(ctx)
         prefs(ctx).edit().putString(K_PROVIDER, provider.id).apply()
     }
 
@@ -85,7 +86,7 @@ object YueAiKeyStore {
     /** Services to try for a request, in order. Paid services join only when the user made them primary. */
     fun getConfiguredPoolProviders(ctx: Context): List<AiProvider> =
         YueAiRouter.poolOrder(getProvider(ctx), isCrossProviderFailover(ctx)) {
-            if (it == AiProvider.CUSTOM) getCustomBaseUrl(ctx).isNotBlank() else hasAnyKey(ctx, it)
+            isReady(ctx, it)
         }
 
     fun getTier(ctx: Context): AiModelTier =
@@ -123,12 +124,39 @@ object YueAiKeyStore {
         prefs(ctx).edit().putString(K_CUSTOM_URL, url.trim().trimEnd('/')).apply()
     }
 
-    fun getCustomModel(ctx: Context): String =
-        prefs(ctx).getString(K_CUSTOM_MODEL, "") ?: ""
-
-    fun setCustomModel(ctx: Context, model: String) {
-        prefs(ctx).edit().putString(K_CUSTOM_MODEL, model.trim()).apply()
+    /** Model the user typed for this service; each service keeps its own, so switching never mixes them. */
+    fun getCustomModel(ctx: Context, provider: AiProvider): String {
+        moveLegacyModel(ctx)
+        return prefs(ctx).getString("${K_CUSTOM_MODEL}_${provider.id}", "") ?: ""
     }
+
+    fun setCustomModel(ctx: Context, provider: AiProvider, model: String) {
+        moveLegacyModel(ctx)
+        prefs(ctx).edit().putString("${K_CUSTOM_MODEL}_${provider.id}", model.trim()).apply()
+    }
+
+    /** Older versions kept one model for whichever service was selected. */
+    private fun moveLegacyModel(ctx: Context) {
+        val p = prefs(ctx)
+        val old = p.getString(K_CUSTOM_MODEL, null) ?: return
+        val edit = p.edit().remove(K_CUSTOM_MODEL)
+        if (old.isNotBlank()) edit.putString("${K_CUSTOM_MODEL}_${getProvider(ctx).id}", old.trim())
+        edit.apply()
+    }
+
+    fun addKeys(ctx: Context, provider: AiProvider, raw: String) {
+        val all = (getKeyPool(ctx, provider) + splitKeys(raw)).distinct()
+        setRawKeys(ctx, provider, all.joinToString("\n"))
+        // The first working service becomes the preferred one.
+        if (!isReady(ctx, getProvider(ctx))) setProvider(ctx, provider)
+    }
+
+    fun removeKey(ctx: Context, provider: AiProvider, key: String) {
+        setRawKeys(ctx, provider, getKeyPool(ctx, provider).filter { it != key }.joinToString("\n"))
+    }
+
+    fun isReady(ctx: Context, provider: AiProvider): Boolean =
+        if (provider == AiProvider.CUSTOM) getCustomBaseUrl(ctx).isNotBlank() else hasAnyKey(ctx, provider)
 
     fun isSearchGroundingEnabled(ctx: Context): Boolean =
         prefs(ctx).getBoolean(K_SEARCH_GROUNDING, false)

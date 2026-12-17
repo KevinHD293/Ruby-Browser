@@ -77,7 +77,27 @@ class YueSettingsActivity : Activity() {
         STORAGE,
         ECOSYSTEM,
         DONATE,
-        ABOUT
+        ABOUT,
+        AI_ANSWERS,
+        AI_VOICE,
+        AI_LAUNCH,
+        AI_ACCESS,
+        AI_SERVICES,
+        AI_SERVICE;
+
+        /** The page a step back leads to; null on the hub. */
+        val parent: Page?
+            get() = when (this) {
+                ROOT -> null
+                AI_SERVICE -> AI_SERVICES
+                AI_ANSWERS, AI_VOICE, AI_LAUNCH, AI_ACCESS, AI_SERVICES -> AI
+                else -> ROOT
+            }
+
+        val depth: Int get() = generateSequence(parent) { it.parent }.count()
+
+        /** The entry of the tablet side rail this page belongs to. */
+        val railPage: Page get() = generateSequence(this) { it.parent }.first { it.depth <= 1 }
     }
 
     private lateinit var palette: YueTheme.Palette
@@ -90,13 +110,21 @@ class YueSettingsActivity : Activity() {
     private var leftRailContainer: LinearLayout? = null
     private var leftRailScroll: ScrollView? = null
     private var currentPage: Page = Page.ROOT
-    private var launchedDirectlyToSubPage: Boolean = false
+    /** Page another screen opened directly: going back from it leaves Settings. */
+    private var entryPage: Page? = null
+    private var aiService = vn.tp.yue.ai.AiProvider.GEMINI
+    private val scrollMemory = java.util.EnumMap<Page, Int>(Page::class.java)
     // Predictive back between a sub-page and the settings hub (Android 13+/14+)
     private var settingsSwipe: YueMotion.PageSwipe? = null
     private var backReg: YueBack.Registration? = null
 
-    private fun hasSubPageBack(): Boolean =
-        !isTwoPaneWide && currentPage != Page.ROOT && !launchedDirectlyToSubPage
+    /** Where back leads inside Settings, or null when it should leave. On tablets the rail is the hub. */
+    private fun upPage(): Page? =
+        if (currentPage == entryPage) null
+        else currentPage.parent?.takeUnless { isTwoPaneWide && it == Page.ROOT }
+
+    private fun hasSubPageBack(): Boolean = upPage() != null
+    private var aiState = YueAiSettingsPage.State()
     private val ecoSessionState = YueEcosystemPage.SessionState()
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pendingCloseOpenTabs = false
@@ -123,10 +151,11 @@ class YueSettingsActivity : Activity() {
         val deepKey = intent?.getStringExtra(EXTRA_INITIAL_PAGE)
         if (savedInstanceState != null) {
             currentPage = Page.entries.getOrElse(savedInstanceState.getInt(STATE_PAGE, 0)) { Page.ROOT }
-            launchedDirectlyToSubPage = savedInstanceState.getBoolean(STATE_DIRECT, false)
+            entryPage = Page.entries.getOrNull(savedInstanceState.getInt(STATE_ENTRY, -1))
+            aiService = vn.tp.yue.ai.AiProvider.fromId(savedInstanceState.getString(STATE_AI_SERVICE))
         } else if (!deepKey.isNullOrEmpty()) {
             currentPage = parsePageKey(deepKey)
-            launchedDirectlyToSubPage = currentPage != Page.ROOT
+            entryPage = currentPage.takeIf { it != Page.ROOT }
         } else if (YueTheme.isWideScreen(this)) {
             currentPage = Page.APPEARANCE
         }
@@ -136,7 +165,8 @@ class YueSettingsActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_PAGE, currentPage.ordinal)
-        outState.putBoolean(STATE_DIRECT, launchedDirectlyToSubPage)
+        outState.putInt(STATE_ENTRY, entryPage?.ordinal ?: -1)
+        outState.putString(STATE_AI_SERVICE, aiService.id)
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -165,20 +195,24 @@ class YueSettingsActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        when {
-            !isTwoPaneWide && currentPage != Page.ROOT && !launchedDirectlyToSubPage -> navigateTo(Page.ROOT)
-            else -> {
-                @Suppress("DEPRECATION")
-                super.onBackPressed()
-            }
+        val up = upPage()
+        if (up != null) {
+            navigateTo(up)
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
         }
     }
 
     private fun navigateTo(page: Page, animate: Boolean = true) {
+        aiState = YueAiSettingsPage.State()
+        val goingBack = page.depth < currentPage.depth
+        if (!goingBack) scrollMemory[currentPage] = scrollView.scrollY
         currentPage = page
         renderCurrentPage(scrollToTop = true)
-        // Sub-pages glide in from the right, the hub comes back from the left
-        if (animate && ::scrollView.isInitialized) YueMotion.contentIn(scrollView, if (page == Page.ROOT) -1 else 1)
+        if (goingBack) scrollMemory.remove(page)?.let { y -> scrollView.post { scrollView.scrollTo(0, y) } }
+        // Deeper pages glide in from the right, the page above comes back from the left
+        if (animate && ::scrollView.isInitialized) YueMotion.contentIn(scrollView, if (goingBack) -1 else 1)
         backReg?.refresh()
     }
 
@@ -234,10 +268,8 @@ class YueSettingsActivity : Activity() {
                 YueTheme.dp(this@YueSettingsActivity, 44f)
             )
             setOnClickListener {
-                when {
-                    !isTwoPaneWide && currentPage != Page.ROOT && !launchedDirectlyToSubPage -> navigateTo(Page.ROOT)
-                    else -> finish()
-                }
+                val up = upPage()
+                if (up != null) navigateTo(up) else finish()
             }
         }
         topTitleTv = YueTheme.text(this, getString(R.string.settings), 20f, palette.textPrimary, medium = true).apply {
@@ -321,7 +353,8 @@ class YueSettingsActivity : Activity() {
                 override fun onCancel() { settingsSwipe?.cancel() }
                 override fun onBack() {
                     val sw = settingsSwipe
-                    if (sw != null) sw.commit { navigateTo(Page.ROOT, animate = false) } else navigateTo(Page.ROOT)
+                    val up = upPage() ?: return
+                    if (sw != null) sw.commit { navigateTo(up, animate = false) } else navigateTo(up)
                 }
             })
         }
@@ -341,6 +374,12 @@ class YueSettingsActivity : Activity() {
             Page.BROWSING -> getString(R.string.settings_browsing)
             Page.LANGUAGE -> getString(R.string.language)
             Page.AI -> getString(R.string.ai_settings_title)
+            Page.AI_ANSWERS -> getString(R.string.ai_page_answers)
+            Page.AI_VOICE -> getString(R.string.ai_page_voice)
+            Page.AI_LAUNCH -> getString(R.string.ai_page_launch)
+            Page.AI_ACCESS -> getString(R.string.ai_page_access)
+            Page.AI_SERVICES -> getString(R.string.ai_page_services)
+            Page.AI_SERVICE -> YueAiSettingsPage.serviceName(this, aiService)
             Page.PRIVACY -> getString(R.string.settings_privacy)
             Page.SITE_PERMISSIONS -> getString(R.string.settings_site_permissions)
             Page.MEDIA -> getString(R.string.settings_media)
@@ -356,13 +395,13 @@ class YueSettingsActivity : Activity() {
             Page.GESTURES -> renderGesturesPage()
             Page.BROWSING -> renderBrowsingPage()
             Page.LANGUAGE -> renderLanguagePage()
-            Page.AI -> YueAiSettingsPage.render(
-                act = this,
-                listCol = listCol,
-                palette = palette,
-                uiScope = uiScope,
-                onRefresh = { if (currentPage == Page.AI) renderCurrentPage(scrollToTop = false) }
-            )
+            Page.AI -> aiPages().hub()
+            Page.AI_ANSWERS -> aiPages().answers()
+            Page.AI_VOICE -> aiPages().voice()
+            Page.AI_LAUNCH -> aiPages().launch()
+            Page.AI_ACCESS -> aiPages().access()
+            Page.AI_SERVICES -> aiPages().services()
+            Page.AI_SERVICE -> aiPages().service(aiService)
             Page.PRIVACY -> renderPrivacyPage()
             Page.SITE_PERMISSIONS -> renderSitePermissionsPage()
             Page.MEDIA -> renderMediaPage()
@@ -391,6 +430,33 @@ class YueSettingsActivity : Activity() {
         }
     }
 
+    private fun aiPages(): YueAiSettingsPage {
+        val page = currentPage
+        return YueAiSettingsPage(
+            act = this,
+            listCol = listCol,
+            palette = palette,
+            uiScope = uiScope,
+            state = aiState,
+            refresh = { if (currentPage == page && !isFinishing && !isDestroyed) renderCurrentPage(scrollToTop = false) },
+            open = { target ->
+                navigateTo(
+                    when (target) {
+                        YueAiSettingsPage.Target.Answers -> Page.AI_ANSWERS
+                        YueAiSettingsPage.Target.Voice -> Page.AI_VOICE
+                        YueAiSettingsPage.Target.Launch -> Page.AI_LAUNCH
+                        YueAiSettingsPage.Target.Access -> Page.AI_ACCESS
+                        YueAiSettingsPage.Target.Services -> Page.AI_SERVICES
+                        is YueAiSettingsPage.Target.Service -> {
+                            aiService = target.provider
+                            Page.AI_SERVICE
+                        }
+                    }
+                )
+            }
+        )
+    }
+
     private fun renderLeftRail() {
         val rail = leftRailContainer ?: return
         rail.removeAllViews()
@@ -408,7 +474,7 @@ class YueSettingsActivity : Activity() {
         }
 
         fun addRailItem(iconKey: String, title: String, page: Page? = null, onClick: (() -> Unit)? = null) {
-            val active = page != null && currentPage == page
+            val active = page != null && currentPage.railPage == page
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -451,6 +517,9 @@ class YueSettingsActivity : Activity() {
             rail.addView(row)
         }
 
+        addRailHeader(getString(R.string.settings_sec_assistant))
+        addRailItem(YueIcons.AI_SPARK, getString(R.string.ai_settings_row_title), Page.AI)
+
         addRailHeader(getString(R.string.settings_sec_basics))
         addRailItem(YueIcons.LAYOUT, getString(R.string.settings_appearance), Page.APPEARANCE)
         addRailItem(YueIcons.HOME, getString(R.string.settings_new_tab_page), Page.NEW_TAB)
@@ -460,7 +529,6 @@ class YueSettingsActivity : Activity() {
             startActivity(Intent(this, YueUserscriptsActivity::class.java))
         }
         addRailItem(YueIcons.LANGUAGE, getString(R.string.language), Page.LANGUAGE)
-        addRailItem(YueIcons.AI_SPARK, getString(R.string.ai_settings_row_title), Page.AI)
 
         addRailHeader(getString(R.string.settings_sec_privacy))
         addRailItem(YueIcons.SHIELD, getString(R.string.shields)) {
@@ -497,6 +565,16 @@ class YueSettingsActivity : Activity() {
         val dnsOn = YuePrefsClient.getBool(this, YuePrefsClient.KEY_DNS_ENABLED, false)
         val bgOn = YuePrefsClient.getBool(this, YuePrefsClient.KEY_BG_PLAY, true)
 
+        // Section 0: the assistant
+        addSectionHeader(getString(R.string.settings_sec_assistant))
+        val aiCard = startCardGroup()
+        appendToCard(aiCard, buildNavRow(
+            YueIcons.AI_SPARK,
+            getString(R.string.ai_settings_row_title),
+            YueAiSettingsPage.summary(this)
+        ) { navigateTo(Page.AI) })
+        listCol.addView(aiCard)
+
         // Section 1: Basics
         addSectionHeader(getString(R.string.settings_sec_basics))
         val basicsCard = startCardGroup()
@@ -531,20 +609,6 @@ class YueSettingsActivity : Activity() {
             getString(R.string.language),
             languageLabel(curLang)
         ) { navigateTo(Page.LANGUAGE) })
-        val activeAi = vn.tp.yue.ai.AiProvider.entries.filter {
-            if (it == vn.tp.yue.ai.AiProvider.CUSTOM) vn.tp.yue.ai.YueAiKeyStore.getCustomBaseUrl(this).isNotBlank()
-            else vn.tp.yue.ai.YueAiKeyStore.hasAnyKey(this, it)
-        }
-        val aiSub = if (activeAi.isEmpty()) {
-            getString(R.string.ai_settings_row_empty)
-        } else {
-            getString(R.string.ai_settings_row_active, activeAi.joinToString(", ") { it.displayName })
-        }
-        appendToCard(basicsCard, buildNavRow(
-            YueIcons.AI_SPARK,
-            getString(R.string.ai_settings_row_title),
-            aiSub
-        ) { navigateTo(Page.AI) })
         listCol.addView(basicsCard)
 
         // Section 2: Privacy & Security
@@ -2149,6 +2213,7 @@ class YueSettingsActivity : Activity() {
         PAGE_KEY_BROWSING -> Page.BROWSING
         PAGE_KEY_LANGUAGE -> Page.LANGUAGE
         PAGE_KEY_AI -> Page.AI
+        PAGE_KEY_AI_SERVICES -> Page.AI_SERVICES
         PAGE_KEY_PRIVACY -> Page.PRIVACY
         PAGE_KEY_SITE_PERMISSIONS -> Page.SITE_PERMISSIONS
         PAGE_KEY_MEDIA -> Page.MEDIA
@@ -2164,7 +2229,7 @@ class YueSettingsActivity : Activity() {
         finish()
     }
 
-    private fun addSectionHeader(label: String) {
+    internal fun addSectionHeader(label: String) {
         listCol.addView(YueTheme.text(this, label.uppercase(), 11.5f, palette.textSecondary, medium = true).apply {
             letterSpacing = 0.08f
             setPadding(
@@ -2176,7 +2241,7 @@ class YueSettingsActivity : Activity() {
         })
     }
 
-    private fun startCardGroup(): LinearLayout {
+    internal fun startCardGroup(): LinearLayout {
         val isGlass = YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2199,7 +2264,7 @@ class YueSettingsActivity : Activity() {
         }
     }
 
-    private fun appendToCard(card: LinearLayout, row: View, insetStartDp: Float = 16f) {
+    internal fun appendToCard(card: LinearLayout, row: View, insetStartDp: Float = 16f) {
         if (card.childCount > 0) {
             card.addView(View(this).apply {
                 setBackgroundColor(palette.divider)
@@ -2213,7 +2278,7 @@ class YueSettingsActivity : Activity() {
         card.addView(row)
     }
 
-    private fun iconBadge(iconPath: String, fgColor: Int, bgColor: Int): ImageView {
+    internal fun iconBadge(iconPath: String, fgColor: Int, bgColor: Int): ImageView {
         return ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageDrawable(YueIcons.stroke(this@YueSettingsActivity, iconPath, fgColor, 18f))
@@ -2225,7 +2290,7 @@ class YueSettingsActivity : Activity() {
         }
     }
 
-    private fun buildNavRow(icon: String, title: String, subtitle: String, onClick: () -> Unit): LinearLayout {
+    internal fun buildNavRow(icon: String, title: String, subtitle: String, onClick: () -> Unit): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2259,7 +2324,7 @@ class YueSettingsActivity : Activity() {
         }
     }
 
-    private fun buildActionRow(icon: String, title: String, subtitle: String, danger: Boolean, onClick: () -> Unit): LinearLayout {
+    internal fun buildActionRow(icon: String, title: String, subtitle: String, danger: Boolean, onClick: () -> Unit): LinearLayout {
         val fg = if (danger) palette.danger else palette.accent
         val bg = if (danger) YueTheme.withAlpha(palette.danger, if (palette.isDark) 40 else 22) else palette.accentSoft
         return LinearLayout(this).apply {
@@ -2288,7 +2353,7 @@ class YueSettingsActivity : Activity() {
         }
     }
 
-    private fun buildSwitchRow(icon: String, title: String, subtitle: String, checked: Boolean, onToggle: (Boolean) -> Unit): LinearLayout {
+    internal fun buildSwitchRow(icon: String, title: String, subtitle: String, checked: Boolean, onToggle: (Boolean) -> Unit): LinearLayout {
         lateinit var sw: Switch
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2322,7 +2387,7 @@ class YueSettingsActivity : Activity() {
         }
     }
 
-    private fun buildRadioRow(title: String, subtitle: String, selected: Boolean, onSelect: () -> Unit): LinearLayout {
+    internal fun buildRadioRow(title: String, subtitle: String, selected: Boolean, onSelect: () -> Unit): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2512,6 +2577,15 @@ class YueSettingsActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
             REQ_NOTIF_PERM -> renderCurrentPage(scrollToTop = false)
+            REQ_AI_MIC_PERM -> {
+                // Denied for good: Android no longer shows the question, so lead to the app's own page.
+                if (grantResults.none { it == PackageManager.PERMISSION_GRANTED } &&
+                    !shouldShowRequestPermissionRationale(android.Manifest.permission.RECORD_AUDIO)
+                ) {
+                    runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))) }
+                }
+                renderCurrentPage(scrollToTop = false)
+            }
             REQ_AI_LOCATION_PERM -> {
                 renderCurrentPage(scrollToTop = false)
                 if (grantResults.any { it == PackageManager.PERMISSION_GRANTED } || YueWeatherHelper.hasLocationPermission(this)) {
@@ -2596,8 +2670,10 @@ class YueSettingsActivity : Activity() {
         private const val REQ_EXPORT_BOOKMARKS = 4405
         private const val REQ_IMPORT_BOOKMARKS = 4406
         const val REQ_AI_LOCATION_PERM = 9205
+        const val REQ_AI_MIC_PERM = 9206
         private const val STATE_PAGE = "yue_settings_page"
-        private const val STATE_DIRECT = "yue_settings_direct"
+        private const val STATE_ENTRY = "yue_settings_entry"
+        private const val STATE_AI_SERVICE = "yue_settings_ai_service"
 
         const val EXTRA_INITIAL_PAGE = "initial_page"
         const val EXTRA_OPEN_URL = "open_url"
@@ -2609,6 +2685,7 @@ class YueSettingsActivity : Activity() {
         const val PAGE_KEY_BROWSING = "browsing"
         const val PAGE_KEY_LANGUAGE = "language"
         const val PAGE_KEY_AI = "ai"
+        const val PAGE_KEY_AI_SERVICES = "ai_services"
         const val PAGE_KEY_PRIVACY = "privacy"
         const val PAGE_KEY_SITE_PERMISSIONS = "site_permissions"
         const val PAGE_KEY_MEDIA = "media"

@@ -1,6 +1,7 @@
 package vn.tp.yue.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -8,16 +9,14 @@ import android.os.Build
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Switch
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -32,759 +31,623 @@ import vn.tp.yue.ai.YueWeatherHelper
 import vn.tp.yue.core.YueBrowserActivity
 
 /**
- * Native A Yue AI sub-screen embedded directly inside YueSettingsActivity:
- * follows Yue's MagicOS 11 x Tich Phong design language (settingsCard, 1px inset dividers,
- * 34dp icon badges, tintSwitch, auto-save on interaction, collapsible advanced options,
- * and clean modal sheets for Memories & Skills).
+ * A Yue's settings: a short hub and one page per topic, built from the same rows, cards and
+ * back-stack as the rest of [YueSettingsActivity]. Every change is saved as it is made.
  */
-object YueAiSettingsPage {
+internal class YueAiSettingsPage(
+    private val act: YueSettingsActivity,
+    private val listCol: LinearLayout,
+    private val palette: YueTheme.Palette,
+    private val uiScope: CoroutineScope,
+    private val state: State,
+    private val refresh: () -> Unit,
+    private val open: (Target) -> Unit
+) {
+    /** Outlives a redraw of the page: the outcome of the last connection test, until another page opens. */
+    class State {
+        internal var tested: List<Pair<AiProvider, Result<String>>> = emptyList()
+    }
 
-    fun render(
-        act: Activity,
-        listCol: LinearLayout,
-        palette: YueTheme.Palette,
-        uiScope: CoroutineScope,
-        onRefresh: () -> Unit
-    ) {
+    sealed class Target {
+        object Answers : Target()
+        object Voice : Target()
+        object Launch : Target()
+        object Access : Target()
+        object Services : Target()
+        class Service(val provider: AiProvider) : Target()
+    }
+
+    companion object {
+        fun serviceName(ctx: Context, p: AiProvider): String =
+            if (p == AiProvider.CUSTOM) ctx.getString(R.string.ai_service_custom) else p.displayName.substringBefore(" (")
+
+        private fun readyServices(ctx: Context): List<AiProvider> =
+            AiProvider.entries.filter { YueAiKeyStore.isReady(ctx, it) }
+
+        /** One line for the main settings list. */
+        fun summary(ctx: Context): String {
+            val ready = readyServices(ctx)
+            return if (ready.isEmpty()) ctx.getString(R.string.ai_settings_row_empty)
+            else ctx.getString(R.string.ai_settings_row_active, ready.joinToString(", ") { serviceName(ctx, it) })
+        }
+    }
+
+    // region pages
+
+    fun hub() {
+        listCol.addView(statusCard())
+
+        section(R.string.ai_sec_experience)
+        card {
+            row(act.buildNavRow(YueIcons.SLIDERS, str(R.string.ai_page_answers), "${tierName(YueAiKeyStore.getTier(act))} \u2022 ${personaName(YueAiKeyStore.getPersona(act))}") { open(Target.Answers) })
+            row(act.buildNavRow(YueIcons.VOLUME, str(R.string.ai_page_voice), voiceName(YueAiKeyStore.getVoiceEngine(act))) { open(Target.Voice) })
+            row(act.buildNavRow(YueIcons.AI_SPARK, str(R.string.ai_page_launch), str(if (YueAiKeyStore.isFloatingOverlayMode(act)) R.string.ai_launch_floating else R.string.ai_launch_full)) { open(Target.Launch) })
+        }
+
         val repo = YueAiRepository(act)
         repo.seedDefaultSkillsIfEmpty()
-
-        var selectedProvider = YueAiKeyStore.getProvider(act)
-        var selectedTier = YueAiKeyStore.getTier(act)
-        var selectedPersona = YueAiKeyStore.getPersona(act)
-        var selectedVoiceEngine = YueAiKeyStore.getVoiceEngine(act)
-        var advancedOpen = false
-        var suppressFieldWatcher = false
-
-        fun EditText.onTextChangedAutoSave(block: (String) -> Unit) {
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    if (!suppressFieldWatcher) block(s?.toString().orEmpty())
-                }
+        section(R.string.ai_sec_memory_skills)
+        card {
+            row(act.buildNavRow(YueIcons.BOOK_OPEN, str(R.string.ai_row_memory), act.getString(R.string.ai_memory_count_sub, repo.listMemories().size)) {
+                YueAiDialogs.showMemoryManagerSheet(act, palette, repo) { refresh() }
+            })
+            row(act.buildNavRow(YueIcons.STAR, str(R.string.ai_row_skills), act.getString(R.string.ai_skills_count_sub, repo.listSkills(32).size)) {
+                YueAiDialogs.showSkillsManagerSheet(act, palette, repo) { refresh() }
             })
         }
 
-        lateinit var poolSummaryTv: TextView
-        lateinit var usageTv: TextView
-        lateinit var keysInput: EditText
-        lateinit var customUrlInput: EditText
-        lateinit var customModelInput: EditText
-        lateinit var advancedBox: LinearLayout
-        lateinit var customPromptGroup: LinearLayout
-        lateinit var customPromptInput: EditText
-        lateinit var userCallNameInput: EditText
-        lateinit var getKeyBtn: TextView
-        lateinit var testStatusTv: TextView
-        lateinit var tierDescTv: TextView
-        lateinit var personaDescTv: TextView
-
-        val providerChips = LinkedHashMap<AiProvider, TextView>()
-        val tierChips = LinkedHashMap<AiModelTier, TextView>()
-        val personaChips = LinkedHashMap<AiPersona, TextView>()
-        val voiceChips = LinkedHashMap<String, TextView>()
-
-        fun dp(v: Float): Int = YueTheme.dp(act, v)
-
-        fun addSectionHeader(label: String) {
-            listCol.addView(YueTheme.text(act, label.uppercase(), 11.5f, palette.textSecondary, medium = true).apply {
-                letterSpacing = 0.08f
-                setPadding(dp(12f), dp(10f), dp(12f), dp(6f))
-            })
+        section(R.string.ai_sec_connections)
+        card {
+            val ready = readyServices(act)
+            row(act.buildNavRow(
+                YueIcons.KEY,
+                str(R.string.ai_page_services),
+                if (ready.isEmpty()) str(R.string.ai_pool_none) else ready.joinToString(", ") { serviceName(act, it) }
+            ) { open(Target.Services) })
+            row(act.buildNavRow(YueIcons.LOCK, str(R.string.ai_page_access), str(R.string.ai_page_access_sub)) { open(Target.Access) })
         }
+    }
 
-        fun startCard(): LinearLayout {
-            val isGlass = YueThemeEngine.activeSkin(act)?.honorLiquidGlass == true
-            return LinearLayout(act).apply {
-                orientation = LinearLayout.VERTICAL
-                if (isGlass) {
-                    val fill = YueTheme.withAlpha(YueTheme.settingsCard(palette), if (palette.isDark) 156 else 176)
-                    background = YueTheme.rounded(fill, 20f, act)
-                    if (Build.VERSION.SDK_INT >= 23) {
-                        foreground = HonorLiquidGlassCompat.rimDrawable(act, 20f)
-                    }
-                } else {
-                    background = YueTheme.rounded(YueTheme.settingsCard(palette), 20f, act)
-                }
-                clipToOutline = true
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(if (isGlass) 12f else 10f) }
-            }
-        }
-
-        fun appendDividerRow(card: LinearLayout, row: View, insetStartDp: Float = 16f) {
-            if (card.childCount > 0) {
-                card.addView(View(act).apply {
-                    setBackgroundColor(palette.divider)
-                    alpha = 0.55f
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
-                        marginStart = dp(insetStartDp)
-                        marginEnd = dp(16f)
-                    }
+    fun answers() {
+        section(R.string.ai_tier_label)
+        val tier = YueAiKeyStore.getTier(act)
+        card {
+            for (t in AiModelTier.entries) {
+                row(act.buildRadioRow(tierName(t), tierDesc(t), t == tier) {
+                    YueAiKeyStore.setTier(act, t)
+                    refresh()
                 })
             }
-            card.addView(row)
         }
 
-        fun iconBadge(iconPath: String): ImageView = ImageView(act).apply {
-            scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(YueIcons.stroke(act, iconPath, palette.accent, 18f))
-            background = YueTheme.rounded(palette.accentSoft, 10f, act)
-            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f))
-        }
-
-        fun buildSwitchRow(icon: String, title: String, subtitle: String, checked: Boolean, onToggle: (Boolean) -> Unit): LinearLayout {
-            lateinit var sw: Switch
-            return LinearLayout(act).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = YueTheme.ripple(act, Color.TRANSPARENT, 0f, palette.isDark)
-                setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
-                addView(iconBadge(icon))
-                val col = LinearLayout(act).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(13f), 0, dp(10f), 0)
-                    addView(YueTheme.text(act, title, 14.5f, palette.textPrimary, medium = true))
-                    if (subtitle.isNotEmpty()) {
-                        addView(YueTheme.text(act, subtitle, 12f, palette.textSecondary).apply {
-                            setPadding(0, dp(2f), 0, 0)
-                        })
-                    }
-                }
-                addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                sw = Switch(act).apply {
-                    isChecked = checked
-                    YueTheme.tintSwitch(this, palette)
-                    setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
-                }
-                addView(sw)
-                setOnClickListener { sw.toggle() }
+        section(R.string.ai_persona_label)
+        val persona = YueAiKeyStore.getPersona(act)
+        card {
+            for (p in listOf(AiPersona.A_YUE, AiPersona.TICH_PHONG_DAO_SI, AiPersona.SUMMARIZE_TRANSLATE, AiPersona.CODING, AiPersona.CUSTOM)) {
+                row(act.buildRadioRow(personaName(p), if (p == AiPersona.A_YUE) str(R.string.ai_persona_ayue_desc) else "", p == persona) {
+                    YueAiKeyStore.setPersona(act, p)
+                    refresh()
+                })
             }
-        }
-
-        fun buildNavRow(icon: String, title: String, subtitle: String, onClick: () -> Unit): LinearLayout =
-            LinearLayout(act).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = YueTheme.ripple(act, Color.TRANSPARENT, 0f, palette.isDark)
-                setPadding(dp(14f), dp(13f), dp(14f), dp(13f))
-                addView(iconBadge(icon))
-                val col = LinearLayout(act).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(13f), 0, dp(8f), 0)
-                    addView(YueTheme.text(act, title, 14.5f, palette.textPrimary, medium = true))
-                    if (subtitle.isNotEmpty()) {
-                        addView(YueTheme.text(act, subtitle, 12f, palette.textSecondary).apply {
-                            maxLines = 2
-                            ellipsize = TextUtils.TruncateAt.END
-                            setPadding(0, dp(2f), 0, 0)
-                        })
-                    }
-                }
-                addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(ImageView(act).apply {
-                    scaleType = ImageView.ScaleType.CENTER
-                    setImageDrawable(YueIcons.stroke(act, YueIcons.CHEVRON_RIGHT, palette.textSecondary, 16f))
-                    alpha = 0.55f
-                }, LinearLayout.LayoutParams(dp(20f), dp(20f)))
-                setOnClickListener { onClick() }
-            }
-
-        fun styleChip(tv: TextView, selected: Boolean, hasDot: Boolean = false) {
-            tv.setTextColor(if (selected) Color.WHITE else if (hasDot) palette.accent else palette.textPrimary)
-            tv.setTypeface(null, if (selected || hasDot) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            tv.background = YueTheme.ripple(act, if (selected) palette.accent else palette.pillBg, 14f, palette.isDark)
-        }
-
-        fun buildChip(label: String, onClick: () -> Unit): TextView = TextView(act).apply {
-            text = label
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
-            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(8f)
-            }
-            setOnClickListener { onClick() }
-        }
-
-        fun buildField(hintText: String, minLines: Int = 1): EditText = EditText(act).apply {
-            hint = hintText
-            setTextColor(palette.textPrimary)
-            setHintTextColor(palette.textSecondary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.8f)
-            background = YueTheme.rounded(palette.pillBg, 12f, act)
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-            if (minLines <= 1) {
-                setSingleLine(true)
-            } else {
-                setMinLines(minLines)
-                maxLines = 5
-                gravity = Gravity.TOP or Gravity.START
-            }
-        }
-
-        fun refreshUsage() {
-            usageTv.text = YueAiUsageText.build(act)
-            usageTv.visibility = if (usageTv.text.isEmpty()) View.GONE else View.VISIBLE
-        }
-
-        fun refreshPoolSummary() {
-            val active = AiProvider.entries.filter {
-                if (it == AiProvider.CUSTOM) YueAiKeyStore.getCustomBaseUrl(act).isNotBlank()
-                else YueAiKeyStore.hasAnyKey(act, it)
-            }
-            poolSummaryTv.text = if (active.isEmpty()) {
-                act.getString(R.string.ai_pool_none)
-            } else {
-                act.getString(R.string.ai_pool_active_count, active.joinToString(", ") { it.displayName })
-            }
-            refreshUsage()
-        }
-
-        fun persistFields() {
-            YueAiKeyStore.setProvider(act, selectedProvider)
-            YueAiKeyStore.setRawKeys(act, selectedProvider, keysInput.text.toString())
-            YueAiKeyStore.setCustomBaseUrl(act, customUrlInput.text.toString())
-            YueAiKeyStore.setCustomModel(act, customModelInput.text.toString())
-            YueAiKeyStore.setTier(act, selectedTier)
-            YueAiKeyStore.setPersona(act, selectedPersona)
-            YueAiKeyStore.setCustomPrompt(act, customPromptInput.text.toString())
-            val callNameRaw = userCallNameInput.text.toString()
-            YueAiKeyStore.setUserCallName(act, callNameRaw)
-            if (callNameRaw.trim().isEmpty()) repo.clearStoredUserNames()
-            YueAiKeyStore.setVoiceEngine(act, selectedVoiceEngine)
-            refreshPoolSummary()
-        }
-
-        fun refreshVisualState() {
-            for ((p, tv) in providerChips) {
-                val hasKey = if (p == AiProvider.CUSTOM) YueAiKeyStore.getCustomBaseUrl(act).isNotBlank() else YueAiKeyStore.hasAnyKey(act, p)
-                styleChip(tv, p == selectedProvider, hasDot = hasKey)
-            }
-            for ((t, tv) in tierChips) styleChip(tv, t == selectedTier)
-            for ((ps, tv) in personaChips) styleChip(tv, ps == selectedPersona)
-            for ((eng, tv) in voiceChips) styleChip(tv, eng == selectedVoiceEngine)
-
-            tierDescTv.text = when (selectedTier) {
-                AiModelTier.AUTO -> act.getString(R.string.ai_tier_auto_desc)
-                AiModelTier.FAST -> act.getString(R.string.ai_tier_fast_desc)
-                AiModelTier.SMART -> act.getString(R.string.ai_tier_smart_desc)
-            }
-            personaDescTv.visibility = if (selectedPersona == AiPersona.A_YUE) View.VISIBLE else View.GONE
-            customPromptGroup.visibility = if (selectedPersona == AiPersona.CUSTOM) View.VISIBLE else View.GONE
-            customUrlInput.visibility = if (selectedProvider == AiProvider.CUSTOM) View.VISIBLE else View.GONE
-            getKeyBtn.visibility = if (selectedProvider.keyHelpUrl.isNotBlank()) View.VISIBLE else View.GONE
-            refreshPoolSummary()
-        }
-
-        // 1. AI Engine & Multi-Service Key Pool
-        addSectionHeader(act.getString(R.string.ai_sec_engine))
-        val engineCard = startCard()
-
-        val statusBlock = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
-        }
-        poolSummaryTv = YueTheme.text(act, "", 13f, palette.accent, medium = true)
-        statusBlock.addView(poolSummaryTv)
-        usageTv = YueTheme.text(act, "", 12f, palette.textSecondary).apply { setPadding(0, dp(6f), 0, 0) }
-        statusBlock.addView(usageTv)
-        statusBlock.addView(YueTheme.text(act, act.getString(R.string.ai_free_tier_note), 11.8f, palette.textSecondary).apply {
-            setPadding(0, dp(6f), 0, 0)
-        })
-        appendDividerRow(engineCard, statusBlock)
-
-        appendDividerRow(
-            engineCard,
-            buildSwitchRow(
-                YueIcons.FLASH,
-                act.getString(R.string.ai_cross_failover_toggle),
-                act.getString(R.string.ai_cross_failover_sub),
-                YueAiKeyStore.isCrossProviderFailover(act)
-            ) { checked -> YueAiKeyStore.setCrossProviderFailover(act, checked) }
-        )
-
-        val keyEditorBlock = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(12f), dp(16f), dp(14f))
-        }
-        keyEditorBlock.addView(YueTheme.text(act, act.getString(R.string.ai_provider_label), 12.5f, palette.textSecondary, medium = true))
-        val providerRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        for (p in AiProvider.entries) {
-            val chip = buildChip(p.displayName) {
-                YueAiKeyStore.setRawKeys(act, selectedProvider, keysInput.text.toString())
-                selectedProvider = p
-                YueAiKeyStore.setProvider(act, p)
-                suppressFieldWatcher = true
-                keysInput.setText(YueAiKeyStore.getRawKeys(act, p))
-                suppressFieldWatcher = false
-                refreshVisualState()
-            }
-            providerChips[p] = chip
-            providerRow.addView(chip)
-        }
-        keyEditorBlock.addView(HorizontalScrollView(act).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(8f), 0, dp(10f))
-            addView(providerRow)
-        })
-
-        keysInput = buildField(act.getString(R.string.ai_api_keys_hint), minLines = 2).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            setText(YueAiKeyStore.getRawKeys(act, selectedProvider))
-            onTextChangedAutoSave { raw ->
-                YueAiKeyStore.setRawKeys(act, selectedProvider, raw)
-                refreshPoolSummary()
-                val hasKey = raw.trim().isNotEmpty()
-                providerChips[selectedProvider]?.let { styleChip(it, selected = true, hasDot = hasKey) }
-            }
-        }
-        keyEditorBlock.addView(keysInput)
-
-        val btnRow = LinearLayout(act).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10f), 0, 0)
-        }
-        val saveKeysBtn = TextView(act).apply {
-            text = act.getString(R.string.ai_save_keys_now)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
-            background = YueTheme.ripple(act, palette.accent, 12f, palette.isDark)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(8f)
-            }
-            setOnClickListener {
-                persistFields()
-                refreshVisualState()
-                YueToast.show(act, act.getString(R.string.ai_saved_toast), YueToast.Kind.SUCCESS)
-            }
-        }
-        getKeyBtn = TextView(act).apply {
-            text = act.getString(R.string.ai_get_free_key)
-            setTextColor(palette.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
-            setPadding(dp(11f), dp(8f), dp(11f), dp(8f))
-            background = YueTheme.ripple(act, palette.accentSoft, 12f, palette.isDark)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(8f)
-            }
-            setOnClickListener {
-                val url = selectedProvider.keyHelpUrl
-                if (url.isNotBlank()) {
-                    act.startActivity(Intent(act, YueBrowserActivity::class.java).apply {
-                        action = Intent.ACTION_VIEW
-                        data = Uri.parse(url)
+            if (persona == AiPersona.CUSTOM) {
+                row(block {
+                    addView(field(str(R.string.ai_custom_prompt_hint), minLines = 3).apply {
+                        setText(YueAiKeyStore.getCustomPrompt(act))
+                        onEdited { YueAiKeyStore.setCustomPrompt(act, it) }
                     })
-                }
+                })
             }
         }
-        val testOneBtn = TextView(act).apply {
-            text = act.getString(R.string.ai_test_connection)
-            setTextColor(palette.textPrimary)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
-            setPadding(dp(11f), dp(8f), dp(11f), dp(8f))
-            background = YueTheme.ripple(act, palette.pillBg, 12f, palette.isDark)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                marginEnd = dp(8f)
-            }
-            setOnClickListener {
-                persistFields()
-                testStatusTv.visibility = View.VISIBLE
-                testStatusTv.setTextColor(palette.textSecondary)
-                testStatusTv.text = act.getString(R.string.ai_testing_connection)
-                uiScope.launch {
-                    val res = YueAiClient.testConnection(act, selectedProvider)
-                    res.onSuccess { modelUsed ->
-                        testStatusTv.setTextColor(palette.accent)
-                        testStatusTv.text = act.getString(R.string.ai_test_ok, modelUsed)
-                    }.onFailure { err ->
-                        testStatusTv.setTextColor(palette.danger)
-                        val msg = YueAiErrorText.describe(act, err)
-                        testStatusTv.text = act.getString(R.string.ai_test_fail, msg)
-                    }
-                    refreshUsage()
-                }
-            }
-        }
-        val testPoolBtn = TextView(act).apply {
-            text = act.getString(R.string.ai_test_all_pool)
-            setTextColor(palette.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f)
-            setPadding(dp(11f), dp(8f), dp(11f), dp(8f))
-            background = YueTheme.ripple(act, palette.accentSoft, 12f, palette.isDark)
-            setOnClickListener {
-                persistFields()
-                testStatusTv.visibility = View.VISIBLE
-                testStatusTv.setTextColor(palette.textSecondary)
-                testStatusTv.text = act.getString(R.string.ai_testing_connection)
-                uiScope.launch {
-                    val results = YueAiClient.testAllConfiguredProviders(act)
-                    if (results.isEmpty()) {
-                        testStatusTv.setTextColor(palette.danger)
-                        testStatusTv.text = act.getString(R.string.ai_err_no_key)
-                        return@launch
-                    }
-                    testStatusTv.setTextColor(palette.textPrimary)
-                    testStatusTv.text = results.joinToString("\n") { (p, res) ->
-                        if (res.isSuccess) "${p.displayName}: OK (${res.getOrNull()})"
-                        else "${p.displayName}: ${res.exceptionOrNull()?.let { YueAiErrorText.describe(act, it) } ?: "ERR"}"
-                    }
-                    refreshUsage()
-                }
-            }
-        }
-        btnRow.addView(saveKeysBtn)
-        btnRow.addView(getKeyBtn)
-        btnRow.addView(testOneBtn)
-        btnRow.addView(testPoolBtn)
-        keyEditorBlock.addView(HorizontalScrollView(act).apply {
-            isHorizontalScrollBarEnabled = false
-            addView(btnRow)
-        })
 
-        testStatusTv = TextView(act).apply {
-            visibility = View.GONE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            setPadding(0, dp(8f), 0, 0)
+        section(R.string.ai_user_call_name_label)
+        card {
+            val repo = YueAiRepository(act)
+            row(block {
+                addView(field(str(R.string.ai_user_call_name_hint)).apply {
+                    setText(YueAiKeyStore.getUserCallName(act).ifBlank { repo.getUserDisplayName() })
+                    onEdited { raw ->
+                        YueAiKeyStore.setUserCallName(act, raw)
+                        if (raw.isBlank()) repo.clearStoredUserNames()
+                    }
+                })
+                addView(note(str(R.string.ai_user_call_name_sub)))
+            })
         }
-        keyEditorBlock.addView(testStatusTv)
-        appendDividerRow(engineCard, keyEditorBlock)
+    }
 
-        // Collapsible Advanced Model / URL section
-        val advToggle = LinearLayout(act).apply {
+    fun voice() {
+        section(R.string.ai_voice_engine_label)
+        val engine = YueAiKeyStore.getVoiceEngine(act)
+        card {
+            for ((id, desc) in listOf("device" to R.string.ai_voice_engine_device_desc, "edge" to R.string.ai_voice_engine_edge_desc)) {
+                row(act.buildRadioRow(voiceName(id), str(desc), id == engine) {
+                    YueAiKeyStore.setVoiceEngine(act, id)
+                    refresh()
+                })
+            }
+        }
+        section(R.string.ai_sec_conversation)
+        card {
+            row(act.buildSwitchRow(YueIcons.VOLUME, str(R.string.ai_always_speak_text), str(R.string.ai_always_speak_text_sub), YueAiKeyStore.isAlwaysSpeakTextReplies(act)) {
+                YueAiKeyStore.setAlwaysSpeakTextReplies(act, it)
+            })
+            row(act.buildSwitchRow(YueIcons.MIC, str(R.string.ai_continuous_voice), str(R.string.ai_continuous_voice_sub), YueAiKeyStore.isContinuousVoice(act)) {
+                YueAiKeyStore.setContinuousVoice(act, it)
+            })
+        }
+    }
+
+    fun launch() {
+        section(R.string.ai_sec_display)
+        card {
+            row(act.buildSwitchRow(YueIcons.AI_SPARK, str(R.string.ai_floating_overlay_toggle), str(R.string.ai_floating_overlay_sub), YueAiKeyStore.isFloatingOverlayMode(act)) {
+                YueAiKeyStore.setFloatingOverlayMode(act, it)
+            })
+            row(act.buildSwitchRow(YueIcons.YUE_MOON, str(R.string.ai_browser_fab_toggle), str(R.string.ai_browser_fab_sub), YueAiKeyStore.isBrowserFloatingButtonEnabled(act)) {
+                YueAiKeyStore.setBrowserFloatingButtonEnabled(act, it)
+            })
+        }
+        section(R.string.ai_sec_anywhere)
+        card {
+            row(act.buildNavRow(YueIcons.MIC, str(R.string.ai_set_default_assistant), str(if (isDefaultAssistant()) R.string.ai_assist_status_on else R.string.ai_set_default_assistant_sub)) {
+                openDefaultAssistantSettings(act)
+            })
+            row(act.buildNavRow(YueIcons.EXTERNAL, str(R.string.ai_pin_shortcut), str(R.string.ai_pin_shortcut_sub)) { pinAyueHomeShortcut(act) })
+        }
+    }
+
+    fun access() {
+        val granted = YueWeatherHelper.hasLocationPermission(act)
+        val gpsOn = YueWeatherHelper.isLocationServiceEnabled(act)
+        section(R.string.ai_sec_permissions)
+        card {
+            val mic = act.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            row(act.buildNavRow(
+                if (mic) YueIcons.CHECK_CIRCLE else YueIcons.MIC,
+                str(R.string.ai_mic_perm_title),
+                str(if (mic) R.string.ai_mic_perm_on else R.string.ai_mic_perm_off)
+            ) {
+                if (mic) openAppDetails()
+                else act.requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), YueSettingsActivity.REQ_AI_MIC_PERM)
+            })
+            row(act.buildNavRow(
+                if (granted && gpsOn) YueIcons.CHECK_CIRCLE else YueIcons.WARN,
+                str(R.string.ai_location_perm_title),
+                str(
+                    when {
+                        !granted -> R.string.ai_location_perm_off
+                        !gpsOn -> R.string.ai_location_gps_off_sub
+                        else -> R.string.ai_location_perm_on
+                    }
+                )
+            ) { askLocation() })
+            row(act.buildNavRow(
+                if (isDefaultAssistant()) YueIcons.CHECK_CIRCLE else YueIcons.IMAGE,
+                str(R.string.ai_screen_context_perm),
+                act.getString(R.string.ai_screen_context_perm_sub, str(if (isDefaultAssistant()) R.string.ai_assist_status_on else R.string.ai_assist_status_off))
+            ) { openDefaultAssistantSettings(act) })
+        }
+    }
+
+    fun services() {
+        val primary = YueAiKeyStore.getProvider(act)
+        val (ready, others) = AiProvider.entries.partition { YueAiKeyStore.isReady(act, it) }
+        if (ready.isNotEmpty()) {
+            section(R.string.ai_sec_connected)
+            card {
+                for (p in ready.sortedByDescending { it == primary }) {
+                    val parts = ArrayList<String>()
+                    if (p == primary) parts += str(R.string.ai_service_preferred)
+                    if (YueAiUsageText.allRejected(act, p)) parts += str(R.string.ai_key_rejected_short)
+                    parts += act.getString(R.string.ai_usage_today, YueAiUsageText.requestsToday(act, p))
+                    if (YueAiUsageText.waiting(act, p).isNotEmpty()) parts += str(R.string.ai_service_some_waiting)
+                    row(serviceRow(p, parts.joinToString(" \u2022 ")))
+                }
+            }
+        }
+        val (free, rest) = others.partition { it.hasFreeTierWithoutCard && it != AiProvider.CUSTOM }
+        if (free.isNotEmpty()) {
+            section(R.string.ai_sec_free_services)
+            card { for (p in free) row(serviceRow(p, str(serviceHint(p)))) }
+        }
+        if (rest.isNotEmpty()) {
+            section(R.string.ai_sec_other_services)
+            card { for (p in rest) row(serviceRow(p, str(serviceHint(p)))) }
+        }
+        section(R.string.ai_sec_out_of_quota)
+        card {
+            row(act.buildSwitchRow(YueIcons.FLASH, str(R.string.ai_cross_failover_toggle), str(R.string.ai_cross_failover_sub), YueAiKeyStore.isCrossProviderFailover(act)) {
+                YueAiKeyStore.setCrossProviderFailover(act, it)
+            })
+        }
+        listCol.addView(footnote(str(R.string.ai_free_tier_privacy)))
+    }
+
+    fun service(p: AiProvider) {
+        val ready = YueAiKeyStore.isReady(act, p)
+        if (ready) {
+            section(R.string.ai_sec_status)
+            card {
+                row(act.buildRadioRow(
+                    str(R.string.ai_service_prefer),
+                    str(if (p == AiProvider.DEEPSEEK) R.string.ai_service_prefer_paid_sub else R.string.ai_service_prefer_sub),
+                    YueAiKeyStore.getProvider(act) == p
+                ) {
+                    YueAiKeyStore.setProvider(act, p)
+                    refresh()
+                })
+                row(testBlock(
+                    (listOf(act.getString(R.string.ai_usage_today, YueAiUsageText.requestsToday(act, p))) + YueAiUsageText.waiting(act, p)).joinToString("\n")
+                ) { listOf(p to YueAiClient.testConnection(act, p)) })
+            }
+        }
+
+        if (p == AiProvider.CUSTOM) {
+            section(R.string.ai_custom_url_label)
+            card {
+                row(block {
+                    addView(field("https://your-endpoint/v1").apply {
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                        setText(YueAiKeyStore.getCustomBaseUrl(act))
+                        onEdited { YueAiKeyStore.setCustomBaseUrl(act, it) }
+                    })
+                })
+            }
+        }
+
+        section(R.string.ai_sec_keys)
+        card {
+            for (key in YueAiKeyStore.getKeyPool(act, p)) row(keyRow(p, key))
+            row(addKeyBlock(p))
+        }
+        if (p == AiProvider.GEMINI) listCol.addView(footnote(str(R.string.ai_free_tier_note)))
+
+        if (ready || p == AiProvider.CUSTOM) {
+            section(R.string.ai_sec_advanced)
+            card {
+                row(block {
+                    addView(field(str(R.string.ai_custom_model_label)).apply {
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                        setText(YueAiKeyStore.getCustomModel(act, p))
+                        onEdited { YueAiKeyStore.setCustomModel(act, p, it) }
+                    })
+                    addView(note(str(if (p == AiProvider.CUSTOM) R.string.ai_custom_model_sub else R.string.ai_advanced_sub)))
+                })
+            }
+        }
+    }
+
+    // endregion
+    // region parts
+
+    /** Who A Yue is right now: ready or not, how much it was used today, and one clear next step. */
+    private fun statusCard(): View {
+        val ready = readyServices(act)
+        val rejected = ready.isNotEmpty() && ready.all { YueAiUsageText.allRejected(act, it) }
+        val card = act.startCardGroup()
+        card.addView(LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = YueTheme.ripple(act, Color.TRANSPARENT, 0f, palette.isDark)
-            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
+            setPadding(dp(16f), dp(18f), dp(16f), dp(4f))
+            addView(ImageView(act).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIcons.ayueEmblem(act, palette.accent, if (palette.isDark) Color.WHITE else palette.accent, 32f))
+                background = YueTheme.rounded(palette.accentSoft, 18f, act)
+            }, LinearLayout.LayoutParams(dp(56f), dp(56f)))
+            addView(LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14f), 0, 0, 0)
+                addView(YueTheme.text(act, str(
+                    when {
+                        ready.isEmpty() -> R.string.ai_status_need_key
+                        rejected -> R.string.ai_status_rejected
+                        else -> R.string.ai_status_ready
+                    }
+                ), 17f, palette.textPrimary, medium = true))
+                val sub = if (ready.isEmpty()) str(R.string.ai_status_need_key_sub)
+                else if (rejected) str(R.string.ai_status_rejected_sub)
+                else act.getString(R.string.ai_status_ready_sub, ready.size, ready.sumOf { YueAiUsageText.requestsToday(act, it) })
+                addView(YueTheme.text(act, sub, 12.5f, palette.textSecondary).apply { setPadding(0, dp(3f), 0, 0) })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        })
+        if (ready.isEmpty()) {
+            card.addView(block {
+                addView(button(str(R.string.ai_status_add_key), primary = true) { open(Target.Services) })
+            })
+        } else {
+            card.addView(testBlock("") { YueAiClient.testAllConfiguredProviders(act) })
         }
-        val advCol = LinearLayout(act).apply {
+        return card
+    }
+
+    private fun serviceRow(p: AiProvider, sub: String): View =
+        act.buildNavRow(
+            when {
+                !YueAiKeyStore.isReady(act, p) -> YueIcons.PLUS
+                YueAiUsageText.allRejected(act, p) -> YueIcons.WARN
+                else -> YueIcons.CHECK_CIRCLE
+            },
+            serviceName(act, p),
+            sub
+        ) {
+            open(Target.Service(p))
+        }
+
+    private fun serviceHint(p: AiProvider): Int = when (p) {
+        AiProvider.GEMINI -> R.string.ai_service_gemini_hint
+        AiProvider.GROQ -> R.string.ai_service_groq_hint
+        AiProvider.OPENROUTER -> R.string.ai_service_openrouter_hint
+        AiProvider.NVIDIA -> R.string.ai_service_nvidia_hint
+        AiProvider.MISTRAL -> R.string.ai_service_mistral_hint
+        AiProvider.DEEPSEEK -> R.string.ai_service_deepseek_hint
+        AiProvider.CUSTOM -> R.string.ai_service_custom_hint
+    }
+
+    /** A saved key: only its ends are shown. */
+    private fun keyRow(p: AiProvider, key: String): View = LinearLayout(act).apply {
+        val rejected = YueAiUsageText.isRejected(act, p, key)
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14f), dp(10f), dp(8f), dp(10f))
+        addView(
+            if (rejected) act.iconBadge(YueIcons.WARN, palette.danger, YueTheme.withAlpha(palette.danger, if (palette.isDark) 40 else 22))
+            else act.iconBadge(YueIcons.KEY, palette.accent, palette.accentSoft)
+        )
+        addView(LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        advCol.addView(YueTheme.text(act, act.getString(R.string.ai_advanced_toggle), 13.5f, palette.textPrimary, medium = true))
-        advCol.addView(YueTheme.text(act, act.getString(R.string.ai_advanced_sub), 11.8f, palette.textSecondary))
-        val advChevron = ImageView(act).apply {
+            setPadding(dp(13f), 0, dp(8f), 0)
+            val shown = if (key.length > 12) "${key.take(4)} \u2022\u2022\u2022\u2022 ${key.takeLast(4)}" else "\u2022\u2022\u2022\u2022"
+            addView(YueTheme.text(act, shown, 14.5f, palette.textPrimary, medium = true))
+            if (rejected) addView(YueTheme.text(act, str(R.string.ai_key_rejected), 12f, palette.danger).apply { setPadding(0, dp(2f), 0, 0) })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        addView(ImageView(act).apply {
             scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(YueIcons.stroke(act, YueIcons.CHEVRON_DOWN, palette.textSecondary, 16f))
-        }
-        advToggle.addView(advCol)
-        advToggle.addView(advChevron, LinearLayout.LayoutParams(dp(20f), dp(20f)))
-        appendDividerRow(engineCard, advToggle)
-
-        advancedBox = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(dp(16f), 0, dp(16f), dp(14f))
-        }
-        customUrlInput = buildField("https://your-endpoint/v1").apply {
-            setText(YueAiKeyStore.getCustomBaseUrl(act))
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(8f)
-            }
-            onTextChangedAutoSave { raw ->
-                YueAiKeyStore.setCustomBaseUrl(act, raw)
-                refreshPoolSummary()
-            }
-        }
-        customModelInput = buildField(act.getString(R.string.ai_custom_model_label)).apply {
-            setText(YueAiKeyStore.getCustomModel(act))
-            onTextChangedAutoSave { raw -> YueAiKeyStore.setCustomModel(act, raw) }
-        }
-        advancedBox.addView(customUrlInput)
-        advancedBox.addView(customModelInput)
-        engineCard.addView(advancedBox)
-        advToggle.setOnClickListener {
-            advancedOpen = !advancedOpen
-            advancedBox.visibility = if (advancedOpen) View.VISIBLE else View.GONE
-            advChevron.setImageDrawable(YueIcons.stroke(act, if (advancedOpen) YueIcons.CHEVRON_UP else YueIcons.CHEVRON_DOWN, palette.textSecondary, 16f))
-        }
-        listCol.addView(engineCard)
-
-        // 2. Intelligence & Personality Card
-        addSectionHeader(act.getString(R.string.ai_sec_intelligence))
-        val intelCard = startCard()
-
-        val tierBlock = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(14f), dp(16f), dp(12f))
-        }
-        tierBlock.addView(YueTheme.text(act, act.getString(R.string.ai_tier_label), 13.5f, palette.textPrimary, medium = true))
-        val tierRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        val tierLabels = mapOf(
-            AiModelTier.AUTO to act.getString(R.string.ai_tier_auto),
-            AiModelTier.FAST to act.getString(R.string.ai_tier_fast),
-            AiModelTier.SMART to act.getString(R.string.ai_tier_smart)
-        )
-        for (t in AiModelTier.entries) {
-            val chip = buildChip(tierLabels[t] ?: t.id) {
-                selectedTier = t
-                YueAiKeyStore.setTier(act, t)
-                refreshVisualState()
-            }
-            tierChips[t] = chip
-            tierRow.addView(chip)
-        }
-        tierBlock.addView(HorizontalScrollView(act).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(8f), 0, dp(6f))
-            addView(tierRow)
-        })
-        tierDescTv = YueTheme.text(act, "", 12f, palette.textSecondary)
-        tierBlock.addView(tierDescTv)
-        appendDividerRow(intelCard, tierBlock)
-
-        val personaBlock = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(12f), dp(16f), dp(14f))
-        }
-        personaBlock.addView(YueTheme.text(act, act.getString(R.string.ai_persona_label), 13.5f, palette.textPrimary, medium = true))
-        val personaRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        val personaLabels = mapOf(
-            AiPersona.A_YUE to act.getString(R.string.ai_persona_ayue),
-            AiPersona.TICH_PHONG_DAO_SI to act.getString(R.string.ai_persona_daosi),
-            AiPersona.SUMMARIZE_TRANSLATE to act.getString(R.string.ai_persona_summarize),
-            AiPersona.CODING to act.getString(R.string.ai_persona_coding),
-            AiPersona.CUSTOM to act.getString(R.string.ai_persona_custom)
-        )
-        for (ps in listOf(AiPersona.A_YUE, AiPersona.TICH_PHONG_DAO_SI, AiPersona.SUMMARIZE_TRANSLATE, AiPersona.CODING, AiPersona.CUSTOM)) {
-            val chip = buildChip(personaLabels[ps] ?: ps.id) {
-                selectedPersona = ps
-                YueAiKeyStore.setPersona(act, ps)
-                refreshVisualState()
-            }
-            personaChips[ps] = chip
-            personaRow.addView(chip)
-        }
-        personaBlock.addView(HorizontalScrollView(act).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(8f), 0, dp(4f))
-            addView(personaRow)
-        })
-        personaDescTv = YueTheme.text(act, act.getString(R.string.ai_persona_ayue_desc), 12f, palette.textSecondary).apply {
-            setPadding(0, dp(4f), 0, 0)
-        }
-        personaBlock.addView(personaDescTv)
-
-        customPromptGroup = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8f), 0, 0)
-        }
-        customPromptInput = buildField(act.getString(R.string.ai_custom_prompt_hint), minLines = 3).apply {
-            setText(YueAiKeyStore.getCustomPrompt(act))
-            onTextChangedAutoSave { raw -> YueAiKeyStore.setCustomPrompt(act, raw) }
-        }
-        customPromptGroup.addView(customPromptInput)
-        customPromptGroup.addView(TextView(act).apply {
-            text = act.getString(R.string.ai_save_settings)
-            setTextColor(palette.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(8f), 0, 0)
+            setImageDrawable(YueIcons.stroke(act, YueIcons.TRASH, palette.textSecondary, 18f))
+            background = YueTheme.ripple(act, Color.TRANSPARENT, 22f, palette.isDark)
+            contentDescription = str(R.string.ai_key_remove)
             setOnClickListener {
-                persistFields()
-                YueToast.show(act, act.getString(R.string.ai_saved_toast), YueToast.Kind.SUCCESS)
+                YueDialogs.showConfirm(
+                    ctx = act,
+                    title = str(R.string.ai_key_remove),
+                    message = act.getString(R.string.ai_key_remove_msg, serviceName(act, p)),
+                    positiveText = str(R.string.delete),
+                    negativeText = str(R.string.cancel),
+                    iconPath = YueIcons.TRASH,
+                    danger = true,
+                    palette = palette,
+                    onPositive = {
+                        YueAiKeyStore.removeKey(act, p, key)
+                        refresh()
+                    }
+                )
+            }
+        }, LinearLayout.LayoutParams(dp(44f), dp(44f)))
+    }
+
+    private fun addKeyBlock(p: AiProvider): View = block {
+        val input = field(str(R.string.ai_api_keys_hint)).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            typeface = android.graphics.Typeface.DEFAULT
+            imeOptions = EditorInfo.IME_ACTION_DONE
+        }
+        fun save() {
+            val raw = input.text.toString()
+            if (raw.isBlank()) {
+                input.requestFocus()
+                return
+            }
+            YueAiKeyStore.addKeys(act, p, raw)
+            act.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(input.windowToken, 0)
+            YueToast.show(act, str(R.string.ai_key_added), YueToast.Kind.SUCCESS)
+            refresh()
+        }
+        input.setOnEditorActionListener { _, id, _ ->
+            if (id == EditorInfo.IME_ACTION_DONE) {
+                save()
+                true
+            } else false
+        }
+        addView(input)
+        addView(LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10f), 0, 0)
+            addView(button(str(R.string.ai_key_add), primary = true) { save() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (p.keyHelpUrl.isNotBlank()) {
+                addView(
+                    button(str(if (p.hasFreeTierWithoutCard) R.string.ai_get_free_key else R.string.ai_get_key), primary = false) {
+                        act.startActivity(Intent(act, YueBrowserActivity::class.java).apply {
+                            action = Intent.ACTION_VIEW
+                            data = Uri.parse(p.keyHelpUrl)
+                        })
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10f) }
+                )
             }
         })
-        personaBlock.addView(customPromptGroup)
-        appendDividerRow(intelCard, personaBlock)
+        addView(note(str(R.string.ai_key_stored_note)))
+    }
 
-        val userNameBlock = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(12f), dp(16f), dp(14f))
+    /** Optional info text, a test button, and the outcome of the test below it. */
+    private fun testBlock(info: String, run: suspend () -> List<Pair<AiProvider, Result<String>>>): View = block {
+        if (info.isNotEmpty()) {
+            addView(YueTheme.text(act, info, 13f, palette.textSecondary).apply {
+                setLineSpacing(dp(3f).toFloat(), 1f)
+                setPadding(0, 0, 0, dp(10f))
+            })
         }
-        userNameBlock.addView(YueTheme.text(act, act.getString(R.string.ai_user_call_name_label), 13.5f, palette.textPrimary, medium = true))
-        userNameBlock.addView(YueTheme.text(act, act.getString(R.string.ai_user_call_name_sub), 12f, palette.textSecondary).apply {
-            setPadding(0, dp(2f), 0, 0)
-        })
-        userCallNameInput = buildField(act.getString(R.string.ai_user_call_name_hint)).apply {
-            setText(YueAiKeyStore.getUserCallName(act).ifBlank { repo.getUserDisplayName() })
-            onTextChangedAutoSave { raw ->
-                YueAiKeyStore.setUserCallName(act, raw)
-                if (raw.trim().isEmpty()) repo.clearStoredUserNames()
+        lateinit var btn: TextView
+        btn = button(str(R.string.ai_test_connection), primary = false) {
+            btn.isEnabled = false
+            btn.text = str(R.string.ai_testing_connection)
+            uiScope.launch {
+                state.tested = run()
+                refresh()
             }
         }
-        userNameBlock.addView(userCallNameInput)
-        appendDividerRow(intelCard, userNameBlock)
-        listCol.addView(intelCard)
-
-        // 3. Voice, Overlay & System Card
-        addSectionHeader(act.getString(R.string.ai_sec_voice_system))
-        val voiceCard = startCard()
-
-        val voiceBlock = LinearLayout(act).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
+        addView(btn)
+        for ((p, res) in state.tested) {
+            val ok = res.isSuccess
+            val detail = res.fold({ act.getString(R.string.ai_test_ok, it) }, { YueAiErrorText.describe(act, it) })
+            addView(LinearLayout(act).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10f), 0, 0)
+                addView(ImageView(act).apply {
+                    setImageDrawable(YueIcons.stroke(act, if (ok) YueIcons.CHECK_CIRCLE else YueIcons.WARN, if (ok) palette.accent else palette.danger, 18f))
+                }, LinearLayout.LayoutParams(dp(18f), dp(18f)))
+                addView(YueTheme.text(act, "${serviceName(act, p)}: $detail", 12.5f, palette.textPrimary).apply {
+                    setPadding(dp(8f), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            })
         }
-        voiceBlock.addView(YueTheme.text(act, act.getString(R.string.ai_voice_engine_label), 13.5f, palette.textPrimary, medium = true))
-        val voiceRow = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-        for ((engId, engLabel) in listOf(
-            "device" to act.getString(R.string.ai_voice_engine_device),
-            "edge" to act.getString(R.string.ai_voice_engine_edge)
-        )) {
-            val chip = buildChip(engLabel) {
-                selectedVoiceEngine = engId
-                YueAiKeyStore.setVoiceEngine(act, engId)
-                refreshVisualState()
-            }
-            voiceChips[engId] = chip
-            voiceRow.addView(chip)
+    }
+
+    // endregion
+    // region small builders
+
+    private fun str(res: Int): String = act.getString(res)
+
+    private fun dp(v: Float): Int = YueTheme.dp(act, v)
+
+    private fun section(title: Int) = act.addSectionHeader(str(title))
+
+    private class Rows(private val act: YueSettingsActivity, val card: LinearLayout) {
+        fun row(view: View) = act.appendToCard(card, view)
+    }
+
+    private fun card(fill: Rows.() -> Unit) {
+        val rows = Rows(act, act.startCardGroup())
+        rows.fill()
+        listCol.addView(rows.card)
+    }
+
+    private fun block(fill: LinearLayout.() -> Unit): LinearLayout = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+        fill()
+    }
+
+    private fun note(text: String): TextView = YueTheme.text(act, text, 12f, palette.textSecondary).apply {
+        setPadding(dp(2f), dp(8f), dp(2f), 0)
+    }
+
+    private fun footnote(text: String): TextView = YueTheme.text(act, text, 12f, palette.textSecondary).apply {
+        setPadding(dp(12f), dp(2f), dp(12f), dp(8f))
+    }
+
+    private fun button(label: String, primary: Boolean, onClick: () -> Unit): TextView = TextView(act).apply {
+        text = label
+        gravity = Gravity.CENTER
+        setTextColor(if (!primary) palette.accent else if (palette.isDark) palette.bg else Color.WHITE)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        minHeight = dp(44f)
+        setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+        background = YueTheme.ripple(act, if (primary) palette.accent else palette.accentSoft, 14f, palette.isDark)
+        setOnClickListener { onClick() }
+    }
+
+    private fun field(hintText: String, minLines: Int = 1): EditText = EditText(act).apply {
+        hint = hintText
+        setTextColor(palette.textPrimary)
+        setHintTextColor(palette.textSecondary)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        background = YueTheme.rounded(palette.pillBg, 14f, act)
+        setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+        if (minLines <= 1) {
+            isSingleLine = true
+        } else {
+            setMinLines(minLines)
+            maxLines = 6
+            gravity = Gravity.TOP or Gravity.START
         }
-        voiceBlock.addView(HorizontalScrollView(act).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(8f), 0, 0)
-            addView(voiceRow)
+    }
+
+    private fun EditText.onEdited(save: (String) -> Unit) {
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) = save(s?.toString().orEmpty())
         })
-        appendDividerRow(voiceCard, voiceBlock)
+    }
 
-        appendDividerRow(
-            voiceCard,
-            buildSwitchRow(
-                YueIcons.VOLUME,
-                act.getString(R.string.ai_always_speak_text),
-                act.getString(R.string.ai_always_speak_text_sub),
-                YueAiKeyStore.isAlwaysSpeakTextReplies(act)
-            ) { checked -> YueAiKeyStore.setAlwaysSpeakTextReplies(act, checked) }
-        )
-        appendDividerRow(
-            voiceCard,
-            buildSwitchRow(
-                YueIcons.MIC,
-                act.getString(R.string.ai_continuous_voice),
-                "",
-                YueAiKeyStore.isContinuousVoice(act)
-            ) { checked -> YueAiKeyStore.setContinuousVoice(act, checked) }
-        )
-        appendDividerRow(
-            voiceCard,
-            buildSwitchRow(
-                YueIcons.AI_SPARK,
-                act.getString(R.string.ai_floating_overlay_toggle),
-                "",
-                YueAiKeyStore.isFloatingOverlayMode(act)
-            ) { checked -> YueAiKeyStore.setFloatingOverlayMode(act, checked) }
-        )
-        appendDividerRow(
-            voiceCard,
-            buildSwitchRow(
-                YueIcons.YUE_STAR,
-                act.getString(R.string.ai_browser_fab_toggle),
-                "",
-                YueAiKeyStore.isBrowserFloatingButtonEnabled(act)
-            ) { checked -> YueAiKeyStore.setBrowserFloatingButtonEnabled(act, checked) }
-        )
-        appendDividerRow(
-            voiceCard,
-            buildNavRow(
-                YueIcons.EXTERNAL,
-                act.getString(R.string.ai_pin_shortcut),
-                act.getString(R.string.ai_pin_shortcut_sub)
-            ) { pinAyueHomeShortcut(act) }
-        )
-        appendDividerRow(
-            voiceCard,
-            buildNavRow(
-                YueIcons.SETTINGS,
-                act.getString(R.string.ai_set_default_assistant),
-                act.getString(R.string.ai_set_default_assistant_sub)
-            ) { openDefaultAssistantSettings(act) }
-        )
-        val locGranted = YueWeatherHelper.hasLocationPermission(act)
-        val locEnabled = YueWeatherHelper.isLocationServiceEnabled(act)
-        val locOk = locGranted && locEnabled
-        val locSubRes = when {
-            !locGranted -> R.string.ai_location_perm_off
-            !locEnabled -> R.string.ai_location_gps_off_sub
-            else -> R.string.ai_location_perm_on
+    private fun tierName(t: AiModelTier): String = str(
+        when (t) {
+            AiModelTier.AUTO -> R.string.ai_tier_auto
+            AiModelTier.FAST -> R.string.ai_tier_fast
+            AiModelTier.SMART -> R.string.ai_tier_smart
         }
-        appendDividerRow(
-            voiceCard,
-            buildNavRow(
-                if (locOk) YueIcons.CHECK_CIRCLE else YueIcons.WARN,
-                act.getString(R.string.ai_location_perm_title),
-                act.getString(locSubRes)
-            ) {
-                when {
-                    !YueWeatherHelper.hasLocationPermission(act) -> {
-                        val noRationale = !act.shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION) &&
-                            !act.shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                        if (YueWeatherHelper.wasLocationPrompted(act) && noRationale) {
-                            YueToast.show(act, act.getString(R.string.ai_location_open_settings_toast))
-                            runCatching {
-                                act.startActivity(
-                                    Intent(
-                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        Uri.fromParts("package", act.packageName, null)
-                                    )
-                                )
-                            }
-                        } else {
-                            YueWeatherHelper.markLocationPrompted(act)
-                            act.requestPermissions(
-                                arrayOf(
-                                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    android.Manifest.permission.ACCESS_FINE_LOCATION
-                                ),
-                                YueSettingsActivity.REQ_AI_LOCATION_PERM
+    )
+
+    private fun tierDesc(t: AiModelTier): String = str(
+        when (t) {
+            AiModelTier.AUTO -> R.string.ai_tier_auto_desc
+            AiModelTier.FAST -> R.string.ai_tier_fast_desc
+            AiModelTier.SMART -> R.string.ai_tier_smart_desc
+        }
+    )
+
+    private fun personaName(p: AiPersona): String = str(
+        when (p) {
+            AiPersona.A_YUE -> R.string.ai_persona_ayue
+            AiPersona.TICH_PHONG_DAO_SI -> R.string.ai_persona_daosi
+            AiPersona.SUMMARIZE_TRANSLATE -> R.string.ai_persona_summarize
+            AiPersona.CODING -> R.string.ai_persona_coding
+            AiPersona.CUSTOM -> R.string.ai_persona_custom
+        }
+    )
+
+    private fun voiceName(id: String): String =
+        str(if (id == "edge") R.string.ai_voice_engine_edge else R.string.ai_voice_engine_device)
+
+    // endregion
+    // region system
+
+    private fun isDefaultAssistant(): Boolean =
+        Settings.Secure.getString(act.contentResolver, "voice_interaction_service").orEmpty().contains(act.packageName)
+
+    private fun openAppDetails() {
+        runCatching {
+            act.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", act.packageName, null)))
+        }
+    }
+
+    private fun askLocation() {
+        when {
+            !YueWeatherHelper.hasLocationPermission(act) -> {
+                val noRationale = !act.shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION) &&
+                    !act.shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                if (YueWeatherHelper.wasLocationPrompted(act) && noRationale) {
+                    YueToast.show(act, act.getString(R.string.ai_location_open_settings_toast))
+                    runCatching {
+                        act.startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", act.packageName, null)
                             )
-                        }
+                        )
                     }
-                    !YueWeatherHelper.isLocationServiceEnabled(act) -> {
-                        runCatching { act.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
-                    }
-                    else -> {
-                        YueToast.show(act, act.getString(R.string.ai_weather_relocating))
-                        Thread {
-                            YueWeatherHelper.refreshIfStale(act.applicationContext, forceRefresh = true)
-                        }.start()
-                    }
+                } else {
+                    YueWeatherHelper.markLocationPrompted(act)
+                    act.requestPermissions(
+                        arrayOf(
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                            android.Manifest.permission.ACCESS_FINE_LOCATION
+                        ),
+                        YueSettingsActivity.REQ_AI_LOCATION_PERM
+                    )
                 }
             }
-        )
-        val assistActive = Settings.Secure.getString(act.contentResolver, "voice_interaction_service").orEmpty().contains(act.packageName)
-        val assistStatus = act.getString(if (assistActive) R.string.ai_assist_status_on else R.string.ai_assist_status_off)
-        appendDividerRow(
-            voiceCard,
-            buildNavRow(
-                YueIcons.SHIELD,
-                act.getString(R.string.ai_screen_context_perm),
-                act.getString(R.string.ai_screen_context_perm_sub, assistStatus)
-            ) { openDefaultAssistantSettings(act) }
-        )
-        listCol.addView(voiceCard)
-
-        // 4. Memory & Skills Card (Clean modal sheets)
-        addSectionHeader(act.getString(R.string.ai_sec_memory_skills))
-        val msCard = startCard()
-        val memCount = repo.listMemories().size
-        val skillCount = repo.listSkills(32).size
-        appendDividerRow(
-            msCard,
-            buildNavRow(
-                YueIcons.BOOK_OPEN,
-                act.getString(R.string.ai_memory_title),
-                act.getString(R.string.ai_memory_count_sub, memCount)
-            ) {
-                YueAiDialogs.showMemoryManagerSheet(act, palette, repo) { onRefresh() }
+            !YueWeatherHelper.isLocationServiceEnabled(act) -> {
+                runCatching { act.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
             }
-        )
-        appendDividerRow(
-            msCard,
-            buildNavRow(
-                YueIcons.CODE_SCRIPT,
-                act.getString(R.string.ai_skills_title),
-                act.getString(R.string.ai_skills_count_sub, skillCount)
-            ) {
-                YueAiDialogs.showSkillsManagerSheet(act, palette, repo) { onRefresh() }
+            else -> {
+                YueToast.show(act, act.getString(R.string.ai_weather_relocating))
+                Thread {
+                    YueWeatherHelper.refreshIfStale(act.applicationContext, forceRefresh = true)
+                }.start()
             }
-        )
-        listCol.addView(msCard)
-
-        refreshVisualState()
+        }
     }
 
     private fun openDefaultAssistantSettings(act: Activity) {
@@ -843,4 +706,6 @@ object YueAiSettingsPage {
             YueToast.show(act, act.getString(R.string.ai_pin_shortcut_done), YueToast.Kind.SUCCESS)
         }
     }
+
+    // endregion
 }

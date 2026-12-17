@@ -8,6 +8,7 @@ Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào h�
   - Cửa sổ nổi **Kính mờ (`Frosted Glass`)** đồng bộ trọn vẹn màu sắc, viền sáng rim và họa tiết `.yth` trên toàn bộ điểm mở (thanh công cụ, trang chủ, nút nổi trên trình duyệt và phím tắt màn hình chính `AYueLauncher`).
   - Hiệu ứng gọi A Yue mới (`YueAuroraView`): dải cực quang lấy màu từ theme dâng từ đáy màn hình, chạy dọc viền rồi tụ thành quầng sáng quanh thẻ; thẻ bung lên từ ô nhập, phông nền mờ dần theo. Ánh sáng và sóng giọng nói phản hồi khi nghe, suy nghĩ và đọc.
   - Lớp phủ chạy tràn dưới thanh trạng thái và thanh điều hướng; phóng to/thu gọn liền mạch, vuốt lên để mở toàn màn hình, vuốt Back thẻ co theo ngón tay, thẻ đi theo bàn phím.
+  - Cài đặt A Yue chia trang như Cài đặt trình duyệt: Trả lời & phong cách, Giọng nói, Cách mở, Dịch vụ AI (mỗi dịch vụ một trang, key được che bớt, thêm/xóa từng key), Quyền truy cập. Mỗi dịch vụ giữ Model ID riêng. A Yue có mục riêng ở đầu trang Cài đặt.
 - **Trí tuệ Agent, Pool đa nhà cung cấp & Kỹ năng chuẩn xác:**
   - Pool AI miễn phí (`Gemini`, `Groq`, `Mistral`, `OpenRouter :free`, `NVIDIA`) tự nhớ hạn mức từng model, báo giờ có lại lượt và làm tiếp câu trả lời khi đổi nguồn, không chạy lại thao tác đã xong. `DeepSeek` có tính phí nên chỉ dùng khi được chọn.
   - Chế độ `Auto` chọn theo câu hỏi: `gemini-3.5-flash-lite` cho câu thường, `gemini-4-hydrogen` cho lập trình, phân tích và lên kế hoạch. Model đang quá tải được bỏ qua sau vài giây và tạm nghỉ, câu hỏi chuyển ngay sang model khác.

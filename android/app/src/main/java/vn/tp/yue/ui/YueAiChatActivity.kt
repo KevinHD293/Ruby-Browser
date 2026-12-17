@@ -89,6 +89,7 @@ class YueAiChatActivity : Activity() {
     private var foldT = 0f
     private var cardRadiusPx = 0f
     private var imeAnimating = false
+    private var inFront = false
     private var backReg: YueBack.Registration? = null
     private lateinit var dragHandle: View
     private lateinit var expandBtn: ImageView
@@ -211,7 +212,7 @@ class YueAiChatActivity : Activity() {
                 inputEt.setText(spoken)
                 sendCurrentMessage()
             },
-            onErrorMsg = { msg -> if (!isDismissing && !isFinishing) YueToast.show(this, msg) }
+            onErrorMsg = { msg -> if (inFront && !isDismissing) YueToast.show(this, msg) }
         )
 
         lastLocPermState = YueWeatherHelper.hasLocationPermission(this)
@@ -269,6 +270,7 @@ class YueAiChatActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         val livePalette = YueTheme.resolve(this, false)
         val liveThemeId = YueThemeEngine.activeThemeId(this)
         if (livePalette != palette || liveThemeId != activeThemeIdSnapshot) {
@@ -388,6 +390,7 @@ class YueAiChatActivity : Activity() {
     }
 
     override fun onPause() {
+        inFront = false
         speechInput.stop()
         super.onPause()
     }
@@ -1662,7 +1665,7 @@ class YueAiChatActivity : Activity() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
                 background = YueTheme.ripple(this@YueAiChatActivity, palette.accent, 12f, palette.isDark)
-                setOnClickListener { startActivity(YueSettingsActivity.createIntent(this@YueAiChatActivity, YueSettingsActivity.PAGE_KEY_AI)) }
+                setOnClickListener { startActivity(YueSettingsActivity.createIntent(this@YueAiChatActivity, YueSettingsActivity.PAGE_KEY_AI_SERVICES)) }
             })
             val provider = YueAiKeyStore.getProvider(this)
             if (provider.keyHelpUrl.isNotBlank()) {
