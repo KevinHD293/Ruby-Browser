@@ -947,6 +947,15 @@
     <string name="theme_cat_frosted_glass">Kính mờ</string>
     <string name="theme_honor_sdk_ready">Thiết bị hỗ trợ đầy đủ hiệu ứng kính mờ phần cứng.</string>
     <string name="theme_honor_sdk_fallback">Thiết bị sẽ dùng chế độ kính bán trong suốt tiêu chuẩn.</string>
+    <string name="theme_tab_discover">Khám phá</string>
+    <string name="theme_tab_installed">Đã cài (%1$d)</string>
+    <string name="theme_tab_installed_empty">Đã cài</string>
+    <string name="theme_installed_badge">Đã cài</string>
+    <string name="theme_custom_badge">Tự tạo / .yth</string>
+    <string name="theme_delete_confirm">Gỡ bỏ giao diện \"%1$s\" khỏi thiết bị?</string>
+    <string name="theme_installed_empty_hint">Mở mục Khám phá để tải giao diện hoặc nhập gói .yth từ máy.</string>
+    <string name="theme_browse_discover">Khám phá Kho giao diện</string>
+    <string name="theme_updates_available">Có %1$d bản cập nhật</string>
 
     <!-- A Yue AI Assistant -->
     <string name="ai_ayue_title">A Yue</string>

@@ -7,11 +7,14 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -57,20 +60,36 @@ class YueThemeStoreActivity : Activity() {
     private lateinit var rootCol: LinearLayout
     private lateinit var listCol: LinearLayout
     private lateinit var searchEt: EditText
+    private lateinit var clearSearchBtn: ImageView
 
     private var remoteThemes: List<RemoteTheme> = emptyList()
+    private var activeTab: Int = TAB_DISCOVER
     private var searchQuery: String = ""
     private var filterCat: String = "all"
     private var isFetching: Boolean = false
     private var fetchJob: Job? = null
+    private var lastScreenWidthDp: Int = 0
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(YueLocaleHelper.wrap(newBase))
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_ACTIVE_TAB, activeTab)
+        outState.putString(STATE_FILTER_CAT, filterCat)
+        outState.putString(STATE_SEARCH_QUERY, searchQuery)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            activeTab = savedInstanceState.getInt(STATE_ACTIVE_TAB, TAB_DISCOVER)
+            filterCat = savedInstanceState.getString(STATE_FILTER_CAT, "all") ?: "all"
+            searchQuery = savedInstanceState.getString(STATE_SEARCH_QUERY, "") ?: ""
+        }
         palette = YueTheme.resolve(this, false)
+        lastScreenWidthDp = YueTheme.screenWidthDp(this)
         YueTheme.applySystemBars(this, palette)
 
         rootCol = LinearLayout(this).apply {
@@ -113,11 +132,12 @@ class YueThemeStoreActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = YueTheme.rounded(palette.pillBg, 14f, this@YueThemeStoreActivity)
-            setPadding(YueTheme.dp(this@YueThemeStoreActivity, 12f), 0, YueTheme.dp(this@YueThemeStoreActivity, 8f), 0)
+            setPadding(YueTheme.dp(this@YueThemeStoreActivity, 12f), 0, YueTheme.dp(this@YueThemeStoreActivity, 6f), 0)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                YueTheme.responsiveWidthPx(this@YueThemeStoreActivity, 1040f),
                 YueTheme.dp(this@YueThemeStoreActivity, 44f)
             ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
                 setMargins(
                     YueTheme.dp(this@YueThemeStoreActivity, 16f),
                     YueTheme.dp(this@YueThemeStoreActivity, 10f),
@@ -139,20 +159,58 @@ class YueThemeStoreActivity : Activity() {
             background = null
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
+            if (searchQuery.isNotEmpty()) {
+                setText(searchQuery)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val next = s?.toString().orEmpty().trim()
+                    if (next != searchQuery) {
+                        searchQuery = next
+                        clearSearchBtn.visibility = if (next.isEmpty()) View.GONE else View.VISIBLE
+                        renderAll()
+                    }
+                }
+            })
             setOnEditorActionListener { _, _, _ ->
                 searchQuery = text?.toString().orEmpty().trim()
+                clearSearchBtn.visibility = if (searchQuery.isEmpty()) View.GONE else View.VISIBLE
                 renderAll()
                 true
             }
         }
+        clearSearchBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = getString(R.string.cancel)
+            setImageDrawable(YueIcons.stroke(this@YueThemeStoreActivity, YueIcons.CLOSE, palette.textSecondary, 16f))
+            background = YueTheme.ripple(this@YueThemeStoreActivity, Color.TRANSPARENT, 16f, palette.isDark)
+            visibility = if (searchQuery.isEmpty()) View.GONE else View.VISIBLE
+            setOnClickListener { searchEt.setText("") }
+        }
         searchBox.addView(searchEt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        searchBox.addView(clearSearchBtn, LinearLayout.LayoutParams(YueTheme.dp(this, 32f), YueTheme.dp(this, 32f)))
         rootCol.addView(searchBox)
-        rootCol.addView(YueTheme.createScrollView(this, listCol, maxWidthDp = 680f),
+        rootCol.addView(YueTheme.createScrollView(this, listCol, maxWidthDp = 1040f),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         setContentView(rootCol)
         loadCatalog(forceRefresh = false)
         renderAll()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val live = YueTheme.resolve(this, false, newConfig.uiMode)
+        if (live != palette) {
+            recreate()
+            return
+        }
+        if (newConfig.screenWidthDp != lastScreenWidthDp) {
+            lastScreenWidthDp = newConfig.screenWidthDp
+            renderAll()
+        }
     }
 
     override fun onResume() {
@@ -213,6 +271,7 @@ class YueThemeStoreActivity : Activity() {
             }
             res.onSuccess { skin ->
                 YueThemeEngine.setActiveThemeId(this@YueThemeStoreActivity, skin.id)
+                activeTab = TAB_INSTALLED
                 setResult(RESULT_OK)
                 YueToast.show(this@YueThemeStoreActivity, getString(R.string.theme_applied_toast, skin.name))
                 recreate()
@@ -300,8 +359,17 @@ class YueThemeStoreActivity : Activity() {
         listCol.removeAllViews()
         val activeId = YueThemeEngine.activeThemeId(this)
         val activeSkin = YueThemeEngine.activeSkin(this)
+        val installed = YueThemeEngine.listInstalled(this)
+        val remoteById = remoteThemes.associateBy { it.id }
+        val updateCount = installed.count { item ->
+            val remote = remoteById[item.id]
+            remote != null && remote.version.isNotEmpty() && remote.version != item.version
+        }
 
-        // 1. Active Theme Status Card (Tịch Phong default vs Custom .yth)
+        // 1. Active Theme Hero Card with live swatch preview
+        val activeBg = activeSkin?.palette?.bg ?: palette.bg
+        val activeToolbar = activeSkin?.palette?.toolbarBg ?: palette.toolbarBg
+        val activeAccent = activeSkin?.palette?.accent ?: palette.accent
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -313,19 +381,31 @@ class YueThemeStoreActivity : Activity() {
                 YueTheme.dp(this@YueThemeStoreActivity, 12f)
             )
         }
+        statusCard.addView(
+            buildSwatchBadge(activeBg, activeToolbar, activeAccent),
+            LinearLayout.LayoutParams(YueTheme.dp(this, 48f), YueTheme.dp(this, 48f)).apply {
+                marginEnd = YueTheme.dp(this@YueThemeStoreActivity, 12f)
+            }
+        )
         val statusInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        statusInfo.addView(YueTheme.text(this, getString(R.string.theme_active_label), 11.5f, palette.accent, medium = true))
+        statusInfo.addView(YueTheme.text(this, getString(R.string.theme_active_label), 11f, palette.accent, medium = true))
         val activeTitle = activeSkin?.name ?: getString(R.string.theme_default_tich_phong)
         val activeSub = if (activeSkin != null) "${activeSkin.author} • v${activeSkin.version}" else getString(R.string.theme_default_tich_phong_desc)
-        statusInfo.addView(YueTheme.text(this, activeTitle, 15.5f, palette.textPrimary, medium = true))
-        statusInfo.addView(YueTheme.text(this, activeSub, 12.5f, palette.textSecondary))
+        statusInfo.addView(YueTheme.text(this, activeTitle, 15.5f, palette.textPrimary, medium = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        statusInfo.addView(YueTheme.text(this, activeSub, 12f, palette.textSecondary).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
         statusCard.addView(statusInfo, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         if (activeId.isNotEmpty()) {
-            val resetBtn = YueTheme.text(this, getString(R.string.theme_reset_default), 12.5f, palette.accent, medium = true).apply {
+            val resetBtn = YueTheme.text(this, getString(R.string.theme_reset_default), 12f, palette.accent, medium = true).apply {
                 background = YueTheme.ripple(this@YueThemeStoreActivity, palette.accentSoft, 12f, palette.isDark)
-                setPadding(YueTheme.dp(this@YueThemeStoreActivity, 12f), YueTheme.dp(this@YueThemeStoreActivity, 8f),
-                    YueTheme.dp(this@YueThemeStoreActivity, 12f), YueTheme.dp(this@YueThemeStoreActivity, 8f))
+                setPadding(YueTheme.dp(this@YueThemeStoreActivity, 11f), YueTheme.dp(this@YueThemeStoreActivity, 7f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 11f), YueTheme.dp(this@YueThemeStoreActivity, 7f))
                 setOnClickListener {
                     YueThemeEngine.resetToDefault(this@YueThemeStoreActivity)
                     setResult(RESULT_OK)
@@ -333,21 +413,137 @@ class YueThemeStoreActivity : Activity() {
                     recreate()
                 }
             }
-            statusCard.addView(resetBtn)
+            statusCard.addView(resetBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = YueTheme.dp(this@YueThemeStoreActivity, 8f)
+            })
         }
         listCol.addView(statusCard)
 
-        // 2. Installed Themes Section
-        val installed = YueThemeEngine.listInstalled(this)
-        if (installed.isNotEmpty()) {
-            listCol.addView(sectionTitle(getString(R.string.theme_installed_section)))
-            for (item in installed) {
-                listCol.addView(buildInstalledRow(item, isActive = item.id == activeId))
+        // 2. Segmented 2-Tab Bar (Khám phá | Đã cài) — prevents duplicate theme lists
+        val installedLabel = if (installed.isEmpty()) {
+            getString(R.string.theme_tab_installed_empty)
+        } else {
+            getString(R.string.theme_tab_installed, installed.size)
+        }
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = YueTheme.rounded(palette.pillBg, 14f, this@YueThemeStoreActivity, palette.divider, 0.6f)
+            val pad = YueTheme.dp(this@YueThemeStoreActivity, 4f)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = YueTheme.dp(this@YueThemeStoreActivity, 12f)
+                bottomMargin = YueTheme.dp(this@YueThemeStoreActivity, 12f)
             }
         }
+        tabBar.addView(
+            buildSegmentedTab(
+                label = getString(R.string.theme_tab_discover),
+                selected = activeTab == TAB_DISCOVER,
+                showDot = false
+            ) {
+                if (activeTab != TAB_DISCOVER) {
+                    activeTab = TAB_DISCOVER
+                    renderAll()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        tabBar.addView(
+            buildSegmentedTab(
+                label = installedLabel,
+                selected = activeTab == TAB_INSTALLED,
+                showDot = updateCount > 0
+            ) {
+                if (activeTab != TAB_INSTALLED) {
+                    activeTab = TAB_INSTALLED
+                    renderAll()
+                }
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        listCol.addView(tabBar)
 
-        // 3. Filter Chips
-        listCol.addView(sectionTitle(getString(R.string.theme_store_catalog)))
+        val cols = when {
+            YueTheme.screenWidthDp(this) >= 960 -> 3
+            YueTheme.isWideScreen(this) -> 2
+            else -> 1
+        }
+
+        if (activeTab == TAB_DISCOVER) {
+            renderDiscoverTab(activeId, updateCount, cols)
+        } else {
+            renderInstalledTab(activeId, installed, remoteById, cols)
+        }
+    }
+
+    private fun buildSegmentedTab(label: String, selected: Boolean, showDot: Boolean, onClick: () -> Unit): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = if (selected) {
+                YueTheme.ripple(this@YueThemeStoreActivity, palette.surface, 11f, palette.isDark)
+            } else {
+                YueTheme.ripple(this@YueThemeStoreActivity, Color.TRANSPARENT, 11f, palette.isDark)
+            }
+            setPadding(
+                YueTheme.dp(this@YueThemeStoreActivity, 10f),
+                YueTheme.dp(this@YueThemeStoreActivity, 9f),
+                YueTheme.dp(this@YueThemeStoreActivity, 10f),
+                YueTheme.dp(this@YueThemeStoreActivity, 9f)
+            )
+            addView(YueTheme.text(this@YueThemeStoreActivity, label, 13f, if (selected) palette.accent else palette.textSecondary, medium = selected).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            if (showDot) {
+                addView(View(this@YueThemeStoreActivity).apply {
+                    background = YueTheme.rounded(palette.accent, 3f, this@YueThemeStoreActivity)
+                }, LinearLayout.LayoutParams(YueTheme.dp(this@YueThemeStoreActivity, 6f), YueTheme.dp(this@YueThemeStoreActivity, 6f)).apply {
+                    marginStart = YueTheme.dp(this@YueThemeStoreActivity, 6f)
+                })
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun renderDiscoverTab(activeId: String, updateCount: Int, cols: Int) {
+        if (updateCount > 0) {
+            val updateBanner = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = YueTheme.ripple(this@YueThemeStoreActivity, palette.accentSoft, 12f, palette.isDark)
+                setPadding(
+                    YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 9f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 9f)
+                )
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = YueTheme.dp(this@YueThemeStoreActivity, 10f)
+                }
+                setOnClickListener {
+                    activeTab = TAB_INSTALLED
+                    renderAll()
+                }
+            }
+            updateBanner.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIcons.stroke(this@YueThemeStoreActivity, YueIcons.DOWNLOAD, palette.accent, 16f))
+            }, LinearLayout.LayoutParams(YueTheme.dp(this, 24f), YueTheme.dp(this, 24f)).apply {
+                marginEnd = YueTheme.dp(this@YueThemeStoreActivity, 8f)
+            })
+            updateBanner.addView(YueTheme.text(this, getString(R.string.theme_updates_available, updateCount), 12.5f, palette.accent, medium = true),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            updateBanner.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIcons.stroke(this@YueThemeStoreActivity, YueIcons.CHEVRON_RIGHT, palette.accent, 15f))
+            }, LinearLayout.LayoutParams(YueTheme.dp(this, 20f), YueTheme.dp(this, 20f)))
+            listCol.addView(updateBanner)
+        }
+
         val chipRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, YueTheme.dp(this@YueThemeStoreActivity, 10f))
@@ -382,7 +578,10 @@ class YueThemeStoreActivity : Activity() {
                 marginEnd = YueTheme.dp(this@YueThemeStoreActivity, 8f)
             })
         }
-        listCol.addView(chipRow)
+        listCol.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+        })
 
         if (isFetching && remoteThemes.isEmpty()) {
             listCol.addView(ProgressBar(this).apply {
@@ -413,20 +612,125 @@ class YueThemeStoreActivity : Activity() {
             return
         }
 
-        for (t in filtered) {
-            listCol.addView(buildRemoteCard(t, isActive = t.id == activeId, isInstalled = YueThemeEngine.isInstalled(this, t.id)))
+        addCardGrid(
+            filtered.map { t -> buildRemoteCard(t, isActive = t.id == activeId, isInstalled = YueThemeEngine.isInstalled(this, t.id)) },
+            cols
+        )
+    }
+
+    private fun renderInstalledTab(
+        activeId: String,
+        installed: List<YueThemeEngine.InstalledThemeMeta>,
+        remoteById: Map<String, RemoteTheme>,
+        cols: Int
+    ) {
+        val q = searchQuery.lowercase()
+        val cards = ArrayList<View>()
+
+        val defaultTitle = getString(R.string.theme_default_tich_phong)
+        val defaultDesc = getString(R.string.theme_default_tich_phong_desc)
+        if (q.isEmpty() || defaultTitle.lowercase().contains(q) || defaultDesc.lowercase().contains(q)) {
+            cards.add(buildDefaultThemeCard(isActive = activeId.isEmpty()))
+        }
+
+        val filteredInstalled = installed
+            .filter { item ->
+                q.isEmpty() || item.name.lowercase().contains(q) ||
+                    item.author.lowercase().contains(q) || item.description.lowercase().contains(q)
+            }
+            .sortedWith(
+                compareByDescending<YueThemeEngine.InstalledThemeMeta> { it.id == activeId }
+                    .thenByDescending { item ->
+                        val remote = remoteById[item.id]
+                        remote != null && remote.version.isNotEmpty() && remote.version != item.version
+                    }
+                    .thenBy { it.name.lowercase() }
+            )
+
+        for (item in filteredInstalled) {
+            cards.add(buildInstalledCard(item, isActive = item.id == activeId, remoteMatch = remoteById[item.id]))
+        }
+
+        if (cards.isEmpty()) {
+            listCol.addView(YueTheme.text(this, getString(R.string.theme_store_empty), 13.5f, palette.textSecondary).apply {
+                setPadding(0, YueTheme.dp(this@YueThemeStoreActivity, 16f), 0, 0)
+            })
+            return
+        }
+
+        addCardGrid(cards, cols)
+
+        if (installed.isEmpty() && q.isEmpty()) {
+            val emptyBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = YueTheme.rounded(palette.surface, 16f, this@YueThemeStoreActivity, palette.divider, 0.8f)
+                setPadding(
+                    YueTheme.dp(this@YueThemeStoreActivity, 18f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 18f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 18f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 18f)
+                )
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = YueTheme.dp(this@YueThemeStoreActivity, 8f)
+                }
+            }
+            emptyBox.addView(YueTheme.text(this, getString(R.string.theme_installed_empty_hint), 13f, palette.textSecondary).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, YueTheme.dp(this@YueThemeStoreActivity, 12f))
+            })
+            emptyBox.addView(YueTheme.text(this, getString(R.string.theme_browse_discover), 13f, palette.accent, medium = true).apply {
+                background = YueTheme.ripple(this@YueThemeStoreActivity, palette.accentSoft, 12f, palette.isDark)
+                setPadding(
+                    YueTheme.dp(this@YueThemeStoreActivity, 16f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 9f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 16f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 9f)
+                )
+                setOnClickListener {
+                    activeTab = TAB_DISCOVER
+                    renderAll()
+                }
+            })
+            listCol.addView(emptyBox)
         }
     }
 
-    private fun sectionTitle(title: String): View =
-        YueTheme.text(this, title, 12.5f, palette.accent, medium = true).apply {
-            setPadding(
-                YueTheme.dp(this@YueThemeStoreActivity, 2f),
-                YueTheme.dp(this@YueThemeStoreActivity, 16f),
-                0,
-                YueTheme.dp(this@YueThemeStoreActivity, 8f)
-            )
+    private fun addCardGrid(cards: List<View>, cols: Int) {
+        if (cols <= 1) {
+            for (card in cards) {
+                listCol.addView(card)
+            }
+            return
         }
+        val gap = YueTheme.dp(this, 10f)
+        var i = 0
+        while (i < cards.size) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap }
+            }
+            for (c in 0 until cols) {
+                if (i + c < cards.size) {
+                    val card = cards[i + c]
+                    row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (c > 0) marginStart = gap / 2
+                        if (c < cols - 1) marginEnd = gap / 2
+                    })
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                        if (c > 0) marginStart = gap / 2
+                        if (c < cols - 1) marginEnd = gap / 2
+                    })
+                }
+            }
+            listCol.addView(row)
+            i += cols
+        }
+    }
 
     private fun buildSwatchBadge(bg: Int, toolbar: Int, accent: Int): LinearLayout {
         return LinearLayout(this).apply {
@@ -445,48 +749,261 @@ class YueThemeStoreActivity : Activity() {
         }
     }
 
-    private fun buildInstalledRow(item: YueThemeEngine.InstalledThemeMeta, isActive: Boolean): LinearLayout {
+    private fun buildDefaultThemeCard(isActive: Boolean): LinearLayout {
+        val defBg = if (palette.isDark) 0xFF0B1114.toInt() else 0xFFF7FAF9.toInt()
+        val defToolbar = if (palette.isDark) 0xFF131D22.toInt() else 0xFFFFFFFF.toInt()
+        val defAccent = 0xFF0D9488.toInt()
+
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = YueTheme.rounded(
                 palette.surface,
-                14f,
+                16f,
                 this@YueThemeStoreActivity,
                 if (isActive) palette.accent else palette.divider,
                 if (isActive) 1.4f else 0.8f
             )
             setPadding(
                 YueTheme.dp(this@YueThemeStoreActivity, 12f),
-                YueTheme.dp(this@YueThemeStoreActivity, 10f),
-                YueTheme.dp(this@YueThemeStoreActivity, 10f),
-                YueTheme.dp(this@YueThemeStoreActivity, 10f)
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 12f)
             )
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = YueTheme.dp(this@YueThemeStoreActivity, 8f)
+                bottomMargin = YueTheme.dp(this@YueThemeStoreActivity, 10f)
             }
             setOnClickListener {
-                YueThemeEngine.setActiveThemeId(this@YueThemeStoreActivity, item.id)
-                setResult(RESULT_OK)
-                YueToast.show(this@YueThemeStoreActivity, getString(R.string.theme_applied_toast, item.name))
-                recreate()
+                if (!isActive) {
+                    YueThemeEngine.resetToDefault(this@YueThemeStoreActivity)
+                    setResult(RESULT_OK)
+                    YueToast.show(this@YueThemeStoreActivity, getString(R.string.theme_applied_toast, getString(R.string.theme_default_tich_phong)))
+                    recreate()
+                }
             }
         }
-        card.addView(buildSwatchBadge(item.bgColor, item.surfaceColor, item.accentColor),
-            LinearLayout.LayoutParams(YueTheme.dp(this, 44f), YueTheme.dp(this, 44f)).apply {
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(
+            buildSwatchBadge(defBg, defToolbar, defAccent),
+            LinearLayout.LayoutParams(YueTheme.dp(this, 48f), YueTheme.dp(this, 48f)).apply {
                 marginEnd = YueTheme.dp(this@YueThemeStoreActivity, 12f)
-            })
+            }
+        )
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(YueTheme.text(this, getString(R.string.theme_default_tich_phong), 14.5f, palette.textPrimary, medium = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        titleRow.addView(ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(YueIcons.stroke(this@YueThemeStoreActivity, YueIcons.CHECK_CIRCLE, palette.accent, 14f))
+        }, LinearLayout.LayoutParams(YueTheme.dp(this, 18f), YueTheme.dp(this, 18f)).apply {
+            marginStart = YueTheme.dp(this@YueThemeStoreActivity, 4f)
+        })
+        col.addView(titleRow)
+        col.addView(YueTheme.text(this, YueThemeEngine.OFFICIAL_AUTHOR, 11.5f, palette.textSecondary).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        col.addView(YueTheme.text(this, getString(R.string.theme_default_tich_phong_desc), 12f, palette.textSecondary).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, YueTheme.dp(this@YueThemeStoreActivity, 2f), 0, 0)
+        })
+        topRow.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val actionBtn = YueTheme.text(
+            this,
+            getString(if (isActive) R.string.theme_active_badge else R.string.theme_apply),
+            12.5f,
+            if (isActive) palette.textSecondary else palette.accent,
+            medium = true
+        ).apply {
+            background = YueTheme.ripple(
+                this@YueThemeStoreActivity,
+                if (isActive) palette.pillBg else palette.accentSoft,
+                12f,
+                palette.isDark
+            )
+            setPadding(
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 8f),
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 8f)
+            )
+            setOnClickListener {
+                if (!isActive) {
+                    YueThemeEngine.resetToDefault(this@YueThemeStoreActivity)
+                    setResult(RESULT_OK)
+                    YueToast.show(this@YueThemeStoreActivity, getString(R.string.theme_applied_toast, getString(R.string.theme_default_tich_phong)))
+                    recreate()
+                }
+            }
+        }
+        topRow.addView(actionBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = YueTheme.dp(this@YueThemeStoreActivity, 8f)
+        })
+        card.addView(topRow)
+        return card
+    }
+
+    private fun buildInstalledCard(
+        item: YueThemeEngine.InstalledThemeMeta,
+        isActive: Boolean,
+        remoteMatch: RemoteTheme?
+    ): LinearLayout {
+        val hasUpdate = remoteMatch != null && remoteMatch.version.isNotEmpty() && remoteMatch.version != item.version
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = YueTheme.rounded(
+                palette.surface,
+                16f,
+                this@YueThemeStoreActivity,
+                if (isActive) palette.accent else palette.divider,
+                if (isActive) 1.4f else 0.8f
+            )
+            setPadding(
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 8f)
+            )
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = YueTheme.dp(this@YueThemeStoreActivity, 10f)
+            }
+            setOnClickListener {
+                if (remoteMatch != null) {
+                    openRemoteDetail(remoteMatch)
+                } else if (!isActive) {
+                    YueThemeEngine.setActiveThemeId(this@YueThemeStoreActivity, item.id)
+                    setResult(RESULT_OK)
+                    YueToast.show(this@YueThemeStoreActivity, getString(R.string.theme_applied_toast, item.name))
+                    recreate()
+                }
+            }
+        }
+
+        // Top row: swatch + title/author/version + primary action pill
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(
+            buildSwatchBadge(item.bgColor, item.surfaceColor, item.accentColor),
+            LinearLayout.LayoutParams(YueTheme.dp(this, 48f), YueTheme.dp(this, 48f)).apply {
+                marginEnd = YueTheme.dp(this@YueThemeStoreActivity, 12f)
+            }
+        )
 
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(YueTheme.text(this, item.name, 14.5f, palette.textPrimary, medium = true).apply {
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(YueTheme.text(this, item.name, 14.5f, palette.textPrimary, medium = true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
-        col.addView(YueTheme.text(this, "${item.author} • v${item.version}", 12f, palette.textSecondary).apply {
+        if (item.author == YueThemeEngine.OFFICIAL_AUTHOR) {
+            titleRow.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIcons.stroke(this@YueThemeStoreActivity, YueIcons.CHECK_CIRCLE, palette.accent, 14f))
+            }, LinearLayout.LayoutParams(YueTheme.dp(this, 18f), YueTheme.dp(this, 18f)).apply {
+                marginStart = YueTheme.dp(this@YueThemeStoreActivity, 4f)
+            })
+        }
+        col.addView(titleRow)
+        col.addView(YueTheme.text(this, "v${item.version} • ${item.author}", 12f, palette.textSecondary).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
-        card.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val actionLabel = when {
+            hasUpdate -> getString(R.string.theme_update)
+            isActive -> getString(R.string.theme_active_badge)
+            else -> getString(R.string.theme_apply)
+        }
+        val actionBtn = YueTheme.text(
+            this,
+            actionLabel,
+            12.5f,
+            if (isActive && !hasUpdate) palette.textSecondary else palette.accent,
+            medium = true
+        ).apply {
+            background = YueTheme.ripple(
+                this@YueThemeStoreActivity,
+                if (isActive && !hasUpdate) palette.pillBg else palette.accentSoft,
+                12f,
+                palette.isDark
+            )
+            setPadding(
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 8f),
+                YueTheme.dp(this@YueThemeStoreActivity, 12f),
+                YueTheme.dp(this@YueThemeStoreActivity, 8f)
+            )
+            setOnClickListener {
+                if (remoteMatch != null && hasUpdate) {
+                    installAndApplyRemote(remoteMatch, forceDownload = true)
+                } else if (!isActive) {
+                    YueThemeEngine.setActiveThemeId(this@YueThemeStoreActivity, item.id)
+                    setResult(RESULT_OK)
+                    YueToast.show(this@YueThemeStoreActivity, getString(R.string.theme_applied_toast, item.name))
+                    recreate()
+                }
+            }
+        }
+        topRow.addView(actionBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = YueTheme.dp(this@YueThemeStoreActivity, 8f)
+        })
+        card.addView(topRow)
+
+        // Spacer so bottom utility strip aligns evenly across 2-/3-column grid rows
+        card.addView(View(this), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // Bottom hairline + utility strip (metadata tag + Export .yth + Delete confirm)
+        card.addView(View(this).apply {
+            setBackgroundColor(palette.divider)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1).apply {
+                topMargin = YueTheme.dp(this@YueThemeStoreActivity, 10f)
+                bottomMargin = YueTheme.dp(this@YueThemeStoreActivity, 6f)
+            }
+        })
+
+        val utilityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tagRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tagText = when {
+            remoteMatch == null -> getString(R.string.theme_custom_badge)
+            item.honorLiquidGlass -> getString(R.string.theme_cat_frosted_glass)
+            else -> ""
+        }
+        if (tagText.isNotEmpty()) {
+            tagRow.addView(YueTheme.text(this, tagText, 11f, palette.textSecondary, medium = true).apply {
+                background = YueTheme.rounded(palette.pillBg, 8f, this@YueThemeStoreActivity)
+                setPadding(
+                    YueTheme.dp(this@YueThemeStoreActivity, 8f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 4f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 8f),
+                    YueTheme.dp(this@YueThemeStoreActivity, 4f)
+                )
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+        }
+        utilityRow.addView(tagRow, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         val exportBtn = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
@@ -495,21 +1012,59 @@ class YueThemeStoreActivity : Activity() {
             background = YueTheme.ripple(this@YueThemeStoreActivity, Color.TRANSPARENT, 16f, palette.isDark)
             setOnClickListener { exportThemeToDownloads(item.id, item.name) }
         }
-        card.addView(exportBtn, LinearLayout.LayoutParams(YueTheme.dp(this, 36f), YueTheme.dp(this, 36f)))
+        utilityRow.addView(exportBtn, LinearLayout.LayoutParams(YueTheme.dp(this, 34f), YueTheme.dp(this, 34f)))
 
         val delBtn = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
             contentDescription = getString(R.string.delete)
             setImageDrawable(YueIcons.stroke(this@YueThemeStoreActivity, YueIcons.TRASH, palette.danger, 17f))
             background = YueTheme.ripple(this@YueThemeStoreActivity, Color.TRANSPARENT, 16f, palette.isDark)
-            setOnClickListener {
+            setOnClickListener { confirmUninstallTheme(item) }
+        }
+        utilityRow.addView(delBtn, LinearLayout.LayoutParams(YueTheme.dp(this, 34f), YueTheme.dp(this, 34f)).apply {
+            marginStart = YueTheme.dp(this@YueThemeStoreActivity, 4f)
+        })
+        card.addView(utilityRow)
+        return card
+    }
+
+    private fun confirmUninstallTheme(item: YueThemeEngine.InstalledThemeMeta) {
+        YueDialogs.showConfirm(
+            ctx = this,
+            title = getString(R.string.delete),
+            message = getString(R.string.theme_delete_confirm, item.name),
+            positiveText = getString(R.string.delete),
+            negativeText = getString(R.string.cancel),
+            iconPath = YueIcons.TRASH,
+            danger = true,
+            palette = palette,
+            onPositive = {
                 YueThemeEngine.uninstall(this@YueThemeStoreActivity, item.id)
                 setResult(RESULT_OK)
                 recreate()
             }
-        }
-        card.addView(delBtn, LinearLayout.LayoutParams(YueTheme.dp(this, 36f), YueTheme.dp(this, 36f)))
-        return card
+        )
+    }
+
+    private fun openRemoteDetail(t: RemoteTheme) {
+        startActivityForResult(
+            YueThemeDetailActivity.createIntent(
+                ctx = this,
+                id = t.id,
+                name = t.name,
+                author = t.author,
+                version = t.version,
+                description = t.description,
+                isDark = t.isDark,
+                honorLiquidGlass = t.honorLiquidGlass,
+                bgColor = t.bgColor,
+                toolbarColor = t.toolbarColor,
+                accentColor = t.accentColor,
+                downloadUrl = t.downloadUrl,
+                payloadJson = t.payloadJson
+            ),
+            REQ_DETAIL
+        )
     }
 
     private fun buildRemoteCard(t: RemoteTheme, isActive: Boolean, isInstalled: Boolean): LinearLayout {
@@ -532,26 +1087,7 @@ class YueThemeStoreActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = YueTheme.dp(this@YueThemeStoreActivity, 10f)
             }
-            setOnClickListener {
-                startActivityForResult(
-                    YueThemeDetailActivity.createIntent(
-                        ctx = this@YueThemeStoreActivity,
-                        id = t.id,
-                        name = t.name,
-                        author = t.author,
-                        version = t.version,
-                        description = t.description,
-                        isDark = t.isDark,
-                        honorLiquidGlass = t.honorLiquidGlass,
-                        bgColor = t.bgColor,
-                        toolbarColor = t.toolbarColor,
-                        accentColor = t.accentColor,
-                        downloadUrl = t.downloadUrl,
-                        payloadJson = t.payloadJson
-                    ),
-                    REQ_DETAIL
-                )
-            }
+            setOnClickListener { openRemoteDetail(t) }
         }
 
         card.addView(buildSwatchBadge(t.bgColor, t.toolbarColor, t.accentColor),
@@ -577,10 +1113,20 @@ class YueThemeStoreActivity : Activity() {
             })
         }
         col.addView(titleRow)
-        col.addView(YueTheme.text(this, t.author, 11.5f, palette.textSecondary).apply {
+        val metaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        metaRow.addView(YueTheme.text(this, t.author, 11.5f, palette.textSecondary).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         })
+        if (isInstalled && !isActive) {
+            metaRow.addView(YueTheme.text(this, " • " + getString(R.string.theme_installed_badge), 11.5f, palette.accent, medium = true).apply {
+                maxLines = 1
+            })
+        }
+        col.addView(metaRow)
         if (t.description.isNotEmpty()) {
             col.addView(YueTheme.text(this, t.description, 12f, palette.textSecondary).apply {
                 maxLines = 2
@@ -618,6 +1164,7 @@ class YueThemeStoreActivity : Activity() {
                 YueTheme.dp(this@YueThemeStoreActivity, 8f)
             )
             setOnClickListener {
+                if (isActive && !hasUpdate) return@setOnClickListener
                 installAndApplyRemote(t, forceDownload = hasUpdate)
             }
         }
@@ -773,6 +1320,7 @@ class YueThemeStoreActivity : Activity() {
                     )
                     YueThemeEngine.installFromJsonText(this, json, id).onSuccess { skin ->
                         YueThemeEngine.setActiveThemeId(this, skin.id)
+                        activeTab = TAB_INSTALLED
                         setResult(RESULT_OK)
                         YueToast.show(this, getString(R.string.theme_applied_toast, skin.name))
                         recreate()
@@ -786,5 +1334,10 @@ class YueThemeStoreActivity : Activity() {
         private const val THEMES_API_URL = "https://yue-hub-worker.tichphong.workers.dev/themes.json"
         private const val REQ_PICK_YTH = 4101
         private const val REQ_DETAIL = 4102
+        private const val TAB_DISCOVER = 0
+        private const val TAB_INSTALLED = 1
+        private const val STATE_ACTIVE_TAB = "state_active_tab"
+        private const val STATE_FILTER_CAT = "state_filter_cat"
+        private const val STATE_SEARCH_QUERY = "state_search_query"
     }
 }

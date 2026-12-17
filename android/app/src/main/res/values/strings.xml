@@ -947,6 +947,15 @@
     <string name="theme_cat_frosted_glass">Frosted Glass</string>
     <string name="theme_honor_sdk_ready">Hardware frosted glass &amp; refraction supported on this device.</string>
     <string name="theme_honor_sdk_fallback">Standard translucent glass mode will be used on this device.</string>
+    <string name="theme_tab_discover">Discover</string>
+    <string name="theme_tab_installed">Installed (%1$d)</string>
+    <string name="theme_tab_installed_empty">Installed</string>
+    <string name="theme_installed_badge">Installed</string>
+    <string name="theme_custom_badge">Local .yth</string>
+    <string name="theme_delete_confirm">Remove theme \"%1$s\" from this device?</string>
+    <string name="theme_installed_empty_hint">Browse Discover to install themes or import a .yth package.</string>
+    <string name="theme_browse_discover">Explore Theme Store</string>
+    <string name="theme_updates_available">%1$d update(s) available</string>
 
     <!-- A Yue AI Assistant -->
     <string name="ai_ayue_title">A Yue</string>

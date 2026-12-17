@@ -42,13 +42,13 @@ import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.data.YueBackupManager
 import vn.tp.yue.core.YueNetBypass
 import vn.tp.yue.data.YuePrefsClient
-import vn.tp.yue.dns.YueSecureDnsActivity
+import vn.tp.yue.dns.YueSecureDnsPage
 import vn.tp.yue.downloads.YueDownloadsActivity
 import vn.tp.yue.ecosystem.YueDonatePage
 import vn.tp.yue.ecosystem.YueEcosystemPage
 import vn.tp.yue.ota.YueOtaUpdater
-import vn.tp.yue.shields.YueShieldsActivity
-import vn.tp.yue.userscripts.YueUserscriptsActivity
+import vn.tp.yue.shields.YueShieldsPage
+import vn.tp.yue.userscripts.YueUserscriptsPage
 import java.io.File
 import java.io.FileOutputStream
 import java.text.DateFormat
@@ -70,8 +70,11 @@ class YueSettingsActivity : Activity() {
         NEW_TAB,
         GESTURES,
         BROWSING,
+        EXTENSIONS,
         LANGUAGE,
         AI,
+        SHIELDS,
+        SECURE_DNS,
         PRIVACY,
         SITE_PERMISSIONS,
         MEDIA,
@@ -105,9 +108,11 @@ class YueSettingsActivity : Activity() {
     private lateinit var rootView: LinearLayout
     private lateinit var topBar: LinearLayout
     private lateinit var topTitleTv: TextView
+    private lateinit var topActionsRow: LinearLayout
     private lateinit var scrollView: ScrollView
     private lateinit var listCol: LinearLayout
     private var isTwoPaneWide: Boolean = false
+    private var lastScreenWidthDp: Int = 0
     private var leftRailContainer: LinearLayout? = null
     private var leftRailScroll: ScrollView? = null
     private var currentPage: Page = Page.ROOT
@@ -124,9 +129,15 @@ class YueSettingsActivity : Activity() {
         if (currentPage == entryPage) null
         else currentPage.parent?.takeUnless { isTwoPaneWide && it == Page.ROOT }
 
+    private fun detailPaneWidthDp(): Int =
+        YueTheme.screenWidthDp(this) - if (isTwoPaneWide) 257 else 0
+
     private fun hasSubPageBack(): Boolean = upPage() != null
     private var aiState = YueAiSettingsPage.State()
     private val ecoSessionState = YueEcosystemPage.SessionState()
+    private var shieldsPage: YueShieldsPage? = null
+    private var dnsPage: YueSecureDnsPage? = null
+    private var userscriptsPage: YueUserscriptsPage? = null
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pendingCloseOpenTabs = false
 
@@ -137,7 +148,13 @@ class YueSettingsActivity : Activity() {
         super.finish()
     }
 
+    override fun onPause() {
+        dnsPage?.onPause()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        dnsPage?.onPause()
         backReg?.release()
         uiScope.cancel()
         super.onDestroy()
@@ -179,6 +196,9 @@ class YueSettingsActivity : Activity() {
                 currentPage = Page.APPEARANCE
             }
             rebuildShell(newConfig.uiMode)
+        } else if (::listCol.isInitialized && isTwoPaneWide && newConfig.screenWidthDp != lastScreenWidthDp) {
+            lastScreenWidthDp = newConfig.screenWidthDp
+            renderCurrentPage(scrollToTop = false)
         }
     }
 
@@ -189,7 +209,11 @@ class YueSettingsActivity : Activity() {
             if (live != palette) {
                 rebuildShell()
             } else {
-                renderCurrentPage(scrollToTop = false)
+                when (currentPage) {
+                    Page.SECURE_DNS -> dnsPage?.onResume()
+                    Page.EXTENSIONS -> userscriptsPage?.reload()
+                    else -> renderCurrentPage(scrollToTop = false)
+                }
             }
         }
     }
@@ -280,9 +304,15 @@ class YueSettingsActivity : Activity() {
         }
         topBar.addView(backBtn)
         topBar.addView(topTitleTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        topActionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topBar.addView(topActionsRow)
         rootView.addView(topBar)
 
         isTwoPaneWide = YueTheme.isWideScreen(this)
+        lastScreenWidthDp = YueTheme.screenWidthDp(this)
         val topPad = if (isGlass) YueTheme.dp(this, 68f) else YueTheme.dp(this, 4f)
         listCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -363,6 +393,13 @@ class YueSettingsActivity : Activity() {
     }
 
     private fun renderCurrentPage(scrollToTop: Boolean) {
+        dnsPage?.onPause()
+        shieldsPage = null
+        dnsPage = null
+        userscriptsPage = null
+        if (::topActionsRow.isInitialized) {
+            topActionsRow.removeAllViews()
+        }
         if (isTwoPaneWide) {
             renderLeftRail()
         }
@@ -373,6 +410,7 @@ class YueSettingsActivity : Activity() {
             Page.NEW_TAB -> getString(R.string.settings_new_tab_page)
             Page.GESTURES -> getString(R.string.settings_gestures)
             Page.BROWSING -> getString(R.string.settings_browsing)
+            Page.EXTENSIONS -> getString(R.string.extensions_title)
             Page.LANGUAGE -> getString(R.string.language)
             Page.AI -> getString(R.string.ai_settings_title)
             Page.AI_ANSWERS -> getString(R.string.ai_page_answers)
@@ -381,6 +419,8 @@ class YueSettingsActivity : Activity() {
             Page.AI_ACCESS -> getString(R.string.ai_page_access)
             Page.AI_SERVICES -> getString(R.string.ai_page_services)
             Page.AI_SERVICE -> YueAiSettingsPage.serviceName(this, aiService)
+            Page.SHIELDS -> getString(R.string.shields)
+            Page.SECURE_DNS -> getString(R.string.secure_dns)
             Page.PRIVACY -> getString(R.string.settings_privacy)
             Page.SITE_PERMISSIONS -> getString(R.string.settings_site_permissions)
             Page.MEDIA -> getString(R.string.settings_media)
@@ -395,6 +435,24 @@ class YueSettingsActivity : Activity() {
             Page.NEW_TAB -> renderNewTabPage()
             Page.GESTURES -> renderGesturesPage()
             Page.BROWSING -> renderBrowsingPage()
+            Page.EXTENSIONS -> {
+                val p = YueUserscriptsPage(
+                    act = this,
+                    palette = palette,
+                    scope = uiScope,
+                    listCol = listCol,
+                    embeddedSearch = true,
+                    onChanged = {
+                        setResult(RESULT_OK)
+                        if (isTwoPaneWide) renderLeftRail()
+                    }
+                )
+                userscriptsPage = p
+                p.render()
+                for (btn in p.buildHeaderActions()) {
+                    topActionsRow.addView(btn)
+                }
+            }
             Page.LANGUAGE -> renderLanguagePage()
             Page.AI -> aiPages().hub()
             Page.AI_ANSWERS -> aiPages().answers()
@@ -403,6 +461,23 @@ class YueSettingsActivity : Activity() {
             Page.AI_ACCESS -> aiPages().access()
             Page.AI_SERVICES -> aiPages().services()
             Page.AI_SERVICE -> aiPages().service(aiService)
+            Page.SHIELDS -> {
+                val p = YueShieldsPage(this, palette, uiScope, listCol) {
+                    setResult(RESULT_OK)
+                    if (isTwoPaneWide) renderLeftRail()
+                }
+                shieldsPage = p
+                p.render()
+                topActionsRow.addView(p.buildHeaderAction())
+            }
+            Page.SECURE_DNS -> {
+                val p = YueSecureDnsPage(this, palette, listCol) {
+                    setResult(RESULT_OK)
+                    if (isTwoPaneWide) renderLeftRail()
+                }
+                dnsPage = p
+                p.render()
+            }
             Page.PRIVACY -> renderPrivacyPage()
             Page.SITE_PERMISSIONS -> renderSitePermissionsPage()
             Page.MEDIA -> renderMediaPage()
@@ -526,18 +601,12 @@ class YueSettingsActivity : Activity() {
         addRailItem(YueIcons.HOME, getString(R.string.settings_new_tab_page), Page.NEW_TAB)
         addRailItem(YueIcons.GESTURE, getString(R.string.settings_gestures), Page.GESTURES)
         addRailItem(YueIcons.SEARCH, getString(R.string.settings_browsing), Page.BROWSING)
-        addRailItem(YueIcons.CODE_SCRIPT, getString(R.string.extensions_title)) {
-            startActivity(Intent(this, YueUserscriptsActivity::class.java))
-        }
+        addRailItem(YueIcons.CODE_SCRIPT, getString(R.string.extensions_title), Page.EXTENSIONS)
         addRailItem(YueIcons.LANGUAGE, getString(R.string.language), Page.LANGUAGE)
 
         addRailHeader(getString(R.string.settings_sec_privacy))
-        addRailItem(YueIcons.SHIELD, getString(R.string.shields)) {
-            startActivity(Intent(this, YueShieldsActivity::class.java))
-        }
-        addRailItem(YueIcons.DNS, getString(R.string.secure_dns)) {
-            startActivity(Intent(this, YueSecureDnsActivity::class.java))
-        }
+        addRailItem(YueIcons.SHIELD, getString(R.string.shields), Page.SHIELDS)
+        addRailItem(YueIcons.DNS, getString(R.string.secure_dns), Page.SECURE_DNS)
         addRailItem(YueIcons.SLIDERS, getString(R.string.settings_site_permissions), Page.SITE_PERMISSIONS)
         addRailItem(YueIcons.LOCK, getString(R.string.settings_privacy), Page.PRIVACY)
 
@@ -604,7 +673,7 @@ class YueSettingsActivity : Activity() {
             YueIcons.CODE_SCRIPT,
             getString(R.string.extensions_title),
             if (activeExt > 0) "$activeExt ${getString(R.string.extensions_active_count)}" else getString(R.string.extensions_desc)
-        ) { startActivity(Intent(this, YueUserscriptsActivity::class.java)) })
+        ) { navigateTo(Page.EXTENSIONS) })
         appendToCard(basicsCard, buildNavRow(
             YueIcons.LANGUAGE,
             getString(R.string.language),
@@ -619,12 +688,12 @@ class YueSettingsActivity : Activity() {
             YueIcons.SHIELD,
             getString(R.string.shields),
             getString(R.string.shields_summary_blocked, blockedTotal)
-        ) { startActivity(Intent(this, YueShieldsActivity::class.java)) })
+        ) { navigateTo(Page.SHIELDS) })
         appendToCard(privacyCard, buildNavRow(
             YueIcons.DNS,
             getString(R.string.secure_dns),
             if (dnsOn) dnsProviderLabel() else getString(R.string.dns_off)
-        ) { startActivity(Intent(this, YueSecureDnsActivity::class.java)) })
+        ) { navigateTo(Page.SECURE_DNS) })
         val siteRuleCount = YuePrefsClient.loadAllSiteSettings(this).count { hasCustomSiteOverrides(it.setting) }
         appendToCard(privacyCard, buildNavRow(
             YueIcons.SLIDERS,
@@ -718,7 +787,7 @@ class YueSettingsActivity : Activity() {
         val curLayoutId = YuePrefsClient.getInt(this, YuePrefsClient.KEY_LAYOUT_PRESET, BrowserLayoutPreset.DEFAULT.id)
         val presets = BrowserLayoutPreset.entries
         val gap = YueTheme.dp(this, 10f)
-        val layoutCols = if (YueTheme.isWideScreen(this)) 3 else 2
+        val layoutCols = if (detailPaneWidthDp() >= 560) 3 else 2
         var i = 0
         while (i < presets.size) {
             val row = LinearLayout(this).apply {
@@ -788,7 +857,7 @@ class YueSettingsActivity : Activity() {
             YueTabSwitcherView.MODE_COMPACT_LIST to getString(R.string.tab_view_list)
         )
         var tIdx = 0
-        val tabCols = if (YueTheme.isWideScreen(this)) 4 else 2
+        val tabCols = if (detailPaneWidthDp() >= 580) 4 else 2
         while (tIdx < tabModeItems.size) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2631,6 +2700,9 @@ class YueSettingsActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (shieldsPage?.handleActivityResult(requestCode, resultCode, data) == true) return
+        if (dnsPage?.handleActivityResult(requestCode, resultCode, data) == true) return
+        if (userscriptsPage?.handleActivityResult(requestCode, resultCode, data) == true) return
         if (resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         when (requestCode) {

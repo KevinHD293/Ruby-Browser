@@ -1,5 +1,20 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.3`
+
+Tối ưu toàn diện giao diện màn hình lớn cho **máy gập** (`Honor Magic V5`, `Galaxy Z Fold`...) và **máy tính bảng Android (`>= 600dp` / `>= 960dp`)**, đồng thời tái thiết **Kho giao diện 2 tab thông minh (`Khám phá` | `Đã cài`)** giúp quản lý theme gọn gàng, không trùng lặp trên mọi kích thước màn hình.
+
+- **Giao diện màn hình lớn cho Máy gập & Máy tính bảng (`>= 600dp` / `>= 960dp`):**
+  - Khắc phục triệt để lỗi tràn/cắt chữ ở khung chi tiết bên phải trong **Cài đặt 2 khung** nhờ đo động chiều rộng thực tế của khung cuộn (`YueTheme.createScrollView`), thay cho chiều rộng toàn màn hình.
+  - Hợp nhất hoàn toàn **Khiên chặn quảng cáo**, **DNS bảo mật** và **Tiện ích mở rộng** vào khung chi tiết bên phải của **Cài đặt 2 khung** trên màn hình lớn (điện thoại `< 600dp` vẫn giữ nguyên giao diện 1 cột gọn nhẹ).
+  - Nâng cấp **Kho giao diện**, **Kho tiện ích mở rộng** và **Trình quản lý mật khẩu** sang lưới responsive tự động **1 cột** (điện thoại) / **2 cột** (`>= 600dp`) / **3 cột** (`>= 960dp`), tự động co giãn tức thì khi gập/mở máy hoặc xoay ngang/dọc.
+- **Kho giao diện 2 tab thông minh (`Khám phá` | `Đã cài`):**
+  - Tách riêng 2 tab **Khám phá** và **Đã cài (N)** để loại bỏ hoàn toàn tình trạng giao diện đã cài bị nhân đôi trên cùng một màn hình; đồng bộ trọn vẹn màu sắc và phong cách theo mọi giao diện (theme) đang áp dụng.
+  - Nâng cấp thẻ **Giao diện đang dùng** với ô xem trước bảng màu (`swatch`), nút quay về `YueUI Theme` nhanh, chip lọc cuộn ngang mượt (`Tất cả`, `Tịch Phong`, `Kính mờ`, `Tối`) và banner thông báo khi có bản cập nhật mới.
+  - Bổ sung tìm kiếm trực tiếp theo thời gian thực kèm nút xóa nhanh (`X`), ưu tiên hiển thị giao diện đang dùng và bản cập nhật trong tab **Đã cài**, kèm thao tác Xuất `.yth` và hộp thoại xác nhận an toàn trước khi gỡ bỏ.
+
+---
+
 ## `v1.1.2`
 
 Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào hệ sinh thái **Tịch Phong Thiên Sơn**, giao diện **Kính mờ (`Frosted Glass`)** đồng bộ hệ thống Theme `.yth`, cầu nối 2 chiều với **Tịch Phong Nhạc Quán** & **YOYO**, cùng cơ chế tự định vị và tri thức chuẩn xác. Duyệt web cũng yên tâm hơn: bấm play không còn bị nhảy trang, trang xác minh không bị script can thiệp, và mở được trang bị nhà mạng chặn.
