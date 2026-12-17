@@ -1,8 +1,8 @@
 # Nhật ký thay đổi — Yue Browser
 
-## `v1.1.2-demo` *(Bản thử nghiệm nội bộ — chưa phát hành)*
+## `v1.1.2`
 
-Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào hệ sinh thái **Tịch Phong Thiên Sơn**, giao diện **Kính mờ (`Frosted Glass`)** đồng bộ hệ thống Theme `.yth`, cầu nối 2 chiều với **Tịch Phong Nhạc Quán** & **YOYO**, cùng cơ chế tự định vị và tri thức chuẩn xác.
+Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào hệ sinh thái **Tịch Phong Thiên Sơn**, giao diện **Kính mờ (`Frosted Glass`)** đồng bộ hệ thống Theme `.yth`, cầu nối 2 chiều với **Tịch Phong Nhạc Quán** & **YOYO**, cùng cơ chế tự định vị và tri thức chuẩn xác. Duyệt web cũng yên tâm hơn: bấm play không còn bị nhảy trang, trang xác minh không bị script can thiệp, và mở được trang bị nhà mạng chặn.
 
 - **Giao diện A Yue Agent & Hệ thống Theme `.yth`:**
   - Cửa sổ nổi **Kính mờ (`Frosted Glass`)** đồng bộ trọn vẹn màu sắc, viền sáng rim và họa tiết `.yth` trên toàn bộ điểm mở (thanh công cụ, trang chủ, nút nổi trên trình duyệt và phím tắt màn hình chính `AYueLauncher`).
