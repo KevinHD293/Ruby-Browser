@@ -105,6 +105,8 @@ android {
             isIncludeAndroidResources = true
             all {
                 // Host build of the Rust core: `cargo build` in rust/yue-core.
+                // The desktop JDK silently resends a dropped POST; Android does not.
+                it.systemProperty("sun.net.http.retryPost", "false")
                 it.systemProperty("java.library.path", rootProject.file("../rust/yue-core/target/debug").absolutePath)
             }
         }

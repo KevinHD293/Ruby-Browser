@@ -9,12 +9,12 @@ Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào h�
   - Hiệu ứng mở/đóng mượt (`YueMotion`), cử chỉ kéo thanh tay cầm để ẩn xuống nhanh chóng, kèm vòng hào quang phản hồi theo giọng nói (`YueAssistantGlowView`).
 - **Trí tuệ Agent, Pool đa nhà cung cấp & Kỹ năng chuẩn xác:**
   - Pool AI miễn phí (`Gemini`, `Groq`, `Mistral`, `OpenRouter :free`, `NVIDIA`) tự nhớ hạn mức từng model, báo giờ có lại lượt và làm tiếp câu trả lời khi đổi nguồn, không chạy lại thao tác đã xong. `DeepSeek` có tính phí nên chỉ dùng khi được chọn.
-  - Chế độ `Auto` chọn theo câu hỏi: `gemini-3.5-flash-lite` cho câu thường, `gemini-4-hydrogen` cho lập trình, phân tích và lên kế hoạch.
-  - Luôn có sẵn công cụ tìm web, đọc trang, thời tiết và trí nhớ; hội thoại dài được tóm tắt tự động; câu trả lời bị cắt sẽ được viết tiếp.
+  - Chế độ `Auto` chọn theo câu hỏi: `gemini-3.5-flash-lite` cho câu thường, `gemini-4-hydrogen` cho lập trình, phân tích và lên kế hoạch. Model đang quá tải được bỏ qua sau vài giây và tạm nghỉ, câu hỏi chuyển ngay sang model khác.
+  - Luôn có sẵn công cụ tìm web, đọc trang, thời tiết và trí nhớ; tìm web có nguồn dự phòng Google News và Wikipedia khi DuckDuckGo chặn; hội thoại dài được tóm tắt tự động; câu trả lời bị cắt sẽ được viết tiếp.
   - Lưu lịch sử hội thoại, bộ nhớ dài hạn và **11 kỹ năng tích hợp sẵn** — bổ sung skill `yue_browser_expert` cùng cơ chế chặn `web_search` lạc đề để không bị nhầm lẫn thông tin với các dự án khác trùng tên.
   - Hợp nhất toàn bộ cài đặt A Yue vào **Cài đặt trình duyệt → A Yue AI**, thêm mục **"Cách A Yue gọi bạn"** đồng bộ vào lời chào Smart Brief theo buổi và xưng hô tự nhiên trong hội thoại.
 - **Smart Brief Thời tiết, Giọng nói & Cầu nối Hệ sinh thái:**
-  - Thẻ thời tiết minh họa vector với khả năng tự định vị đa nguồn (`Network`/`GPS`/`Fused`) kèm đổi tên khu vực tiếng Việt cho ROM nội địa không có GMS, nút làm mới vị trí trực tiếp và công cụ `get_current_location_weather`.
+  - Thẻ thời tiết minh họa vector với khả năng tự định vị đa nguồn (`Network`/`GPS`/`Fused`) kèm đổi tên khu vực tiếng Việt cho ROM nội địa không có GMS, nút làm mới vị trí trực tiếp và công cụ `get_current_location_weather` xem được mọi địa điểm, dự báo 7 ngày.
   - Hỗ trợ đọc giọng nói rảnh tay & đối thoại liên tục; cầu nối 2 chiều với **Tịch Phong Nhạc Quán** (Tri Âm tạo playlist, phát kho nhạc, Chiếu Âm, Tàng thư Drive/Telegram/Máy, chỉnh EQ, hẹn giờ tắt…) và cầu nối dịch tự động sang tiếng Trung giản thể cho trợ lý **YOYO** (Honor).
 
 ---

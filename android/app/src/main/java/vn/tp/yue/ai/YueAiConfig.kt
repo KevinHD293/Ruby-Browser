@@ -14,8 +14,8 @@ enum class AiProvider(
         id = "gemini",
         displayName = "Google Gemini",
         defaultBaseUrl = "https://generativelanguage.googleapis.com",
-        defaultFastModels = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash", "gemma-4-26b-a4b-it"),
-        defaultSmartModels = listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
+        defaultFastModels = listOf("gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemma-4-26b-a4b-it"),
+        defaultSmartModels = listOf("gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"),
         keyHelpUrl = "https://aistudio.google.com/apikey",
         hasFreeTierWithoutCard = true
     ),

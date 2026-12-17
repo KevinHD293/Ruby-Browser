@@ -108,6 +108,20 @@ object YueAiRouter {
     }
 
     /**
+     * How long to wait for the first streamed event before trying another model. Free strong models
+     * answer in about 2s when healthy but can queue for a minute under load.
+     */
+    fun firstEventTimeoutMs(route: AiRoute, effort: AiEffort, pinnedSmart: Boolean, promptChars: Int): Long {
+        val base = when {
+            route.provider == AiProvider.OPENROUTER || route.provider == AiProvider.NVIDIA -> 14_000L
+            effort == AiEffort.DEEP && pinnedSmart -> 18_000L
+            effort == AiEffort.DEEP && isLite(route.model) -> 12_000L
+            else -> 7_000L
+        }
+        return base + promptChars / 10_000 * 500L
+    }
+
+    /**
      * Newest messages first until the budget is used. The latest exchange keeps far more text than
      * older ones so "sửa đoạn trên" sees the whole passage.
      */
@@ -142,7 +156,11 @@ class AiRouteCursor(
 
     val attempts: Int get() = tried.size
 
-    fun next(): AiRoute? {
+    fun hasNext(): Boolean = pick() != null
+
+    fun next(): AiRoute? = pick()?.also { tried.add(it) }
+
+    private fun pick(): AiRoute? {
         if (tried.size >= TOTAL_ATTEMPTS) return null
         val open = routes.filter { it !in tried && blockedUntil(it) == 0L }
         val pick = open.firstOrNull { r ->
@@ -151,13 +169,11 @@ class AiRouteCursor(
         } ?: return null
         // Last try on the main service: jump to its high-quota lite model instead of another scarce one.
         val usedHere = tried.count { it.provider == pick.provider }
-        val chosen = if (pick.provider == primary && usedHere == PRIMARY_ATTEMPTS - 1 &&
+        return if (pick.provider == primary && usedHere == PRIMARY_ATTEMPTS - 1 &&
             tried.none { it.provider == primary && YueAiRouter.isLite(it.model) }
         ) {
             open.firstOrNull { it.provider == primary && YueAiRouter.isLite(it.model) } ?: pick
         } else pick
-        tried.add(chosen)
-        return chosen
     }
 
     /** Earliest time any route frees up; 0 when nothing is waiting on a limit. */

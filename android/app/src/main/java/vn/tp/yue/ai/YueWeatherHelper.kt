@@ -7,8 +7,10 @@ import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
+import org.json.JSONArray
 import org.json.JSONObject
 import vn.tp.yue.nativecore.YueNative
 import java.net.HttpURLConnection
@@ -337,6 +339,39 @@ object YueWeatherHelper {
             latitude = lat,
             longitude = lon
         )
+    }
+
+    /** Current conditions for a named place, or null when it cannot be found. */
+    fun weatherForPlace(place: String): WeatherBrief? {
+        val lang = if (Locale.getDefault().language.equals("vi", ignoreCase = true)) "vi" else "en"
+        val raw = httpGet("https://geocoding-api.open-meteo.com/v1/search?count=1&language=$lang&name=${Uri.encode(place)}") ?: return null
+        val hit = runCatching { JSONObject(raw).optJSONArray("results")?.optJSONObject(0) }.getOrNull() ?: return null
+        val label = listOf(hit.optString("name"), hit.optString("country")).filter { it.isNotBlank() }.joinToString(", ")
+        return fetchOpenMeteoForCoords(hit.optDouble("latitude"), hit.optDouble("longitude"), label, usedDeviceLocation = false)
+    }
+
+    /** Seven local days starting today: date, min/max, rain chance and condition. */
+    fun dailyForecast(lat: Double, lon: Double, isVi: Boolean): JSONArray? {
+        val raw = httpGet(
+            String.format(
+                Locale.US,
+                "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=7",
+                lat, lon
+            )
+        ) ?: return null
+        val d = runCatching { JSONObject(raw).optJSONObject("daily") }.getOrNull() ?: return null
+        val dates = d.optJSONArray("time") ?: return null
+        val out = JSONArray()
+        for (i in 0 until dates.length()) {
+            out.put(
+                JSONObject().put("date", dates.optString(i))
+                    .put("min_c", Math.round(d.optJSONArray("temperature_2m_min")?.optDouble(i, 0.0) ?: 0.0))
+                    .put("max_c", Math.round(d.optJSONArray("temperature_2m_max")?.optDouble(i, 0.0) ?: 0.0))
+                    .put("rain_pct", d.optJSONArray("precipitation_probability_max")?.optInt(i, 0) ?: 0)
+                    .put("condition", describeWmoLocalized(d.optJSONArray("weather_code")?.optInt(i, -1) ?: -1, isVi))
+            )
+        }
+        return out
     }
 
     private fun fetchFromWttr(): WeatherBrief? {

@@ -25,6 +25,7 @@ import java.net.URL
 import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * A Yue agent client.
@@ -39,6 +40,7 @@ object YueAiClient {
     private const val MAX_AGENT_STEPS = 5
     private const val MAX_CONTINUATIONS = 2
     private const val SHORT_WAIT_MS = 10_000L
+    private const val IMAGE_UPLOAD_GRACE_MS = 8_000L
     private const val CONTINUE_PROMPT =
         "Câu trả lời của bạn vừa bị ngắt giữa chừng. Viết tiếp ngay từ chỗ dừng, không lặp lại phần đã viết, không mở đầu lại."
 
@@ -62,6 +64,9 @@ object YueAiClient {
 
     private class HttpFailure(val code: Int, val headers: Map<String, String>, val body: String) :
         IOException("HTTP $code")
+
+    /** The model accepted the request but produced nothing within its first-event deadline. */
+    private class SlowStart : IOException("No reply in time")
 
     private sealed class Turn {
         class Text(val fromUser: Boolean, val text: String, val imageBase64: String? = null) : Turn()
@@ -90,7 +95,8 @@ object YueAiClient {
         val storedSummary: String,
         val history: List<AiMessage>,
         val hasImage: Boolean,
-        val callbacks: StreamCallbacks
+        val callbacks: StreamCallbacks,
+        val mustSaveMemory: Boolean = false
     ) {
         val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
         val ledger = YueAiQuota.ledger(ctx)
@@ -126,7 +132,8 @@ object YueAiClient {
             tier, prompt, previousUser, hasImage, systemPrompt.contains("<untrusted_screen_context>")
         )
         val run = TurnRun(
-            ctx, effort, tier == AiModelTier.SMART, systemPrompt, storedSummary, history, hasImage, callbacks
+            ctx, effort, tier == AiModelTier.SMART, systemPrompt, storedSummary, history, hasImage, callbacks,
+            mustSaveMemory = enableTools && YueAgentTools.mustSaveMemory(prompt)
         )
         run.turns.add(Turn.Text(fromUser = true, text = prompt, imageBase64 = imageBase64))
 
@@ -201,7 +208,12 @@ object YueAiClient {
         var waited = false
         while (true) {
             val routes = planRoutes(run, tools)
-            val cursor = AiRouteCursor(routes) { run.ledger.blockedUntil(it.provider, it.key, it.model) }
+            // When every route is closed, a merely busy one is still worth a try; spent limits are not.
+            val allClosed = routes.all { run.ledger.blockedUntil(it.provider, it.key, it.model) > 0L }
+            val cursor = AiRouteCursor(routes) {
+                if (allClosed && run.ledger.blockKind(it.provider, it.key, it.model) == AiBlockKind.BUSY) 0L
+                else run.ledger.blockedUntil(it.provider, it.key, it.model)
+            }
             var lastError: AiException? = null
             var offlineOnly = true
 
@@ -220,7 +232,7 @@ object YueAiClient {
                 )
                 val emittedBefore = run.emitted.length
                 try {
-                    val out = executeRoute(run, route, tools, allowCalls)
+                    val out = executeRoute(run, route, tools, allowCalls, hasFallback = cursor.hasNext())
                     if (out.calls.isNotEmpty() || out.text.isNotBlank()) return out
                     offlineOnly = false
                     lastError = AiException(502, "EMPTY_REPLY ${out.finish}")
@@ -233,10 +245,7 @@ object YueAiClient {
                     currentCoroutineContext().ensureActive()
                     if (e !is UnknownHostException) {
                         offlineOnly = false
-                        run.ledger.apply(
-                            route.provider, route.key, route.model,
-                            AiBlock(AiBlockScope.SLOT, AiBlockKind.BUSY, System.currentTimeMillis() + 45_000L)
-                        )
+                        run.ledger.markBusy(route.provider, route.key, route.model, slow = e is SlowStart)
                     }
                     lastError = AiException(504, e.message ?: "Network timeout")
                     Log.w(TAG, "route ${route.provider.id}/${route.model} io=${e.javaClass.simpleName}")
@@ -264,7 +273,10 @@ object YueAiClient {
     /** Stores what a failed response says about quota or the key, and returns the error to surface. */
     private fun recordFailure(ledger: AiQuotaLedger, route: AiRoute, e: HttpFailure): AiException {
         val block = AiQuotaLedger.classify(route.provider, e.code, e.headers, e.body, System.currentTimeMillis())
-        if (block != null) ledger.apply(route.provider, route.key, route.model, block)
+        if (block != null) {
+            if (e.code >= 500) ledger.markBusy(route.provider, route.key, route.model, slow = false)
+            else ledger.apply(route.provider, route.key, route.model, block)
+        }
         if (block?.kind == AiBlockKind.BAD_KEY) return AiException(401, "BAD_KEY")
         return AiException(e.code, "${route.model} (${e.code}): ${e.body.take(180)}")
     }
@@ -318,7 +330,8 @@ object YueAiClient {
         run: TurnRun,
         route: AiRoute,
         tools: Set<YueAgentTools.ToolGroup>,
-        allowCalls: Boolean
+        allowCalls: Boolean,
+        hasFallback: Boolean
     ): StepOutput {
         val id = "${route.provider.id}/${route.model}"
         while (true) {
@@ -328,7 +341,7 @@ object YueAiClient {
             val body = if (isGemini) geminiBody(run, route, tools, nativeTools, allowCalls, useThinking)
             else openAiBody(run, route, tools, nativeTools, allowCalls, useThinking)
             try {
-                return streamOnce(run, route, body)
+                return streamOnce(run, route, body, hasFallback)
             } catch (e: HttpFailure) {
                 val rejected = e.code == 400 || e.code == 422
                 when {
@@ -343,7 +356,7 @@ object YueAiClient {
     private val REASONING_REJECTED_RE = Regex("(?i)(thinking|reasoning)")
     private val TOOLS_REJECTED_RE = Regex("(?i)(tool|function)")
 
-    private suspend fun streamOnce(run: TurnRun, route: AiRoute, body: JSONObject): StepOutput {
+    private suspend fun streamOnce(run: TurnRun, route: AiRoute, body: JSONObject, hasFallback: Boolean): StepOutput {
         val isGemini = route.provider == AiProvider.GEMINI
         val url = if (isGemini) "${baseUrlOf(route.provider)}/v1beta/models/${route.model}:streamGenerateContent?alt=sse"
         else openAiEndpoint(run.ctx, route.provider)
@@ -355,7 +368,11 @@ object YueAiClient {
         var geminiIndex = 0
 
         run.ledger.recordRequest(route.provider, route.key, route.model)
-        val headers = postSse(url, route, body, YueAiRouter.readTimeoutMs(run.effort)) { json ->
+        // With nothing left to switch to, a slow answer beats none, so only the socket timeout applies.
+        val firstEventMs = if (!hasFallback) 0L else YueAiRouter.firstEventTimeoutMs(
+            route, run.effort, run.pinnedSmart, run.systemPrompt.length + run.turns.sumOf { turnChars(it) }
+        ) + if (run.hasImage) IMAGE_UPLOAD_GRACE_MS else 0L
+        val headers = postSse(url, route, body, YueAiRouter.readTimeoutMs(run.effort), firstEventMs) { json ->
             if (json == "[DONE]") {
                 if (finish.isEmpty()) finish = "stop"
                 return@postSse
@@ -408,10 +425,20 @@ object YueAiClient {
         route: AiRoute,
         body: JSONObject,
         readTimeoutMs: Int,
+        firstEventMs: Long,
         onEvent: suspend (String) -> Unit
     ): Map<String, String> = coroutineScope {
         val conn = openPost(url, route, readTimeoutMs, "application/json; charset=utf-8")
         var done = false
+        val started = AtomicBoolean(false)
+        val gaveUp = AtomicBoolean(false)
+        val deadline = if (firstEventMs <= 0L) null else launch(Dispatchers.Default) {
+            delay(firstEventMs)
+            if (started.compareAndSet(false, true)) {
+                gaveUp.set(true)
+                conn.disconnect()
+            }
+        }
         val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
@@ -435,12 +462,20 @@ object YueAiClient {
                     val line = reader.readLine() ?: break
                     if (!line.startsWith("data:")) continue
                     val json = line.substring(5).trim()
-                    if (json.isNotEmpty()) onEvent(json)
+                    if (json.isEmpty()) continue
+                    if (!started.getAndSet(true)) deadline?.cancel()
+                    if (gaveUp.get()) throw SlowStart()
+                    onEvent(json)
                 }
             }
+            if (gaveUp.get()) throw SlowStart()
             done = true
             headers
+        } catch (e: IOException) {
+            // Closing the socket surfaces as a generic I/O error; report the real reason.
+            throw if (gaveUp.get() && e !is HttpFailure) SlowStart() else e
         } finally {
+            deadline?.cancel()
             watcher.cancel()
         }
     }
@@ -582,7 +617,13 @@ object YueAiClient {
         if (!isGemma) body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(text(system))))
         if (nativeTools) {
             body.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", YueAgentTools.geminiFunctionDeclarations(tools))))
-            if (!allowCalls) body.put("toolConfig", JSONObject().put("functionCallingConfig", JSONObject().put("mode", "NONE")))
+            val mode = when {
+                !allowCalls -> JSONObject().put("mode", "NONE")
+                run.mustSaveMemory && run.turns.none { it is Turn.Tools } ->
+                    JSONObject().put("mode", "ANY").put("allowedFunctionNames", JSONArray().put("save_memory"))
+                else -> null
+            }
+            if (mode != null) body.put("toolConfig", JSONObject().put("functionCallingConfig", mode))
         }
         return body
     }
@@ -769,7 +810,7 @@ object YueAiClient {
         val run = TurnRun(ctx, AiEffort.QUICK, false, "Reply OK", "", emptyList(), false, StreamCallbacks(onDelta = {}))
         run.turns.add(Turn.Text(fromUser = true, text = "OK"))
         try {
-            executeRoute(run, route, emptySet(), allowCalls = false)
+            executeRoute(run, route, emptySet(), allowCalls = false, hasFallback = false)
         } catch (e: HttpFailure) {
             throw recordFailure(run.ledger, route, e)
         }

@@ -22,6 +22,7 @@ class AiQuotaLedger(private val now: () -> Long = System::currentTimeMillis) {
     private val blocks = HashMap<String, Pair<Long, AiBlockKind>>()
     private val usage = HashMap<String, Usage>()
     private val limits = HashMap<String, Int>()
+    private val strikes = HashMap<String, Int>()
 
     private fun keyTag(provider: AiProvider, key: String) = "${provider.id}:${hash(key)}"
     private fun slotId(provider: AiProvider, key: String, model: String) = "${keyTag(provider, key)}|$model"
@@ -52,6 +53,19 @@ class AiQuotaLedger(private val now: () -> Long = System::currentTimeMillis) {
         if (block.dailyLimit > 0) limits[slotId(provider, key, model)] = block.dailyLimit
     }
 
+    /**
+     * Rests an overloaded or slow model. Repeat offenders rest longer so one question pays for the
+     * discovery, not every question; lite models are the safety net and always come back quickly.
+     */
+    @Synchronized
+    fun markBusy(provider: AiProvider, key: String, model: String, slow: Boolean) {
+        val id = slotId(provider, key, model)
+        val n = (strikes[id] ?: 0) + if (slow) 3 else 1
+        strikes[id] = n
+        val rest = if (YueAiRouter.isLite(model)) BUSY_STEPS[0] else BUSY_STEPS[(n - 1).coerceAtMost(BUSY_STEPS.lastIndex)]
+        blocks[id] = (now() + rest) to AiBlockKind.BUSY
+    }
+
     /** A re-saved key gets a fresh try instead of inheriting an old "bad key" verdict; real limits stay. */
     @Synchronized
     fun clearBadKey(provider: AiProvider, key: String) {
@@ -70,6 +84,7 @@ class AiQuotaLedger(private val now: () -> Long = System::currentTimeMillis) {
         current(provider, id).tokens += tokens
         if (dailyLimit > 0) limits[id] = dailyLimit
         blocks.remove(id)
+        strikes.remove(id)
     }
 
     @Synchronized
@@ -138,6 +153,7 @@ class AiQuotaLedger(private val now: () -> Long = System::currentTimeMillis) {
     companion object {
         private const val MINUTE = 60_000L
         private const val DAY = 24 * 60 * MINUTE
+        private val BUSY_STEPS = longArrayOf(45_000L, 3 * MINUTE, 10 * MINUTE, 30 * MINUTE)
 
         private val DAILY_RE = Regex("(?i)(per[\\s_-]?day|\\bTPD\\b|\\bRPD\\b|daily)")
         private val RETRY_DELAY_RE = Regex("\"retryDelay\"\\s*:\\s*\"([0-9.]+)s\"")
