@@ -484,15 +484,27 @@ object YueTheme {
     }
 
     fun createScrollView(ctx: Context, content: View? = null, maxWidthDp: Float = 0f): ScrollView {
-        return ScrollView(ctx).apply {
+        val maxPx = if (maxWidthDp > 0f) dp(ctx, maxWidthDp) else 0
+        return object : ScrollView(ctx) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                if (maxPx > 0 && childCount > 0 && View.MeasureSpec.getMode(widthMeasureSpec) != View.MeasureSpec.UNSPECIFIED) {
+                    val availW = (View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+                    val targetW = if (availW > maxPx) maxPx else android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    val lp = getChildAt(0).layoutParams
+                    if (lp != null && lp.width != targetW) {
+                        lp.width = targetW
+                    }
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             if (content != null) {
-                val w = if (maxWidthDp > 0f) responsiveWidthPx(ctx, maxWidthDp) else android.view.ViewGroup.LayoutParams.MATCH_PARENT
                 addView(
                     content,
                     android.widget.FrameLayout.LayoutParams(
-                        w,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.CENTER_HORIZONTAL
                     )

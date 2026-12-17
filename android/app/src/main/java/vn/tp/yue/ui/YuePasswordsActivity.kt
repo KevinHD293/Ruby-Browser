@@ -99,7 +99,7 @@ class YuePasswordsActivity : Activity() {
             val hPad = YueTheme.dp(this@YuePasswordsActivity, 16f)
             setPadding(hPad, YueTheme.dp(this@YuePasswordsActivity, 4f), hPad, YueTheme.dp(this@YuePasswordsActivity, 24f))
         }
-        rootCol.addView(YueTheme.createScrollView(this, listCol, maxWidthDp = 680f), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        rootCol.addView(YueTheme.createScrollView(this, listCol, maxWidthDp = 960f), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(rootCol)
         reloadList()
     }
@@ -117,7 +117,11 @@ class YuePasswordsActivity : Activity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         val live = YueTheme.resolve(this, false, newConfig.uiMode)
-        if (live != palette) recreate()
+        if (live != palette) {
+            recreate()
+            return
+        }
+        reloadList()
     }
 
     override fun onPause() {
@@ -732,6 +736,7 @@ class YuePasswordsActivity : Activity() {
             return
         }
 
+        val cards = ArrayList<View>(filtered.size)
         for (item in filtered) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -755,9 +760,41 @@ class YuePasswordsActivity : Activity() {
             })
             card.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             card.addView(YueIcons.iconView(this, YueIcons.CHEVRON_RIGHT, palette.textSecondary, 16f, 24f))
-            container.addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = YueTheme.dp(this@YuePasswordsActivity, 8f)
-            })
+            cards.add(card)
+        }
+        val cols = if (YueTheme.isWideScreen(this)) 2 else 1
+        val gap = YueTheme.dp(this, 10f)
+        if (cols <= 1) {
+            for (c in cards) {
+                container.addView(c, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = YueTheme.dp(this@YuePasswordsActivity, 8f)
+                })
+            }
+        } else {
+            var idx = 0
+            while (idx < cards.size) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = gap
+                    }
+                }
+                for (c in 0 until cols) {
+                    if (idx + c < cards.size) {
+                        row.addView(cards[idx + c], LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                            if (c > 0) marginStart = gap / 2
+                            if (c < cols - 1) marginEnd = gap / 2
+                        })
+                    } else {
+                        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                            if (c > 0) marginStart = gap / 2
+                            if (c < cols - 1) marginEnd = gap / 2
+                        })
+                    }
+                }
+                container.addView(row)
+                idx += cols
+            }
         }
     }
 

@@ -66,7 +66,7 @@ Yue tích hợp sẵn trình cập nhật OTA ([`YueOtaUpdater.kt`](android/app/
 
 ```text
 yue-browser/
-├── VERSION                          # Phiên bản đồng bộ toàn dự án (ví dụ: 1.1.2 -> 10102)
+├── VERSION                          # Phiên bản đồng bộ toàn dự án (ví dụ: 1.1.3 -> 10103)
 ├── .github/workflows/android.yml    # CI chạy tay: build Rust + Gradle + 10-Gate, xuất APK dạng artifact
 ├── scripts/
 │   ├── generate_launcher_icons.py   # Sinh bộ icon Nguyệt Quỹ cho 5 mật độ + Adaptive Monochrome
@@ -135,7 +135,7 @@ python3 -B scripts/verify_yue_apk.py
 
 ### Phát hành phiên bản mới (Build trực tiếp trên máy & Upload GitHub Release)
 
-1. Cập nhật số phiên bản trong tệp `VERSION` (ví dụ `1.1.2`) rồi build + kiểm định + đóng gói thư mục `dist/`:
+1. Cập nhật số phiên bản trong tệp `VERSION` (ví dụ `1.1.3`) rồi build + kiểm định + đóng gói thư mục `dist/`:
    ```bash
    cd android && JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./gradlew assembleRelease --no-daemon
    cd .. && python3 -B scripts/verify_yue_apk.py
@@ -144,11 +144,11 @@ python3 -B scripts/verify_yue_apk.py
    cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/Yue-${VER}-arm64-v8a.apk"
    (cd dist && sha256sum "Yue-${VER}-arm64-v8a.apk" > SHA256SUMS.txt)
    ```
-2. Commit thay đổi và đẩy tag `v1.1.2` lên GitHub:
+2. Commit thay đổi và đẩy tag `v1.1.3` lên GitHub:
    ```bash
    git add -A
-   git commit -m "Release v1.1.2"
-   git tag -a v1.1.2 -m "Release v1.1.2"
+   git commit -m "Release v1.1.3"
+   git tag -a v1.1.3 -m "Release v1.1.3"
    git push origin main --tags
    ```
 3. Mở trang **Releases** trên GitHub cho tag vừa tạo và đính kèm 2 tệp `dist/Yue-<VER>-arm64-v8a.apk` và `dist/SHA256SUMS.txt` để người dùng Yue nhận OTA trực tiếp trong ứng dụng.

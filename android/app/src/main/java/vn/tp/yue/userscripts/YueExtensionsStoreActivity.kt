@@ -73,6 +73,7 @@ class YueExtensionsStoreActivity : Activity() {
     private var isFetchingCatalog: Boolean = false
     private var lastLoadedWasRemote: Boolean = false
     private var catalogJob: Job? = null
+    private var lastScreenWidthDp: Int = 0
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(YueLocaleHelper.wrap(newBase))
@@ -81,6 +82,7 @@ class YueExtensionsStoreActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         palette = YueTheme.resolve(this, false)
+        lastScreenWidthDp = YueTheme.screenWidthDp(this)
         YueTheme.applySystemBars(this, palette)
 
         rootCol = LinearLayout(this).apply {
@@ -153,7 +155,7 @@ class YueExtensionsStoreActivity : Activity() {
             val hPad = YueTheme.dp(this@YueExtensionsStoreActivity, 16f)
             setPadding(hPad, YueTheme.dp(this@YueExtensionsStoreActivity, 4f), hPad, YueTheme.dp(this@YueExtensionsStoreActivity, 24f))
         }
-        rootCol.addView(YueTheme.createScrollView(this, discoverListCol, maxWidthDp = 680f), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        rootCol.addView(YueTheme.createScrollView(this, discoverListCol, maxWidthDp = 1040f), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         setContentView(rootCol)
         loadCatalog(forceRefresh = false, remoteQuery = "")
@@ -278,6 +280,7 @@ class YueExtensionsStoreActivity : Activity() {
         val installed = YuePrefsClient.loadUserscripts(this)
         val installedUrls = installed.map { UserscriptAssetStore.normalizeScriptUrl(it.sourceUrl) }.filter { it.isNotEmpty() }.toSet()
         val installedNames = installed.map { it.name.lowercase(Locale.ROOT) }.toSet()
+        val cards = ArrayList<View>(filtered.size)
 
         for (item in filtered) {
             val normItemCode = UserscriptAssetStore.normalizeScriptUrl(item.codeUrl)
@@ -364,9 +367,48 @@ class YueExtensionsStoreActivity : Activity() {
                     setPadding(0, YueTheme.dp(this@YueExtensionsStoreActivity, 4f), 0, 0)
                 })
             }
-            discoverListCol.addView(card, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = YueTheme.dp(this@YueExtensionsStoreActivity, 10f) })
+            cards.add(card)
+        }
+        val cols = when {
+            YueTheme.screenWidthDp(this) >= 960 -> 3
+            YueTheme.isWideScreen(this) -> 2
+            else -> 1
+        }
+        if (cols <= 1) {
+            val gap = YueTheme.dp(this, 10f)
+            for (c in cards) {
+                discoverListCol.addView(c, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = gap })
+            }
+        } else {
+            val gap = YueTheme.dp(this, 10f)
+            var idx = 0
+            while (idx < cards.size) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = gap }
+                }
+                for (colIdx in 0 until cols) {
+                    if (idx + colIdx < cards.size) {
+                        row.addView(cards[idx + colIdx], LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                            if (colIdx > 0) marginStart = gap / 2
+                            if (colIdx < cols - 1) marginEnd = gap / 2
+                        })
+                    } else {
+                        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                            if (colIdx > 0) marginStart = gap / 2
+                            if (colIdx < cols - 1) marginEnd = gap / 2
+                        })
+                    }
+                }
+                discoverListCol.addView(row)
+                idx += cols
+            }
         }
     }
 
@@ -656,7 +698,14 @@ class YueExtensionsStoreActivity : Activity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         val live = YueTheme.resolve(this, false, newConfig.uiMode)
-        if (live != palette) recreate()
+        if (live != palette) {
+            recreate()
+            return
+        }
+        if (newConfig.screenWidthDp != lastScreenWidthDp) {
+            lastScreenWidthDp = newConfig.screenWidthDp
+            renderDiscoverList()
+        }
     }
 
     override fun onDestroy() {
