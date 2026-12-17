@@ -28,6 +28,14 @@ object YueMotion {
     /** Material 3 standard: settling back. */
     val STANDARD = PathInterpolator(0.2f, 0f, 0f, 1f)
 
+    /** Damped spring with one soft overshoot: the A Yue sheet landing. Ends at rest when t = 1. */
+    val SPRING = android.animation.TimeInterpolator { t ->
+        if (t >= 1f) 1f else {
+            val x = t.toDouble()
+            (1.0 - Math.exp(-7.2 * x) * (Math.cos(6.4 * x) + 1.125 * Math.sin(6.4 * x))).toFloat()
+        }
+    }
+
     const val ENTER_MS = 360L
     const val EXIT_MS = 220L
 
