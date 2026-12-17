@@ -369,6 +369,8 @@ object YueEdgeTts {
         }
     }
 
+    @Volatile var nativeListener: ((uid: String, state: String, data: String) -> Unit)? = null
+
     private fun dispatch(ref: WeakReference<WebView>, uid: String, state: String, data: String) {
         val qId = JSONObject.quote(uid)
         val qState = JSONObject.quote(state)
@@ -378,6 +380,7 @@ object YueEdgeTts {
                 "if(window.__yueGmRuntime && window.__yueGmRuntime.onTtsEvent)window.__yueGmRuntime.onTtsEvent($qId,$qState,$qData);",
                 null
             )
+            nativeListener?.invoke(uid, state, data)
             if (state == "done" || state == "error") {
                 if (current == null) YueTtsController.releaseFocusIfIdle()
             }

@@ -37,6 +37,7 @@ class YueToolbarHost(
         fun onOmniboxClicked()
         fun onSecurityBadgeClicked()
         fun onPipChipClicked()
+        fun onAiClicked() {}
         fun onReloadOrStopClicked()
         fun onTabSwitcherClicked()
         fun onTabSwitcherLongClicked()
@@ -437,6 +438,15 @@ class YueToolbarHost(
             visibility = View.GONE
             setOnClickListener { callbacks.onPipChipClicked() }
         }
+        val starTint = if (palette.isDark) Color.WHITE else palette.accent
+        val aiBtn = ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(YueIcons.ayueEmblem(ctx, palette.accent, starTint, 17f))
+            background = YueTheme.ripple(ctx, Color.TRANSPARENT, 14f, palette.isDark)
+            contentDescription = ctx.getString(R.string.ai_ayue_title)
+            layoutParams = LinearLayout.LayoutParams(YueTheme.dp(ctx, 28f), YueTheme.dp(ctx, 28f))
+            setOnClickListener { callbacks.onAiClicked() }
+        }
         reloadBtn = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageDrawable(YueIcons.stroke(ctx, YueIcons.RELOAD, palette.textSecondary, 16f))
@@ -450,6 +460,7 @@ class YueToolbarHost(
         pill.addView(pipChipBtn, LinearLayout.LayoutParams(YueTheme.dp(ctx, 28f), YueTheme.dp(ctx, 26f)).apply {
             marginEnd = YueTheme.dp(ctx, 4f)
         })
+        pill.addView(aiBtn)
         pill.addView(reloadBtn)
         return if (skin?.honorLiquidGlass == true) {
             HonorLiquidGlassCompat.wrapWithVisualEffectLayout(ctx, pill, radius, palette.isDark)

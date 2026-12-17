@@ -1,0 +1,245 @@
+package vn.tp.yue.ai
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.provider.Settings
+import vn.tp.yue.nativecore.YueNative
+
+/**
+ * Stores user-supplied AI configuration and API keys strictly in app-private storage,
+ * sealed natively with Rust ring::aead. Zero API keys are bundled or provided by Yue.
+ */
+object YueAiKeyStore {
+    private const val PREF_NAME = "yue_ai_prefs"
+
+    private const val K_PROVIDER = "ai_provider"
+    private const val K_TIER = "ai_tier"
+    private const val K_PERSONA = "ai_persona"
+    private const val K_USER_CALL_NAME = "user_call_name"
+    private const val K_CUSTOM_PROMPT = "ai_custom_prompt"
+    private const val K_CUSTOM_URL = "ai_custom_base_url"
+    private const val K_CUSTOM_MODEL = "ai_custom_model"
+    private const val K_SEARCH_GROUNDING = "ai_search_grounding"
+    private const val K_AUTO_VOICE_REPLY = "ai_auto_voice_reply"
+    private const val K_ALWAYS_SPEAK_TEXT = "ai_always_speak_text"
+    private const val K_CONTINUOUS_VOICE = "ai_continuous_voice_v2"
+    private const val K_VOICE_ENGINE = "ai_voice_engine"
+    private const val K_FLOATING_OVERLAY = "ai_floating_overlay"
+    private const val K_BROWSER_FAB = "ai_browser_fab"
+    private const val K_BROWSER_FAB_RIGHT = "ai_browser_fab_right"
+    private const val K_BROWSER_FAB_Y_RATIO = "ai_browser_fab_y_ratio"
+    private const val K_CROSS_FAILOVER = "ai_cross_failover"
+    private const val K_MANIFEST_JSON = "ai_manifest_json_v4"
+    private const val K_MANIFEST_TS = "ai_manifest_ts_v4"
+    private const val K_MANIFEST_VCODE = "ai_manifest_vcode"
+
+    private fun prefs(ctx: Context): SharedPreferences =
+        ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    private fun keyStorageKey(provider: AiProvider): String = "ai_keys_${provider.id}"
+
+    private fun installSalt(ctx: Context): String {
+        val aid = runCatching {
+            Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull() ?: "yue"
+        return "${ctx.packageName}:$aid"
+    }
+
+    fun getProvider(ctx: Context): AiProvider =
+        AiProvider.fromId(prefs(ctx).getString(K_PROVIDER, AiProvider.GEMINI.id))
+
+    fun setProvider(ctx: Context, provider: AiProvider) {
+        prefs(ctx).edit().putString(K_PROVIDER, provider.id).apply()
+    }
+
+    fun getRawKeys(ctx: Context, provider: AiProvider = getProvider(ctx)): String {
+        val stored = prefs(ctx).getString(keyStorageKey(provider), "") ?: ""
+        if (stored.isBlank()) return ""
+        return if (stored.startsWith("v1:") && YueNative.ensureLoaded()) {
+            YueNative.nativeAiUnsealSecret(stored, installSalt(ctx))
+        } else {
+            stored
+        }
+    }
+
+    fun setRawKeys(ctx: Context, provider: AiProvider, rawKeys: String) {
+        val clean = rawKeys.trim()
+        val toStore = if (clean.isNotEmpty() && YueNative.ensureLoaded()) {
+            YueNative.nativeAiSealSecret(clean, installSalt(ctx)).ifBlank { clean }
+        } else {
+            clean
+        }
+        prefs(ctx).edit().putString(keyStorageKey(provider), toStore).apply()
+    }
+
+    fun getKeyPool(ctx: Context, provider: AiProvider = getProvider(ctx)): List<String> {
+        val raw = getRawKeys(ctx, provider)
+        if (raw.isBlank()) return emptyList()
+        val keys = ArrayList<String>()
+        for (part in raw.split(Regex("[\\s,;]+"))) {
+            val k = part.trim()
+            if (k.isNotEmpty() && !keys.contains(k)) keys.add(k)
+        }
+        return keys
+    }
+
+    fun hasAnyKey(ctx: Context, provider: AiProvider = getProvider(ctx)): Boolean =
+        getKeyPool(ctx, provider).isNotEmpty()
+
+    /** Ordered list of providers configured in the user's multi-service pool: [primary, ...others]. */
+    fun getConfiguredPoolProviders(ctx: Context): List<AiProvider> {
+        val primary = getProvider(ctx)
+        val out = ArrayList<AiProvider>()
+        if (hasAnyKey(ctx, primary) || primary == AiProvider.CUSTOM) {
+            out.add(primary)
+        }
+        if (isCrossProviderFailover(ctx)) {
+            for (p in AiProvider.entries) {
+                if (p != primary && p != AiProvider.CUSTOM && hasAnyKey(ctx, p)) {
+                    out.add(p)
+                }
+            }
+        }
+        if (out.isEmpty()) out.add(primary)
+        return out
+    }
+
+    fun getTier(ctx: Context): AiModelTier =
+        AiModelTier.fromId(prefs(ctx).getString(K_TIER, AiModelTier.AUTO.id))
+
+    fun setTier(ctx: Context, tier: AiModelTier) {
+        prefs(ctx).edit().putString(K_TIER, tier.id).apply()
+    }
+
+    fun getPersona(ctx: Context): AiPersona =
+        AiPersona.fromId(prefs(ctx).getString(K_PERSONA, AiPersona.A_YUE.id))
+
+    fun setPersona(ctx: Context, persona: AiPersona) {
+        prefs(ctx).edit().putString(K_PERSONA, persona.id).apply()
+    }
+
+    fun getUserCallName(ctx: Context): String =
+        prefs(ctx).getString(K_USER_CALL_NAME, "")?.trim().orEmpty()
+
+    fun setUserCallName(ctx: Context, name: String) {
+        prefs(ctx).edit().putString(K_USER_CALL_NAME, name.trim().take(32)).apply()
+    }
+
+    fun getCustomPrompt(ctx: Context): String =
+        prefs(ctx).getString(K_CUSTOM_PROMPT, "") ?: ""
+
+    fun setCustomPrompt(ctx: Context, prompt: String) {
+        prefs(ctx).edit().putString(K_CUSTOM_PROMPT, prompt.trim()).apply()
+    }
+
+    fun getCustomBaseUrl(ctx: Context): String =
+        prefs(ctx).getString(K_CUSTOM_URL, "") ?: ""
+
+    fun setCustomBaseUrl(ctx: Context, url: String) {
+        prefs(ctx).edit().putString(K_CUSTOM_URL, url.trim().trimEnd('/')).apply()
+    }
+
+    fun getCustomModel(ctx: Context): String =
+        prefs(ctx).getString(K_CUSTOM_MODEL, "") ?: ""
+
+    fun setCustomModel(ctx: Context, model: String) {
+        prefs(ctx).edit().putString(K_CUSTOM_MODEL, model.trim()).apply()
+    }
+
+    fun isSearchGroundingEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_SEARCH_GROUNDING, false)
+
+    fun setSearchGroundingEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(K_SEARCH_GROUNDING, enabled).apply()
+    }
+
+    fun isAutoVoiceReply(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_AUTO_VOICE_REPLY, true)
+
+    fun setAutoVoiceReply(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(K_AUTO_VOICE_REPLY, enabled).apply()
+    }
+
+    /** Speaks even typed / chip prompts aloud when true; voice inputs always speak automatically. */
+    fun isAlwaysSpeakTextReplies(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_ALWAYS_SPEAK_TEXT, false)
+
+    fun setAlwaysSpeakTextReplies(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(K_ALWAYS_SPEAK_TEXT, enabled).apply()
+    }
+
+    fun isContinuousVoice(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_CONTINUOUS_VOICE, true)
+
+    fun setContinuousVoice(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(K_CONTINUOUS_VOICE, enabled).apply()
+    }
+
+    fun getVoiceEngine(ctx: Context): String =
+        prefs(ctx).getString(K_VOICE_ENGINE, "device") ?: "device"
+
+    fun setVoiceEngine(ctx: Context, engine: String) {
+        prefs(ctx).edit().putString(K_VOICE_ENGINE, if (engine == "edge") "edge" else "device").apply()
+    }
+
+    fun isFloatingOverlayMode(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_FLOATING_OVERLAY, true)
+
+    fun setFloatingOverlayMode(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(K_FLOATING_OVERLAY, enabled).apply()
+    }
+
+    fun isBrowserFloatingButtonEnabled(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_BROWSER_FAB, true)
+
+    fun setBrowserFloatingButtonEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(K_BROWSER_FAB, enabled).apply()
+    }
+
+    fun isBrowserFabRightSide(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_BROWSER_FAB_RIGHT, true)
+
+    fun getBrowserFabYRatio(ctx: Context): Float =
+        prefs(ctx).getFloat(K_BROWSER_FAB_Y_RATIO, 0.78f).coerceIn(0.12f, 0.90f)
+
+    fun saveBrowserFabPosition(ctx: Context, rightSide: Boolean, yRatio: Float) {
+        prefs(ctx).edit()
+            .putBoolean(K_BROWSER_FAB_RIGHT, rightSide)
+            .putFloat(K_BROWSER_FAB_Y_RATIO, yRatio.coerceIn(0.12f, 0.90f))
+            .apply()
+    }
+
+    fun isCrossProviderFailover(ctx: Context): Boolean =
+        prefs(ctx).getBoolean(K_CROSS_FAILOVER, true)
+
+    fun setCrossProviderFailover(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(K_CROSS_FAILOVER, enabled).apply()
+    }
+
+    fun getCachedManifest(ctx: Context): String {
+        val savedVcode = prefs(ctx).getLong(K_MANIFEST_VCODE, -1L)
+        val curVcode = currentAppVersionCode(ctx)
+        if (savedVcode != curVcode) return ""
+        return prefs(ctx).getString(K_MANIFEST_JSON, "") ?: ""
+    }
+
+    fun getManifestTimestamp(ctx: Context): Long {
+        val savedVcode = prefs(ctx).getLong(K_MANIFEST_VCODE, -1L)
+        if (savedVcode != currentAppVersionCode(ctx)) return 0L
+        return prefs(ctx).getLong(K_MANIFEST_TS, 0L)
+    }
+
+    fun saveManifest(ctx: Context, json: String) {
+        prefs(ctx).edit()
+            .putString(K_MANIFEST_JSON, json)
+            .putLong(K_MANIFEST_TS, System.currentTimeMillis())
+            .putLong(K_MANIFEST_VCODE, currentAppVersionCode(ctx))
+            .apply()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentAppVersionCode(ctx: Context): Long = runCatching {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()
+    }.getOrDefault(1L)
+}

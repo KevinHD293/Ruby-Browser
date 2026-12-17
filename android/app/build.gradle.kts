@@ -7,7 +7,8 @@ plugins {
 }
 
 val versionText = rootProject.file("../VERSION").readText().trim()
-val versionParts = versionText.split(".").mapNotNull { it.toIntOrNull() }
+val versionCore = versionText.substringBefore("-")
+val versionParts = versionCore.split(".").mapNotNull { it.toIntOrNull() }
 val computedVersionCode = (versionParts.getOrElse(0) { 1 } * 10000) +
     (versionParts.getOrElse(1) { 0 } * 100) +
     versionParts.getOrElse(2) { 0 }

@@ -13,6 +13,7 @@
 
 import HOTFIX_DEFAULT from "../rules/hotfix.txt";
 import SNIFF_DEFAULT from "../rules/sniff-rules.json";
+import AI_MANIFEST_DEFAULT from "../rules/ai-manifest.json";
 
 const CATALOG_KV_KEY = "yue:extensions:catalog:v2";
 const THEMES_KV_KEY = "yue:themes:catalog:v4";
@@ -195,6 +196,10 @@ export default {
           "Cache-Control": "public, max-age=1800"
         }
       });
+    }
+
+    if (url.pathname === "/ai-manifest.json") {
+      return corsJson(AI_MANIFEST_DEFAULT, 200, 21600);
     }
 
     if (url.pathname === "/ota") {

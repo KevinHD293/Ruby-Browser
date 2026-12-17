@@ -35,6 +35,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.tp.yue.R
+import vn.tp.yue.ai.YueWeatherHelper
 import vn.tp.yue.core.ExternalAppLauncher
 import vn.tp.yue.core.UserAgentManager
 import vn.tp.yue.core.WindowInsetsControllerCompat
@@ -69,6 +70,7 @@ class YueSettingsActivity : Activity() {
         GESTURES,
         BROWSING,
         LANGUAGE,
+        AI,
         PRIVACY,
         SITE_PERMISSIONS,
         MEDIA,
@@ -338,6 +340,7 @@ class YueSettingsActivity : Activity() {
             Page.GESTURES -> getString(R.string.settings_gestures)
             Page.BROWSING -> getString(R.string.settings_browsing)
             Page.LANGUAGE -> getString(R.string.language)
+            Page.AI -> getString(R.string.ai_settings_title)
             Page.PRIVACY -> getString(R.string.settings_privacy)
             Page.SITE_PERMISSIONS -> getString(R.string.settings_site_permissions)
             Page.MEDIA -> getString(R.string.settings_media)
@@ -353,6 +356,13 @@ class YueSettingsActivity : Activity() {
             Page.GESTURES -> renderGesturesPage()
             Page.BROWSING -> renderBrowsingPage()
             Page.LANGUAGE -> renderLanguagePage()
+            Page.AI -> YueAiSettingsPage.render(
+                act = this,
+                listCol = listCol,
+                palette = palette,
+                uiScope = uiScope,
+                onRefresh = { if (currentPage == Page.AI) renderCurrentPage(scrollToTop = false) }
+            )
             Page.PRIVACY -> renderPrivacyPage()
             Page.SITE_PERMISSIONS -> renderSitePermissionsPage()
             Page.MEDIA -> renderMediaPage()
@@ -450,6 +460,7 @@ class YueSettingsActivity : Activity() {
             startActivity(Intent(this, YueUserscriptsActivity::class.java))
         }
         addRailItem(YueIcons.LANGUAGE, getString(R.string.language), Page.LANGUAGE)
+        addRailItem(YueIcons.AI_SPARK, getString(R.string.ai_settings_row_title), Page.AI)
 
         addRailHeader(getString(R.string.settings_sec_privacy))
         addRailItem(YueIcons.SHIELD, getString(R.string.shields)) {
@@ -520,6 +531,20 @@ class YueSettingsActivity : Activity() {
             getString(R.string.language),
             languageLabel(curLang)
         ) { navigateTo(Page.LANGUAGE) })
+        val activeAi = vn.tp.yue.ai.AiProvider.entries.filter {
+            if (it == vn.tp.yue.ai.AiProvider.CUSTOM) vn.tp.yue.ai.YueAiKeyStore.getCustomBaseUrl(this).isNotBlank()
+            else vn.tp.yue.ai.YueAiKeyStore.hasAnyKey(this, it)
+        }
+        val aiSub = if (activeAi.isEmpty()) {
+            getString(R.string.ai_settings_row_empty)
+        } else {
+            getString(R.string.ai_settings_row_active, activeAi.joinToString(", ") { it.displayName })
+        }
+        appendToCard(basicsCard, buildNavRow(
+            YueIcons.AI_SPARK,
+            getString(R.string.ai_settings_row_title),
+            aiSub
+        ) { navigateTo(Page.AI) })
         listCol.addView(basicsCard)
 
         // Section 2: Privacy & Security
@@ -2123,6 +2148,7 @@ class YueSettingsActivity : Activity() {
         PAGE_KEY_GESTURES -> Page.GESTURES
         PAGE_KEY_BROWSING -> Page.BROWSING
         PAGE_KEY_LANGUAGE -> Page.LANGUAGE
+        PAGE_KEY_AI -> Page.AI
         PAGE_KEY_PRIVACY -> Page.PRIVACY
         PAGE_KEY_SITE_PERMISSIONS -> Page.SITE_PERMISSIONS
         PAGE_KEY_MEDIA -> Page.MEDIA
@@ -2484,8 +2510,16 @@ class YueSettingsActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_NOTIF_PERM) {
-            renderCurrentPage(scrollToTop = false)
+        when (requestCode) {
+            REQ_NOTIF_PERM -> renderCurrentPage(scrollToTop = false)
+            REQ_AI_LOCATION_PERM -> {
+                renderCurrentPage(scrollToTop = false)
+                if (grantResults.any { it == PackageManager.PERMISSION_GRANTED } || YueWeatherHelper.hasLocationPermission(this)) {
+                    Thread {
+                        YueWeatherHelper.refreshIfStale(applicationContext, forceRefresh = true)
+                    }.start()
+                }
+            }
         }
     }
 
@@ -2561,6 +2595,7 @@ class YueSettingsActivity : Activity() {
         private const val REQ_IMPORT_BACKUP = 4404
         private const val REQ_EXPORT_BOOKMARKS = 4405
         private const val REQ_IMPORT_BOOKMARKS = 4406
+        const val REQ_AI_LOCATION_PERM = 9205
         private const val STATE_PAGE = "yue_settings_page"
         private const val STATE_DIRECT = "yue_settings_direct"
 
@@ -2573,6 +2608,7 @@ class YueSettingsActivity : Activity() {
         const val PAGE_KEY_GESTURES = "gestures"
         const val PAGE_KEY_BROWSING = "browsing"
         const val PAGE_KEY_LANGUAGE = "language"
+        const val PAGE_KEY_AI = "ai"
         const val PAGE_KEY_PRIVACY = "privacy"
         const val PAGE_KEY_SITE_PERMISSIONS = "site_permissions"
         const val PAGE_KEY_MEDIA = "media"

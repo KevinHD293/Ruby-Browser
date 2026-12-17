@@ -261,4 +261,16 @@ object YueNative {
             filename = p[3]
         )
     }
+
+    @JvmStatic external fun nativeAiSealSecret(plain: String, installSalt: String): String
+    @JvmStatic external fun nativeAiUnsealSecret(sealed: String, installSalt: String): String
+    @JvmStatic external fun nativeAiParseSseDelta(provider: String, jsonStr: String): String
+    @JvmStatic external fun nativeAiCleanForSpeech(raw: String): String
+    @JvmStatic external fun nativeAiCompressContext(raw: String, maxChars: Int): String
+    @JvmStatic external fun nativeAiMatchesEcosystem(query: String): Boolean
+    @JvmStatic external fun nativeAiEvalMath(expr: String): String
+    @JvmStatic external fun nativeAiParseSseEvent(provider: String, jsonStr: String): String
+    @JvmStatic external fun nativeAiHtmlToCleanText(html: String, maxChars: Int): String
+    @JvmStatic external fun nativeAiExtractXmlToolCalls(text: String): String
+    @JvmStatic external fun nativeAiRankCandidates(query: String, candidatesJson: String, limit: Int): String
 }

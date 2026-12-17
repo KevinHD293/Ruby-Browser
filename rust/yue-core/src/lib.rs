@@ -1,4 +1,5 @@
 pub mod adblock_engine;
+pub mod ai_core;
 pub mod dns_vpn;
 pub mod edge_tts;
 pub mod hls;
@@ -663,5 +664,149 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeEdgeVoicesReque
             s.push_str(&v);
         }
         s
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiSealSecret<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    plain: JString<'a>,
+    install_salt: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let p = read_jstring(e, plain);
+        let salt = read_jstring(e, install_salt);
+        ai_core::seal_secret(&p, &salt)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiUnsealSecret<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    sealed: JString<'a>,
+    install_salt: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let s = read_jstring(e, sealed);
+        let salt = read_jstring(e, install_salt);
+        ai_core::unseal_secret(&s, &salt)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiParseSseDelta<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    provider: JString<'a>,
+    json_str: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let p = read_jstring(e, provider);
+        let j = read_jstring(e, json_str);
+        ai_core::parse_sse_delta(&p, &j)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiCleanForSpeech<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    raw: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let r = read_jstring(e, raw);
+        ai_core::clean_for_speech(&r)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiCompressContext<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    raw: JString<'a>,
+    max_chars: jint,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let r = read_jstring(e, raw);
+        ai_core::compress_web_context(&r, max_chars.max(0) as usize)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiMatchesEcosystem<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    query: JString<'a>,
+) -> jboolean {
+    let q = read_jstring(&mut env, query);
+    let ok = catch_unwind(AssertUnwindSafe(|| ai_core::matches_ecosystem_query(&q))).unwrap_or(false);
+    if ok { 1 } else { 0 }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiEvalMath<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    expr: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let s = read_jstring(e, expr);
+        ai_core::eval_math_expr(&s)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiParseSseEvent<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    provider: JString<'a>,
+    json_str: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let p = read_jstring(e, provider);
+        let j = read_jstring(e, json_str);
+        ai_core::parse_sse_event(&p, &j)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiHtmlToCleanText<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    html: JString<'a>,
+    max_chars: jint,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let h = read_jstring(e, html);
+        ai_core::html_to_clean_text(&h, max_chars.max(0) as usize)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiExtractXmlToolCalls<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    text: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "", |e| {
+        let t = read_jstring(e, text);
+        ai_core::extract_xml_tool_calls(&t)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiRankCandidates<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    query: JString<'a>,
+    candidates_json: JString<'a>,
+    limit: jint,
+) -> JString<'a> {
+    safe_string(&mut env, "[]", |e| {
+        let q = read_jstring(e, query);
+        let c = read_jstring(e, candidates_json);
+        ai_core::rank_candidates(&q, &c, limit.max(0) as usize)
     })
 }

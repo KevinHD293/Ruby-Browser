@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 2,
+  "updatedAt": "2026-12-17T13:02:00Z",
+  "ecosystem": {
+    "brand": "Tịch Phong Thiên Sơn",
+    "brandEn": "Tich Phong Thien Son",
+    "developer": "Tịch Phong (doccosau)",
+    "website": "https://doccosau.github.io/Yue-Browser/",
+    "apps": [
+      {
+        "id": "yue-browser",
+        "name": "Yue Browser",
+        "role": "Trình duyệt di động siêu nhẹ (~6 MB) kết hợp Kotlin + Rust (libyue_core), có A Yue AI tích hợp.",
+        "highlights": "6 bố cục thanh công cụ tự ẩn, hiệu ứng Kính mờ (Frosted Glass), hệ thống Theme .yth & Kho giao diện, Extension .user.js (Yue Voice Edge TTS, Yue EQ), Shields chặn quảng cáo & chống tap-hijack, YouTube 1080p/MP4 & nghe nền, DoH bảo mật, PiP."
+      },
+      {
+        "id": "nhac-quan",
+        "name": "Tịch Phong Nhạc Quán",
+        "role": "Nền tảng nghe nhạc Cổ Phong & giải trí thuộc hệ sinh thái Tịch Phong Thiên Sơn.",
+        "highlights": "Kho nhạc Cổ Phong chọn lọc, lời song ngữ LRC, phòng nghe & hiệu ứng âm thanh chuyên sâu, trợ lý Tri Âm Đạo Sĩ."
+      },
+      {
+        "id": "tp-power-intelligence",
+        "name": "TP Power Intelligence",
+        "role": "Ứng dụng tối ưu hiệu năng và quản lý năng lượng thông minh cho thiết bị Android.",
+        "highlights": "Theo dõi và cân bằng hiệu năng/pin cho thiết bị."
+      },
+      {
+        "id": "tp-theme-extractor",
+        "name": "TP Theme Extractor",
+        "role": "Công cụ trích xuất và tùy biến gói theme trên Android.",
+        "highlights": "Hỗ trợ trích xuất tài nguyên giao diện phục vụ cộng đồng làm theme."
+      },
+      {
+        "id": "tich-phong-share",
+        "name": "Tịch Phong Share",
+        "role": "Công cụ chia sẻ dữ liệu và tài nguyên nhanh trong hệ sinh thái Tịch Phong.",
+        "highlights": "Chia sẻ tệp và liên kết gọn nhẹ."
+      }
+    ],
+    "yueGuides": [
+      "Đổi bố cục: Cài đặt -> Giao diện -> Mẫu giao diện (6 bố cục: Yue UI Thanh nổi, Thanh đáy gọn, Thanh trên chuẩn, Hai tầng đối xứng, Cụm kép dưới đáy, Thanh tab ngang).",
+      "Đổi Theme & Kính mờ: Cài đặt -> Giao diện -> Kho giao diện & Theme (.yth) -> chọn YueUI Theme, Frosted Glass hoặc bộ Tịch Phong Cổ Phong.",
+      "Cài Extension & Đọc truyện/EQ: Menu -> Tiện ích mở rộng -> Kho tiện ích (Yue Voice đọc truyện bằng Edge TTS, Yue EQ chỉnh âm thanh 10 băng tần).",
+      "Cài đặt A Yue làm trợ lý mặc định: Cài đặt Yue -> A Yue AI -> Đặt làm Trợ lý mặc định -> chọn Yue / A Yue."
+    ],
+    "changelogSummary": "Những nâng cấp nổi bật của Yue Browser qua các phiên bản (v1.0.2 - v1.1.1): Theme .yth (JSON/ZIP) & 8 theme Tịch Phong Cổ Phong cùng hiệu ứng Kính mờ Frosted Glass (RenderNode/AGSL) trên cả 6 bố cục tự ẩn; Trình tải YouTube 360p-1080p MP4 & gộp DASH; Trình phát video native (vuốt tua kèm thumbnail, phóng tràn GPU, thanh con nhộng nghe nền/hẹn giờ); Yue EQ 10 băng tần + Psycho Bass + LUFS + 14 kiểu 3D; Yue Voice Edge Neural TTS miễn phí (>300 giọng, tự đổi giọng theo ngôn ngữ, lên đảo động Magic Capsule/HyperIsland/Now Bar); Shields (AdGuard Base + EasyList, CNAME uncloak, ANTI_TAP_HIJACK_JS chặn lớp phủ quảng cáo trên player & vượt lỗi Cloudflare); DNS DoH/DoT kèm nhật ký 300 truy vấn; Tải đa luồng 4-8 luồng + HLS/DASH; Dấu trang thư mục & Đọc offline; Kho mật khẩu AES-256-GCM; Chế độ Tablet >= 600dp; Tùy chọn giữ/đóng tab đang mở khi xóa dữ liệu; Tài liệu SDK developers.html (Theme .yth & Extension .user.js); Trợ lý A Yue AI tích hợp hệ sinh thái (tự định vị thời tiết, cầu nối 2 chiều Tịch Phong Nhạc Quán, cầu nối dịch YOYO Honor và pool đa nhà cung cấp AI)."
+  },
+  "recommendedModels": {
+    "gemini": {
+      "fast": ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemma-4-26b-a4b-it"],
+      "smart": ["gemini-3-flash-preview", "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite-preview", "gemini-4-hydrogen", "gemini-3.8-flash", "gemma-4-26b-a4b-it"]
+    },
+    "groq": {
+      "fast": ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"],
+      "smart": ["llama-3.3-70b-versatile", "qwen/qwen3-32b"]
+    },
+    "openrouter": {
+      "fast": ["openrouter/free", "meta-llama/llama-3.3-70b-instruct:free"],
+      "smart": ["openrouter/free", "deepseek/deepseek-chat-v3-0324:free"]
+    },
+    "nvidia": {
+      "fast": ["meta/llama-3.3-70b-instruct", "qwen/qwen3-32b"],
+      "smart": ["deepseek-ai/deepseek-v3.2", "qwen/qwen3-32b"]
+    },
+    "mistral": {
+      "fast": ["mistral-small-latest", "codestral-latest"],
+      "smart": ["mistral-small-latest", "codestral-latest"]
+    },
+    "deepseek": {
+      "fast": ["deepseek-chat"],
+      "smart": ["deepseek-reasoner", "deepseek-chat"]
+    }
+  }
+}

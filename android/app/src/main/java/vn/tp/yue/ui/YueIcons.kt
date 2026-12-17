@@ -22,6 +22,7 @@ object YueIcons {
     const val YUE_MOON = "M13.2 3.4A8.2 8.2 0 1 0 19.6 17.1A6.6 6.6 0 1 1 13.2 3.4Z"
     const val YUE_WIND = "M3.5 17.6C9.6 15.6 15.5 13.4 21.4 8.8C16.7 14.9 11.0 17.6 3.5 17.6Z"
     const val YUE_STAR = "M16.4 5.0Q16.6 7.3 18.8 7.5Q16.6 7.7 16.4 10.0Q16.2 7.7 14.0 7.5Q16.2 7.3 16.4 5.0Z"
+    const val AI_SPARK = "M11 3Q11.9 10.6 19.5 11.5Q11.9 12.4 11 20Q10.1 12.4 2.5 11.5Q10.1 10.6 11 3ZM18.4 3.5Q18.7 5.7 20.8 6Q18.7 6.3 18.4 8.5Q18.1 6.3 16 6Q18.1 5.7 18.4 3.5Z"
 
     // Navigation & Chrome (Lucide 24x24 precision paths)
     const val BACK = "M15 18L9 12L15 6"
@@ -100,6 +101,9 @@ object YueIcons {
     const val CHECK_CIRCLE = "M3.5 12A8.5 8.5 0 1 0 20.5 12A8.5 8.5 0 1 0 3.5 12M8.5 12.2L10.8 14.5L15.8 9.5"
     const val GESTURE = "M10 9.5V4.5A2 2 0 0 0 6 4.5V14.2M10 10V9A2 2 0 0 1 14 9V10M14 10A2 2 0 0 1 18 10V11M18 11A2 2 0 0 1 21.5 11V14A7.8 7.8 0 0 1 13.7 21.5H12.3C9.6 21.5 7.9 20.7 6.5 19.3L3 15.8A1.9 1.9 0 0 1 5.7 13.1L7.2 14.6"
     const val CLOCK = "M3.5 12A8.5 8.5 0 1 0 20.5 12A8.5 8.5 0 1 0 3.5 12M12 7.5V12L15 13.8"
+    const val SEND = "M20.5 3.5L10.5 13.5M20.5 3.5L14 20.5L10.5 13.5L3.5 10L20.5 3.5Z"
+    const val VOLUME = "M4.5 9.5H8L13 5.5V18.5L8 14.5H4.5ZM16.5 9A4.5 4.5 0 0 1 16.5 15M19 6.5A8 8 0 0 1 19 17.5"
+    const val STOP = "M6.5 6.5H17.5V17.5H6.5Z"
 
     private val pathCache = LruCache<String, Path>(160)
     private val bitmapCache = LruCache<String, Bitmap>(32)
@@ -144,11 +148,22 @@ object YueIcons {
     }
 
     /** Signature Tịch Phong Crescent Moon + Tapered Silk Wind + Guiding Star brand emblem Drawable. */
-    fun brandEmblem(ctx: Context, accentColor: Int, sizeDp: Float = 44f): Drawable {
-        val px = YueTheme.dp(ctx, sizeDp).coerceAtLeast(32)
+    fun brandEmblem(
+        ctx: Context,
+        accentColor: Int,
+        sizeDp: Float = 44f,
+        starHighlightColor: Int = accentColor,
+        dualAiStar: Boolean = false
+    ): Drawable {
+        val px = YueTheme.dp(ctx, sizeDp).coerceAtLeast(24)
         val moonPath = cachedPath(YUE_MOON, px)
         val windPath = cachedPath(YUE_WIND, px)
-        val starPath = cachedPath(YUE_STAR, px)
+        val starPathData = if (dualAiStar) {
+            "M16.2 3.4Q16.6 7.0 20.2 7.4Q16.6 7.8 16.2 11.4Q15.8 7.8 12.2 7.4Q15.8 7.0 16.2 3.4ZM19.9 2.0Q20.1 3.6 21.6 3.8Q20.1 4.0 19.9 5.6Q19.7 4.0 18.2 3.8Q19.7 3.6 19.9 2.0Z"
+        } else {
+            YUE_STAR
+        }
+        val starPath = cachedPath(starPathData, px)
         return object : Drawable() {
             private val moonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = accentColor
@@ -159,7 +174,7 @@ object YueIcons {
                 style = Paint.Style.FILL
             }
             private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = accentColor
+                color = starHighlightColor
                 style = Paint.Style.FILL
             }
             override fun draw(canvas: Canvas) {
@@ -179,6 +194,10 @@ object YueIcons {
             override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
         }
     }
+
+    /** A Yue Assistant Emblem matching Yue Browser's brand identity with a brighter Twin Celestial Star. */
+    fun ayueEmblem(ctx: Context, accentColor: Int, starColor: Int, sizeDp: Float = 24f): Drawable =
+        brandEmblem(ctx, accentColor, sizeDp, starHighlightColor = starColor, dualAiStar = true)
 
     fun renderBitmap(ctx: Context, pathData: String, color: Int, sizeDp: Float = 24f): Bitmap {
         val px = YueTheme.dp(ctx, sizeDp).coerceAtLeast(24)

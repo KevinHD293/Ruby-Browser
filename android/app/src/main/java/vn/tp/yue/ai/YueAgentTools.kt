@@ -1,0 +1,926 @@
+package vn.tp.yue.ai
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import android.provider.AlarmClock
+import org.json.JSONArray
+import org.json.JSONObject
+import vn.tp.yue.core.YueBrowserActivity
+import vn.tp.yue.core.YueIncognitoActivity
+import vn.tp.yue.data.YueDbHelper
+import vn.tp.yue.data.YuePrefsClient
+import vn.tp.yue.dns.YueDnsVpnService
+import vn.tp.yue.nativecore.YueNative
+import vn.tp.yue.shields.ShieldsManager
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+
+/**
+ * Hermes-inspired progressive toolsets and safe local/HTTPS execution:
+ * - Zero dangerous permissions (no AccessibilityService, QUERY_ALL_PACKAGES, CALL_PHONE, SEND_SMS)
+ * - Includes free `web_search` replacing paid Google Search Grounding (429 on free keys)
+ * - Emits structured AgentActionCard items for rich YOYO-style UI rendering
+ */
+object YueAgentTools {
+
+    @Volatile var activePageUrl: String = ""
+    @Volatile var activePageTitle: String = ""
+
+    enum class ToolGroup {
+        WEB_RESEARCH,
+        BROWSER_DATA,
+        DEVICE,
+        MEMORY_SKILLS
+    }
+
+    data class ToolCall(
+        val id: String,
+        val name: String,
+        val argsJson: String,
+        val thoughtSignature: String = ""
+    )
+
+    data class ToolExecResult(
+        val json: JSONObject,
+        val card: AgentActionCard? = null
+    )
+
+    private data class ToolSpec(
+        val group: ToolGroup,
+        val name: String,
+        val description: String,
+        val paramsJson: String,
+        val required: List<String>
+    )
+
+    private val SPECS = listOf(
+        ToolSpec(
+            group = ToolGroup.WEB_RESEARCH,
+            name = "web_search",
+            description = "Search the public web for live news, facts, weather, prices, or general info (free, works on all keys).",
+            paramsJson = """{"query":{"type":"string","description":"Search query"}}""",
+            required = listOf("query")
+        ),
+        ToolSpec(
+            group = ToolGroup.WEB_RESEARCH,
+            name = "fetch_page_text",
+            description = "Fetch and extract readable text from a public HTTP/HTTPS web page URL.",
+            paramsJson = """{"url":{"type":"string","description":"Public http/https URL"}}""",
+            required = listOf("url")
+        ),
+        ToolSpec(
+            group = ToolGroup.WEB_RESEARCH,
+            name = "open_in_yue",
+            description = "Open a URL or web search query directly in Yue Browser.",
+            paramsJson = """{"url_or_query":{"type":"string","description":"URL or search phrase"}}""",
+            required = listOf("url_or_query")
+        ),
+        ToolSpec(
+            group = ToolGroup.BROWSER_DATA,
+            name = "search_history",
+            description = "Search the user's Yue Browser browsing history by keyword in title or URL.",
+            paramsJson = """{"query":{"type":"string","description":"Keyword to search"},"limit":{"type":"integer","description":"Max results (1-10)"}}""",
+            required = listOf("query")
+        ),
+        ToolSpec(
+            group = ToolGroup.BROWSER_DATA,
+            name = "search_bookmarks",
+            description = "Search the user's saved bookmarks in Yue Browser.",
+            paramsJson = """{"query":{"type":"string","description":"Keyword to search"},"limit":{"type":"integer","description":"Max results (1-10)"}}""",
+            required = listOf("query")
+        ),
+        ToolSpec(
+            group = ToolGroup.BROWSER_DATA,
+            name = "browser_control",
+            description = "Control Yue Browser actions: bookmark the currently viewed web page (bookmark_current), open a new normal tab (open_new_tab), open a private incognito tab (open_incognito), or toggle Yue Shields ad/tracker blocking (toggle_shields).",
+            paramsJson = """{"action":{"type":"string","description":"bookmark_current, open_new_tab, open_incognito, or toggle_shields"},"url":{"type":"string","description":"Optional URL for open_new_tab or bookmark_current"}}""",
+            required = listOf("action")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "set_timer",
+            description = "Open the Clock app to set a countdown timer.",
+            paramsJson = """{"seconds":{"type":"integer","description":"Duration in seconds"},"label":{"type":"string","description":"Optional timer label"}}""",
+            required = listOf("seconds")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "set_alarm",
+            description = "Open the Clock app to set an alarm.",
+            paramsJson = """{"hour":{"type":"integer","description":"Hour 0-23"},"minute":{"type":"integer","description":"Minute 0-59"},"label":{"type":"string","description":"Optional alarm label"}}""",
+            required = listOf("hour", "minute")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "open_app",
+            description = "Open an installed app on the user's phone by app name.",
+            paramsJson = """{"app_name":{"type":"string","description":"App name, e.g. YouTube, Nhac Quan, Zalo"}}""",
+            required = listOf("app_name")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "device_action",
+            description = "Open specific Android settings/quick panels (wifi, internet, bluetooth, volume, battery, display, location, apps, notifications, dnd, security, hotspot) or launch device tools (camera, video_camera, maps, calendar, play_music, email, play_store).",
+            paramsJson = """{"action":{"type":"string","description":"Target setting key or action (wifi, bluetooth, internet, volume, battery, display, location, apps, camera, maps, calendar, play_music, email, play_store)"},"target":{"type":"string","description":"Optional query, place, song name, event title, email, or app name"}}""",
+            required = listOf("action")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "get_current_location_weather",
+            description = "Actively locate the user's current device position (GPS/network/IP fallback) and fetch live local weather. Call this whenever the user asks where they are, asks to auto-locate, or asks for local weather.",
+            paramsJson = """{"force_refresh":{"type":"boolean","description":"Set true to force a fresh live location and weather fix (default true)"}}""",
+            required = emptyList()
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "prepare_call_or_sms",
+            description = "Open the phone dialer or SMS composer pre-filled for user confirmation.",
+            paramsJson = """{"mode":{"type":"string","description":"dial or sms"},"phone_number":{"type":"string","description":"Phone number"},"message":{"type":"string","description":"SMS body if mode is sms"}}""",
+            required = listOf("mode", "phone_number")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "handoff_assistant",
+            description = "Hand off a query to another installed assistant (YOYO, Google, ChatGPT). For Honor YOYO, ALWAYS translate query into Simplified Chinese (zh-CN) so YOYO understands directly.",
+            paramsJson = """{"assistant_name":{"type":"string","description":"Assistant name e.g. YOYO, Google, ChatGPT"},"query":{"type":"string","description":"Prompt to send (Simplified Chinese if targeting YOYO)"}}""",
+            required = listOf("assistant_name", "query")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "nhacquan_bridge",
+            description = "Full 2-way bridge into Tich Phong Nhac Quan app. STRICT CONTEXT ROUTING: (1) ask_triam: USE THIS whenever user wants to CREATE/BUILD a playlist, mood mix, or Ancient Style curation (set save_playlist=true!). (2) play_song: Play a song from Nhac Quan main catalog. (3) chieu_am_search: ONLY use when user explicitly mentions 'Chieu Am', 'Chieu Anh', 'YouTube', 'MV', or 'video' (NEVER default playlists or general songs to chieu_am_search!). (4) vault_play: Play tracks from Google Drive vault ('drive'), Telegram vault ('telegram'), or device storage ('local'). (5) set_eq: Apply EQ presets (Guqin, Pipa, Erhu, Flute, Zen, BassBoost, NightMode, Dolby, 3D, Bit-Perfect). (6) browse: Read/play Favorites, History, Charts, Playlists, Shows. (7) navigate: Open a specific Nhac Quan screen. (8) control/get_status. (9) toggle_favorite: Heart/unheart current playing track. (10) seek_offset: Seek forward/backward by delta_seconds (+/-). (11) sleep_timer: Set auto-stop timer in minutes (cancel=true to turn off). (12) queue: View queue or jump to 1-based queue index.",
+            paramsJson = """{"action":{"type":"string","description":"ask_triam, play_song, chieu_am_search, vault_play, set_eq, browse, navigate, control, get_status, toggle_favorite, seek_offset, sleep_timer, or queue"},"query":{"type":"string","description":"Prompt, song name, YouTube/vault query, EQ preset, or screen name"},"source":{"type":"string","description":"For vault_play: drive, telegram, or local"},"shuffle":{"type":"boolean","description":"Shuffle tracks for vault_play"},"auto_play":{"type":"boolean","description":"Auto play returned song/tracks"},"video_mode":{"type":"boolean","description":"Open Chieu Am MV video mode"},"save_playlist":{"type":"boolean","description":"Save Tri Am playlist (set true when creating playlists)"},"delta_seconds":{"type":"integer","description":"For seek_offset: seconds forward (>0) or backward (<0)"},"minutes":{"type":"integer","description":"For sleep_timer: minutes until playback stops"},"cancel":{"type":"boolean","description":"For sleep_timer: true to cancel active timer"},"index":{"type":"integer","description":"For queue: 1-based track index to jump to"}}""",
+            required = listOf("action")
+        ),
+        ToolSpec(
+            group = ToolGroup.MEMORY_SKILLS,
+            name = "load_skill",
+            description = "Load full step-by-step instructions of one A Yue skill by its exact name from the Skill Index before executing it.",
+            paramsJson = """{"name":{"type":"string","description":"Exact skill name from the indexed list"}}""",
+            required = listOf("name")
+        ),
+        ToolSpec(
+            group = ToolGroup.MEMORY_SKILLS,
+            name = "save_memory",
+            description = "Save an important user preference, name, or recurring fact to long-term memory.",
+            paramsJson = """{"key":{"type":"string","description":"Short memory key"},"value":{"type":"string","description":"Memory value"}}""",
+            required = listOf("key", "value")
+        ),
+        ToolSpec(
+            group = ToolGroup.MEMORY_SKILLS,
+            name = "save_skill",
+            description = "Save a reusable user-taught workflow or custom instruction rule as a persistent skill.",
+            paramsJson = """{"name":{"type":"string","description":"Skill name"},"trigger_keywords":{"type":"string","description":"Comma-separated trigger words"},"instructions":{"type":"string","description":"Step-by-step instructions"}}""",
+            required = listOf("name", "trigger_keywords", "instructions")
+        ),
+        ToolSpec(
+            group = ToolGroup.MEMORY_SKILLS,
+            name = "recall_past_chats",
+            description = "Search previous A Yue chat conversations by keyword for cross-session recall.",
+            paramsJson = """{"keyword":{"type":"string","description":"Keyword to search in past chats"}}""",
+            required = listOf("keyword")
+        )
+    )
+
+    private val WEB_RE = Regex("(?i)(https?://|\\b(tìm|tim|search|tra cứu|tra cuu|giá|gia|tin tức|tin tuc|thời tiết|thoi tiet|mới nhất|moi nhat|hôm nay|hom nay|đọc trang|doc trang|tóm tắt link|web|google|news|weather|price)\\b)")
+    private val BROWSER_RE = Regex("(?i)\\b(lịch sử|lich su|dấu trang|dau trang|lưu trang|luu trang|bookmark|history|đã xem|da xem|hôm qua|hom qua|tab|ẩn danh|an danh|incognito|chặn quảng cáo|chan quang cao|shields|khiên)\\b")
+    private val DEVICE_RE = Regex("(?i)\\b(mở |mo |open |hẹn giờ|hen gio|đồng hồ|dong ho|timer|alarm|báo thức|bao thuc|gọi |goi |call |nhắn|nhan|sms|nhờ |nho |trợ lý|tro ly|yoyo|bixby|siri|wifi|wi-fi|bluetooth|pin|âm lượng|am luong|màn hình|man hinh|độ sáng|do sang|cài đặt|cai dat|camera|máy ảnh|chụp ảnh|bản đồ|chỉ đường|maps|lịch hẹn|tạo lịch|phát nhạc|nghe bài|nhạc quán|nhac quan|tri âm|tri am|chiếu âm|chieu am|chiếu ảnh|chieu anh|tọa thiền|toa thien|tiết khí|tiet khi|vạn thanh lưu|van thanh luu|tàng thư|tang thu|drive|telegram|nhạc trên máy|nhac tren may|eq|equalizer|bass|dolby|bit-perfect|bit perfect|cổ cầm|sáo trúc|lặp lại|repeat|bảng xếp hạng|bang xep hang|gieo quẻ|gieo que|youtube|cổ phong|co phong|playlist|email|4g|gps|định vị|tự định vị|tu dinh vi|đang ở đâu|dang o dau|tôi ở đâu|toi o dau|vị trí hiện tại|vi tri hien tai|vị trí của tôi|vi tri cua toi|chỗ tôi|cho toi|khu vực của tôi|khu vuc cua toi|thời tiết|thoi tiet|weather|my location|where am i|thả tim|tha tim|yêu thích|yeu thich|tua |hàng đợi|hang doi|queue|tịch phong|tich phong)\\b")
+    private val MEM_RE = Regex("(?i)\\b(nhớ |nho |ghi nhớ|ghi nho|remember|kỹ năng|ky nang|skill|thói quen|thoi quen|hôm trước|hom truoc|lần trước|lan truoc|lịch sử chat|buổi sáng|buoi sang|tóm tắt|tom tat|dịch|dich|tập trung|tap trung|đi ngủ|di ngu|yoyo)\\b")
+
+    private const val WEB_CACHE_TTL_MS = 15 * 60 * 1000L
+    private const val MAX_WEB_CACHE_ENTRIES = 24
+    private const val CB_OPEN_MS = 30 * 1000L
+
+    private data class CachedWebEntry(val result: ToolExecResult, val cachedAtMs: Long)
+
+    private val webCache = object : LinkedHashMap<String, CachedWebEntry>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedWebEntry>?): Boolean =
+            size > MAX_WEB_CACHE_ENTRIES
+    }
+    @Volatile private var consecutiveWebFailures = 0
+    @Volatile private var webCircuitOpenUntilMs = 0L
+
+    /** Selects only the 1-2 relevant tool groups for this turn (saves ~60% input tokens). */
+    fun selectRelevantGroups(prompt: String, webSearchForced: Boolean, isSmartTier: Boolean): Set<ToolGroup> {
+        val groups = LinkedHashSet<ToolGroup>()
+        val isSelfKnowledgeQuery = YueAiEcosystemKnowledge.isYueSelfSearchQuery(prompt) &&
+            !prompt.contains("http://", true) &&
+            !prompt.contains("https://", true)
+        if (!isSelfKnowledgeQuery && (webSearchForced || WEB_RE.containsMatchIn(prompt))) {
+            groups.add(ToolGroup.WEB_RESEARCH)
+        }
+        if (BROWSER_RE.containsMatchIn(prompt)) groups.add(ToolGroup.BROWSER_DATA)
+        if (DEVICE_RE.containsMatchIn(prompt)) groups.add(ToolGroup.DEVICE)
+        if (isSelfKnowledgeQuery || MEM_RE.containsMatchIn(prompt)) groups.add(ToolGroup.MEMORY_SKILLS)
+        if (groups.isEmpty() && isSmartTier && !isSelfKnowledgeQuery) {
+            groups.add(ToolGroup.WEB_RESEARCH)
+            groups.add(ToolGroup.MEMORY_SKILLS)
+        }
+        return groups
+    }
+
+    fun geminiFunctionDeclarations(groups: Set<ToolGroup>): JSONArray {
+        val arr = JSONArray()
+        for (s in SPECS) {
+            if (s.group !in groups) continue
+            val schema = JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", JSONObject(s.paramsJson))
+                .put("required", JSONArray(s.required))
+            arr.put(
+                JSONObject()
+                    .put("name", s.name)
+                    .put("description", s.description)
+                    .put("parameters", schema)
+            )
+        }
+        return arr
+    }
+
+    fun openAiToolsArray(groups: Set<ToolGroup>): JSONArray {
+        val arr = JSONArray()
+        for (s in SPECS) {
+            if (s.group !in groups) continue
+            val schema = JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject(s.paramsJson))
+                .put("required", JSONArray(s.required))
+            arr.put(
+                JSONObject()
+                    .put("type", "function")
+                    .put(
+                        "function",
+                        JSONObject()
+                            .put("name", s.name)
+                            .put("description", s.description)
+                            .put("parameters", schema)
+                    )
+            )
+        }
+        return arr
+    }
+
+    /** Compact Hermes-style XML tool instructions for Gemma 4 / models without native JSON tool calling. */
+    fun xmlToolInstructions(groups: Set<ToolGroup>): String {
+        if (groups.isEmpty()) return ""
+        val sb = StringBuilder("Nếu cần dùng công cụ, chỉ trả về 1 thẻ dạng <tool_call>{\"name\":\"...\",\"args\":{...}}</tool_call>:\n")
+        for (s in SPECS) {
+            if (s.group !in groups) continue
+            sb.append("- ").append(s.name).append("(").append(s.required.joinToString(",")).append("): ").append(s.description).append('\n')
+        }
+        return sb.toString().trim()
+    }
+
+    fun statusLabelFor(name: String, isVi: Boolean): String = when (name) {
+        "web_search" -> if (isVi) "Đang tìm kiếm trên web..." else "Searching the web..."
+        "search_history" -> if (isVi) "Đang tìm trong lịch sử Yue..." else "Searching Yue history..."
+        "search_bookmarks" -> if (isVi) "Đang tìm trong dấu trang..." else "Searching bookmarks..."
+        "browser_control" -> if (isVi) "Đang điều khiển trình duyệt Yue..." else "Controlling Yue Browser..."
+        "fetch_page_text" -> if (isVi) "Đang đọc nội dung trang web..." else "Reading web page..."
+        "open_in_yue" -> if (isVi) "Đang mở trên trình duyệt Yue..." else "Opening in Yue Browser..."
+        "set_timer" -> if (isVi) "Đang mở hẹn giờ..." else "Opening timer..."
+        "set_alarm" -> if (isVi) "Đang mở báo thức..." else "Opening alarm..."
+        "open_app" -> if (isVi) "Đang mở ứng dụng..." else "Opening app..."
+        "device_action" -> if (isVi) "Đang mở thiết lập thiết bị..." else "Opening device action..."
+        "get_current_location_weather" -> if (isVi) "Đang định vị và cập nhật thời tiết..." else "Locating device and fetching weather..."
+        "prepare_call_or_sms" -> if (isVi) "Đang chuẩn bị cuộc gọi/tin nhắn..." else "Preparing dialer/SMS..."
+        "handoff_assistant" -> if (isVi) "Đang chuyển sang trợ lý trên máy..." else "Handing off to assistant..."
+        "nhacquan_bridge" -> if (isVi) "Đang kết nối Tịch Phong Nhạc Quán..." else "Connecting to Nhac Quan..."
+        "load_skill" -> if (isVi) "Đang nạp kỹ năng A Yue..." else "Loading A Yue skill..."
+        "save_memory" -> if (isVi) "Đang ghi nhớ..." else "Saving memory..."
+        "save_skill" -> if (isVi) "Đang lưu kỹ năng mới..." else "Saving new skill..."
+        "recall_past_chats" -> if (isVi) "Đang lục lại trí nhớ hội thoại..." else "Recalling past chats..."
+        else -> if (isVi) "Đang xử lý..." else "Working..."
+    }
+
+    fun execute(ctx: Context, call: ToolCall, currentSessionId: Long = -1L): ToolExecResult {
+        val args = runCatching { JSONObject(call.argsJson) }.getOrElse { JSONObject() }
+        return when (call.name) {
+            "web_search" -> webSearch(ctx, args.optString("query"))
+            "search_history" -> queryDbList(
+                ctx,
+                table = "history",
+                orderCol = "visited_ms",
+                query = args.optString("query"),
+                limit = args.optInt("limit", 5).coerceIn(1, 10)
+            )
+            "search_bookmarks" -> queryDbList(
+                ctx,
+                table = "bookmarks",
+                orderCol = "created_ms",
+                query = args.optString("query"),
+                limit = args.optInt("limit", 5).coerceIn(1, 10)
+            )
+            "browser_control" -> executeBrowserControl(ctx, args.optString("action"), args.optString("url"))
+            "fetch_page_text" -> fetchPageText(args.optString("url"))
+            "open_in_yue" -> openInYue(ctx, args.optString("url_or_query"))
+            "set_timer" -> setTimer(ctx, args.optInt("seconds", 60), args.optString("label"))
+            "set_alarm" -> setAlarm(ctx, args.optInt("hour", 7), args.optInt("minute", 0), args.optString("label"))
+            "open_app" -> openApp(ctx, args.optString("app_name"))
+            "device_action" -> deviceAction(ctx, args.optString("action"), args.optString("target"))
+            "get_current_location_weather" -> getCurrentLocationWeather(ctx, args.optBoolean("force_refresh", true))
+            "prepare_call_or_sms" -> prepareCallOrSms(
+                ctx,
+                args.optString("mode"),
+                args.optString("phone_number"),
+                args.optString("message")
+            )
+            "handoff_assistant" -> handoffAssistant(ctx, args.optString("assistant_name"), args.optString("query"))
+            "nhacquan_bridge" -> executeNhacQuanBridge(
+                ctx = ctx,
+                action = args.optString("action"),
+                query = args.optString("query"),
+                source = args.optString("source"),
+                shuffle = args.optBoolean("shuffle", false),
+                autoPlay = args.optBoolean("auto_play", true),
+                videoMode = args.optBoolean("video_mode", false),
+                savePlaylist = args.optBoolean("save_playlist", false),
+                deltaSeconds = args.optInt("delta_seconds", 0),
+                minutes = args.optInt("minutes", 0),
+                cancel = args.optBoolean("cancel", false),
+                index = args.optInt("index", -1)
+            )
+            "load_skill" -> {
+                val skillName = args.optString("name").trim()
+                val skill = YueAiRepository(ctx).getSkillByName(skillName)
+                if (skill != null) {
+                    ToolExecResult(
+                        JSONObject()
+                            .put("ok", true)
+                            .put("name", skill.name)
+                            .put("instructions", skill.instructions)
+                    )
+                } else {
+                    ToolExecResult(JSONObject().put("ok", false).put("error", "Skill not found: $skillName"))
+                }
+            }
+            "save_memory" -> {
+                val k = args.optString("key").trim()
+                val v = args.optString("value").trim()
+                YueAiRepository(ctx).saveMemory(k, v)
+                ToolExecResult(
+                    JSONObject().put("ok", true).put("saved", "$k: $v"),
+                    AgentActionCard("memory", "Đã ghi nhớ: $k", v)
+                )
+            }
+            "save_skill" -> {
+                val name = args.optString("name").trim()
+                val triggers = args.optString("trigger_keywords").trim()
+                val instr = args.optString("instructions").trim()
+                YueAiRepository(ctx).saveSkill(name, triggers, instr)
+                ToolExecResult(
+                    JSONObject().put("ok", true).put("skill", name),
+                    AgentActionCard("skill", "Kỹ năng: $name", triggers.ifBlank { instr })
+                )
+            }
+            "recall_past_chats" -> {
+                val kw = args.optString("keyword").trim()
+                val hits = YueAiRepository(ctx).recallMessages(kw, currentSessionId, limit = 6)
+                val arr = JSONArray()
+                for ((title, msg) in hits) {
+                    arr.put(JSONObject().put("session", title).put("snippet", msg))
+                }
+                ToolExecResult(JSONObject().put("ok", true).put("count", arr.length()).put("matches", arr))
+            }
+            else -> ToolExecResult(JSONObject().put("ok", false).put("error", "Unknown tool: ${call.name}"))
+        }
+    }
+
+    /** Free public web search via DuckDuckGo HTML Lite (cached 15m + circuit-breaker). */
+    private fun webSearch(ctx: Context, rawQuery: String): ToolExecResult {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return ToolExecResult(JSONObject().put("ok", false).put("error", "Empty query"))
+        if (YueAiEcosystemKnowledge.isYueSelfSearchQuery(q)) {
+            return ToolExecResult(YueAiEcosystemKnowledge.officialKnowledgePayload(ctx))
+        }
+        val cacheKey = "search:${q.lowercase(Locale.ROOT)}"
+        getCachedWeb(cacheKey)?.let { return it }
+        if (System.currentTimeMillis() < webCircuitOpenUntilMs) {
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "Web search temporarily unavailable offline"))
+        }
+        val ddgUrl = "https://html.duckduckgo.com/html/?q=${Uri.encode(q)}"
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(ddgUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 9_000
+                readTimeout = 10_000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            }
+            if (conn.responseCode !in 200..299) {
+                recordWebFailure()
+                return ToolExecResult(JSONObject().put("ok", false).put("error", "HTTP ${conn.responseCode}"))
+            }
+            val html = conn.inputStream.bufferedReader().use { it.readText() }
+            val results = parseDdgResults(html)
+            val firstUrl = results.optJSONObject(0)?.optString("url").orEmpty()
+            val firstTitle = results.optJSONObject(0)?.optString("title").orEmpty()
+            val card = if (firstUrl.isNotBlank()) {
+                AgentActionCard("web", firstTitle.ifBlank { q }, firstUrl, actionUrl = firstUrl)
+            } else {
+                AgentActionCard("web", q, "https://www.google.com/search?q=${Uri.encode(q)}", actionUrl = "https://www.google.com/search?q=${Uri.encode(q)}")
+            }
+            val res = ToolExecResult(JSONObject().put("ok", true).put("query", q).put("results", results), card)
+            recordWebSuccess(cacheKey, res)
+            res
+        } catch (e: Exception) {
+            recordWebFailure()
+            ToolExecResult(JSONObject().put("ok", false).put("error", e.message ?: "Search failed"))
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun getCachedWeb(key: String): ToolExecResult? {
+        val now = System.currentTimeMillis()
+        synchronized(webCache) {
+            val hit = webCache[key] ?: return null
+            if (now - hit.cachedAtMs <= WEB_CACHE_TTL_MS) return hit.result
+            webCache.remove(key)
+        }
+        return null
+    }
+
+    private fun recordWebSuccess(key: String, res: ToolExecResult) {
+        consecutiveWebFailures = 0
+        webCircuitOpenUntilMs = 0L
+        synchronized(webCache) {
+            webCache[key] = CachedWebEntry(res, System.currentTimeMillis())
+        }
+    }
+
+    private fun recordWebFailure() {
+        val fails = consecutiveWebFailures + 1
+        consecutiveWebFailures = fails
+        if (fails >= 2) {
+            webCircuitOpenUntilMs = System.currentTimeMillis() + CB_OPEN_MS
+        }
+    }
+
+    private val DDG_LINK_RE = Regex("(?is)<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>")
+    private val DDG_SNIP_RE = Regex("(?is)class=\"result__snippet\"[^>]*>(.*?)</(?:a|div)>")
+
+    private fun parseDdgResults(html: String): JSONArray {
+        val links = DDG_LINK_RE.findAll(html).take(6).toList()
+        val snips = DDG_SNIP_RE.findAll(html).take(6).toList()
+        val arr = JSONArray()
+        for ((i, m) in links.withIndex()) {
+            var href = m.groupValues[1]
+            if (href.contains("uddg=")) {
+                val u = Uri.parse(if (href.startsWith("//")) "https:$href" else href).getQueryParameter("uddg")
+                if (!u.isNullOrBlank()) href = u
+            }
+            val title = stripTags(m.groupValues[2])
+            val snippet = snips.getOrNull(i)?.let { stripTags(it.groupValues[1]) }.orEmpty()
+            if (href.startsWith("http") && title.isNotBlank()) {
+                arr.put(JSONObject().put("title", title).put("url", href).put("snippet", snippet))
+            }
+        }
+        return arr
+    }
+
+    private fun stripTags(raw: String): String =
+        if (YueNative.ensureLoaded()) YueNative.nativeAiHtmlToCleanText(raw, 360)
+        else raw.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim().take(360)
+
+    /** Hybrid accent-insensitive search over SQLite bookmarks/history using Rust BM25-style ranker. */
+    private fun queryDbList(ctx: Context, table: String, orderCol: String, query: String, limit: Int): ToolExecResult {
+        val q = query.trim()
+        val recent = ArrayList<Pair<String, String>>()
+        YueDbHelper(ctx).use { dbHelper ->
+            runCatching {
+                dbHelper.readableDatabase.rawQuery(
+                    "SELECT title, url FROM $table ORDER BY $orderCol DESC LIMIT 120",
+                    null
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        recent.add(c.getString(0).orEmpty() to c.getString(1).orEmpty())
+                    }
+                }
+            }
+        }
+        val rankedPairs = ArrayList<Pair<String, String>>()
+        if (recent.isNotEmpty() && q.isNotEmpty() && YueNative.ensureLoaded()) {
+            val candArr = JSONArray()
+            for (i in recent.indices) {
+                candArr.put(JSONObject().put("i", i).put("t", recent[i].first).put("b", recent[i].second))
+            }
+            val rawIndices = YueNative.nativeAiRankCandidates(q, candArr.toString(), limit)
+            val idxArr = runCatching { JSONArray(rawIndices) }.getOrNull()
+            if (idxArr != null) {
+                for (k in 0 until idxArr.length()) {
+                    val idx = idxArr.optInt(k, -1)
+                    if (idx in recent.indices) rankedPairs.add(recent[idx])
+                }
+            }
+        }
+        if (rankedPairs.isEmpty() && q.isNotEmpty()) {
+            val cleanQ = "%$q%"
+            YueDbHelper(ctx).use { dbHelper ->
+                runCatching {
+                    dbHelper.readableDatabase.rawQuery(
+                        "SELECT title, url FROM $table WHERE title LIKE ? OR url LIKE ? ORDER BY $orderCol DESC LIMIT ?",
+                        arrayOf(cleanQ, cleanQ, limit.toString())
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            rankedPairs.add(c.getString(0).orEmpty() to c.getString(1).orEmpty())
+                        }
+                    }
+                }
+            }
+        } else if (q.isEmpty()) {
+            for (p in recent.take(limit)) rankedPairs.add(p)
+        }
+        val items = JSONArray()
+        for ((t, u) in rankedPairs) {
+            items.put(JSONObject().put("title", t).put("url", u))
+        }
+        val first = rankedPairs.firstOrNull()
+        val card = if (first != null && first.second.isNotEmpty()) {
+            AgentActionCard("web", first.first.ifBlank { first.second }, first.second, actionUrl = first.second)
+        } else null
+        return ToolExecResult(JSONObject().put("ok", true).put("count", items.length()).put("items", items), card)
+    }
+
+    /** Offline browser-data fallback when network/API keys are unavailable. */
+    fun searchBrowserOfflineFallback(ctx: Context, query: String): ToolExecResult {
+        val wantHistory = query.contains("lịch sử", ignoreCase = true) || query.contains("history", ignoreCase = true)
+        val table = if (wantHistory) "history" else "bookmarks"
+        val orderCol = if (wantHistory) "visited_ms" else "created_ms"
+        val cleaned = query
+            .replace(Regex("(?i)\\b(tìm|tim|xem|kiểm tra|lịch sử|lich su|dấu trang|dau trang|bookmarks?|history|trong|của|cua)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return queryDbList(ctx, table, orderCol, cleaned.ifBlank { query }, 5)
+    }
+
+    private fun fetchPageText(rawUrl: String): ToolExecResult {
+        val url = rawUrl.trim()
+        if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "Only http/https URLs supported"))
+        }
+        if (YueNative.nativeIsLoopbackOrPrivate(url)) {
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "Blocked private/loopback URL"))
+        }
+        val cacheKey = "page:$url"
+        getCachedWeb(cacheKey)?.let { return it }
+        if (System.currentTimeMillis() < webCircuitOpenUntilMs) {
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "Page fetch paused temporarily offline"))
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 9_000
+                readTimeout = 11_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                recordWebFailure()
+                return ToolExecResult(JSONObject().put("ok", false).put("error", "HTTP $code"))
+            }
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            conn.inputStream.use { inp ->
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() >= 160 * 1024) break
+                }
+            }
+            val rawHtml = out.toString("UTF-8")
+            val clean = if (YueNative.ensureLoaded()) {
+                YueNative.nativeAiHtmlToCleanText(rawHtml, 4500)
+            } else {
+                rawHtml.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").take(4500)
+            }
+            val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
+            val res = ToolExecResult(
+                JSONObject().put("ok", true).put("url", url).put("text", clean),
+                AgentActionCard("web", host.ifBlank { url }, url, actionUrl = url)
+            )
+            recordWebSuccess(cacheKey, res)
+            res
+        } catch (e: Exception) {
+            recordWebFailure()
+            ToolExecResult(JSONObject().put("ok", false).put("error", e.message ?: "Fetch failed"))
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun openInYue(ctx: Context, raw: String): ToolExecResult {
+        val q = raw.trim()
+        if (q.isEmpty()) return ToolExecResult(JSONObject().put("ok", false).put("error", "Empty URL or query"))
+        val target = if (q.startsWith("http://") || q.startsWith("https://")) {
+            q
+        } else {
+            "https://www.google.com/search?q=${Uri.encode(q)}"
+        }
+        ctx.startActivity(
+            Intent(ctx, YueBrowserActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = Uri.parse(target)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        return ToolExecResult(
+            JSONObject().put("ok", true).put("opened", target),
+            AgentActionCard("web", q, target, actionUrl = target)
+        )
+    }
+
+    private fun setTimer(ctx: Context, seconds: Int, label: String): ToolExecResult {
+        val s = seconds.coerceIn(1, 86400)
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, s)
+            if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (intent.resolveActivity(ctx.packageManager) != null) {
+            ctx.startActivity(intent)
+            ToolExecResult(
+                JSONObject().put("ok", true).put("seconds", s),
+                AgentActionCard("timer", "Hẹn giờ ${s}s", label.ifBlank { "Ứng dụng Đồng hồ" })
+            )
+        } else {
+            ToolExecResult(JSONObject().put("ok", false).put("error", "No Clock app found"))
+        }
+    }
+
+    private fun setAlarm(ctx: Context, hour: Int, minute: Int, label: String): ToolExecResult {
+        val h = hour.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        val hhmm = String.format(Locale.US, "%02d:%02d", h, m)
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, h)
+            putExtra(AlarmClock.EXTRA_MINUTES, m)
+            if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (intent.resolveActivity(ctx.packageManager) != null) {
+            ctx.startActivity(intent)
+            ToolExecResult(
+                JSONObject().put("ok", true).put("time", hhmm),
+                AgentActionCard("alarm", "Báo thức $hhmm", label.ifBlank { "Ứng dụng Đồng hồ" })
+            )
+        } else {
+            ToolExecResult(JSONObject().put("ok", false).put("error", "No Clock app found"))
+        }
+    }
+
+    private fun openApp(ctx: Context, appName: String): ToolExecResult {
+        val res = YueLocalActionRouter.tryHandle(ctx, "mở ${appName.trim()}")
+        return if (res is YueLocalActionRouter.RouteResult.Handled) {
+            ToolExecResult(JSONObject().put("ok", true).put("message", res.replyText), res.card)
+        } else {
+            ToolExecResult(JSONObject().put("ok", false).put("error", "App not found: $appName"))
+        }
+    }
+
+    private fun deviceAction(ctx: Context, action: String, target: String): ToolExecResult {
+        val res = YueLocalActionRouter.executeDeviceAction(ctx, action, target)
+        return if (res is YueLocalActionRouter.RouteResult.Handled) {
+            ToolExecResult(JSONObject().put("ok", true).put("message", res.replyText), res.card)
+        } else {
+            ToolExecResult(JSONObject().put("ok", false).put("error", "Unsupported or unavailable action: $action"))
+        }
+    }
+
+    private fun prepareCallOrSms(ctx: Context, mode: String, phone: String, message: String): ToolExecResult {
+        val num = phone.trim()
+        if (num.isEmpty()) return ToolExecResult(JSONObject().put("ok", false).put("error", "Missing phone number"))
+        return if (mode.equals("sms", ignoreCase = true)) {
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$num")).apply {
+                if (message.isNotBlank()) putExtra("sms_body", message)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                ctx.startActivity(intent)
+                ToolExecResult(
+                    JSONObject().put("ok", true).put("mode", "sms").put("to", num),
+                    AgentActionCard("sms", "Nhắn tin tới $num", message.ifBlank { "SMS" })
+                )
+            } else {
+                ToolExecResult(JSONObject().put("ok", false).put("error", "No SMS app found"))
+            }
+        } else {
+            ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ToolExecResult(
+                JSONObject().put("ok", true).put("mode", "dial").put("to", num),
+                AgentActionCard("dial", "Quay số $num", "Nhấn Gọi để xác nhận")
+            )
+        }
+    }
+
+    private fun handoffAssistant(ctx: Context, assistantName: String, query: String): ToolExecResult {
+        val targetNorm = assistantName.lowercase(Locale.ROOT)
+        val match = YueDeviceAssistants.discoverAssistants(ctx).firstOrNull {
+            val l = it.label.lowercase(Locale.ROOT)
+            val p = it.packageName.lowercase(Locale.ROOT)
+            l.contains(targetNorm) || p.contains(targetNorm) || (targetNorm == "yoyo" && p.contains("magicvoice"))
+        } ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Assistant not found: $assistantName"))
+
+        val ok = YueDeviceAssistants.handoffToAssistant(ctx, match, query)
+        return ToolExecResult(
+            JSONObject().put("ok", ok).put("target", match.label).put("copied", query),
+            AgentActionCard("assistant", match.label, query.ifBlank { match.packageName }, actionPackage = match.packageName)
+        )
+    }
+
+    fun executeBrowserControl(ctx: Context, action: String, url: String = "", title: String = ""): ToolExecResult {
+        val act = action.trim().lowercase(Locale.ROOT)
+        return when (act) {
+            "bookmark_current", "bookmark", "save_bookmark" -> {
+                val targetUrl = url.ifBlank { activePageUrl }.trim()
+                if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
+                    return ToolExecResult(
+                        JSONObject().put("ok", false).put("message", "Chưa có trang web đang mở để lưu vào Dấu trang.")
+                    )
+                }
+                val targetTitle = title.ifBlank { activePageTitle }.ifBlank { targetUrl }
+                runCatching {
+                    val cv = ContentValues().apply {
+                        put("url", targetUrl)
+                        put("title", targetTitle)
+                        put("created_ms", System.currentTimeMillis())
+                        put("folder", "")
+                        put("favorite", 0)
+                        put("read_later", 0)
+                        put("offline_path", "")
+                    }
+                    YueDbHelper(ctx).writableDatabase.insertWithOnConflict(
+                        "bookmarks",
+                        null,
+                        cv,
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                }
+                val msg = "Đã lưu '$targetTitle' vào Dấu trang Yue."
+                ToolExecResult(
+                    JSONObject().put("ok", true).put("message", msg).put("url", targetUrl),
+                    AgentActionCard("bookmark", "Đã lưu Dấu trang", targetTitle, actionUrl = targetUrl)
+                )
+            }
+            "open_incognito", "incognito", "private_tab" -> {
+                val i = Intent(ctx, YueIncognitoActivity::class.java).apply {
+                    if (url.startsWith("http")) {
+                        setAction(Intent.ACTION_VIEW)
+                        data = Uri.parse(url)
+                    }
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                val msg = "Đã mở tab Ẩn danh mới trên trình duyệt Yue."
+                ToolExecResult(
+                    JSONObject().put("ok", true).put("message", msg),
+                    AgentActionCard("browser", "Tab Ẩn danh mới", "Trình duyệt Yue")
+                )
+            }
+            "toggle_shields", "shields_on", "shields_off" -> {
+                val cur = YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_SHIELDS_ENABLED, true)
+                val next = when (act) {
+                    "shields_on" -> true
+                    "shields_off" -> false
+                    else -> !cur
+                }
+                YuePrefsClient.putBool(ctx, YuePrefsClient.KEY_SHIELDS_ENABLED, next)
+                ShieldsManager.invalidateCaches(ctx)
+                YuePrefsClient.bumpShieldsGeneration(ctx)
+                YueDnsVpnService.applyNativeOptions(ctx)
+                val stateLabel = if (next) "Bật" else "Tắt"
+                val msg = "Đã $stateLabel Yue Shields (chặn quảng cáo & trình theo dõi)."
+                ToolExecResult(
+                    JSONObject().put("ok", true).put("enabled", next).put("message", msg),
+                    AgentActionCard("shields", "Yue Shields: $stateLabel", "Bảo vệ quyền riêng tư")
+                )
+            }
+            else -> {
+                val i = Intent(ctx, YueBrowserActivity::class.java).apply {
+                    setAction(Intent.ACTION_VIEW)
+                    data = Uri.parse(if (url.startsWith("http")) url else "yue://newtab")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(i)
+                val msg = "Đã mở tab mới trên trình duyệt Yue."
+                ToolExecResult(
+                    JSONObject().put("ok", true).put("message", msg),
+                    AgentActionCard("browser", "Tab mới Yue", url.ifBlank { "Trang chủ Yue" }, actionUrl = url.takeIf { it.startsWith("http") }.orEmpty())
+                )
+            }
+        }
+    }
+
+    private fun executeNhacQuanBridge(
+        ctx: Context,
+        action: String,
+        query: String,
+        source: String,
+        shuffle: Boolean,
+        autoPlay: Boolean,
+        videoMode: Boolean,
+        savePlaylist: Boolean,
+        deltaSeconds: Int = 0,
+        minutes: Int = 0,
+        cancel: Boolean = false,
+        index: Int = -1
+    ): ToolExecResult {
+        val out = when (action.trim().lowercase(Locale.ROOT)) {
+            "get_status", "status" -> YueEcosystemBridge.getStatus(ctx)
+            "control" -> YueEcosystemBridge.controlPlayback(ctx, query.ifBlank { "toggle" })
+            "play_song", "play" -> YueEcosystemBridge.playSong(ctx, query)
+            "chieu_am_search", "chieu_am", "chieu_anh", "youtube_search" ->
+                YueEcosystemBridge.searchAndPlayChieuAm(ctx, query, autoPlay, videoMode)
+            "vault_play", "play_vault", "vault" -> {
+                val src = source.ifBlank { query }
+                val q = if (source.isNotBlank()) query else ""
+                YueEcosystemBridge.playVault(ctx, src, q, shuffle, autoPlay)
+            }
+            "set_eq", "eq", "audio_fx", "sound_effect" ->
+                YueEcosystemBridge.setAudioEffect(ctx, query)
+            "browse", "browse_library", "library" -> {
+                val lowerQ = query.lowercase(Locale.ROOT)
+                val sec = when {
+                    lowerQ.contains("yêu thích") || lowerQ.contains("yeu thich") || lowerQ.contains("fav") -> "favorites"
+                    lowerQ.contains("lịch sử") || lowerQ.contains("lich su") || lowerQ.contains("hist") -> "history"
+                    lowerQ.contains("bxh") || lowerQ.contains("xếp hạng") || lowerQ.contains("chart") -> "charts"
+                    lowerQ.contains("show") || lowerQ.contains("phim") || lowerQ.contains("ost") -> "shows"
+                    else -> "playlists"
+                }
+                YueEcosystemBridge.browseNhacQuan(ctx, sec, query, autoPlay)
+            }
+            "navigate", "open_screen", "screen" -> YueEcosystemBridge.openNhacQuanScreen(ctx, query)
+            "ask_triam", "triam", "playlist" -> YueEcosystemBridge.askTriAm(ctx, query, autoPlay, savePlaylist)
+            "toggle_favorite", "favorite", "fav" -> YueEcosystemBridge.toggleFavorite(ctx)
+            "seek_offset", "seek" -> {
+                val secs = if (deltaSeconds != 0) deltaSeconds else query.trim().toIntOrNull() ?: 15
+                YueEcosystemBridge.seekPlayback(ctx, secs * 1000L)
+            }
+            "sleep_timer", "timer" -> {
+                val mins = if (minutes > 0) minutes else query.trim().toIntOrNull() ?: 0
+                YueEcosystemBridge.setSleepTimer(ctx, mins, cancel || mins <= 0)
+            }
+            "queue" -> {
+                val idx = if (index > 0) index else query.trim().toIntOrNull() ?: -1
+                YueEcosystemBridge.manageQueue(ctx, idx)
+            }
+            else -> YueEcosystemBridge.playSong(ctx, query)
+        }
+        val payload = JSONObject(out.rawJson.toString())
+            .put("ok", out.ok)
+            .put("message", out.message)
+        return ToolExecResult(payload, out.card)
+    }
+
+    private fun getCurrentLocationWeather(ctx: Context, forceRefresh: Boolean): ToolExecResult {
+        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val hasPerm = YueWeatherHelper.hasLocationPermission(ctx)
+        val svcEnabled = YueWeatherHelper.isLocationServiceEnabled(ctx)
+        val brief = YueWeatherHelper.refreshIfStale(ctx, forceRefresh = forceRefresh)
+        val payload = JSONObject()
+            .put("ok", brief != null)
+            .put("has_location_permission", hasPerm)
+            .put("location_service_enabled", svcEnabled)
+            .put("used_device_location", brief?.usedDeviceLocation ?: false)
+            .put("city", brief?.city.orEmpty())
+            .put("latitude", if (brief != null && !brief.latitude.isNaN()) brief.latitude else JSONObject.NULL)
+            .put("longitude", if (brief != null && !brief.longitude.isNaN()) brief.longitude else JSONObject.NULL)
+            .put("temp_c", brief?.tempC ?: 0)
+            .put("feels_c", brief?.feelsC ?: 0)
+            .put("humidity", brief?.humidity ?: 0)
+            .put("min_c", brief?.minC ?: 0)
+            .put("max_c", brief?.maxC ?: 0)
+            .put("rain_chance_pct", brief?.rainChancePct ?: 0)
+            .put("condition", brief?.conditionText(isVi).orEmpty())
+            .put("summary", brief?.promptLine().orEmpty())
+
+        if (brief == null) {
+            val title = if (isVi) "Chưa thể định vị" else "Unable to locate"
+            val sub = when {
+                !hasPerm -> if (isVi) "Chưa có quyền Vị trí cho Yue" else "Location permission not granted"
+                !svcEnabled -> if (isVi) "GPS/Vị trí trên máy đang tắt" else "Device GPS/Location is OFF"
+                else -> if (isVi) "Kiểm tra kết nối mạng hoặc GPS" else "Check network or GPS connection"
+            }
+            return ToolExecResult(payload, AgentActionCard("device", title, sub))
+        }
+        val locLabel = brief.city.ifBlank {
+            if (isVi) "Khu vực hiện tại" else "Current area"
+        }
+        val sourceTag = when {
+            brief.usedDeviceLocation -> if (isVi) "GPS/Thiết bị" else "GPS/Device"
+            !hasPerm -> if (isVi) "IP (chưa cấp quyền vị trí)" else "IP (no location permission)"
+            !svcEnabled -> if (isVi) "IP (GPS máy đang tắt)" else "IP (GPS OFF)"
+            else -> if (isVi) "Ước lượng IP" else "IP estimate"
+        }
+        val subtitle = "${brief.tempC}\u00B0C \u2022 ${brief.conditionText(isVi)} \u2022 $sourceTag"
+        return ToolExecResult(payload, AgentActionCard("device", locLabel, subtitle))
+    }
+}

@@ -158,6 +158,56 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             )
             """.trimIndent()
         )
+        createAiTables(db)
+    }
+
+    private fun createAiTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ai_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                persona_id TEXT NOT NULL DEFAULT 'a_yue',
+                provider TEXT NOT NULL DEFAULT 'gemini',
+                model TEXT NOT NULL DEFAULT '',
+                created_ms INTEGER NOT NULL,
+                updated_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ai_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                attached_url TEXT NOT NULL DEFAULT '',
+                attached_title TEXT NOT NULL DEFAULT '',
+                created_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_ai_msg_session ON ai_messages(session_id, id ASC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ai_memory (
+                k TEXT PRIMARY KEY NOT NULL,
+                v TEXT NOT NULL,
+                updated_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ai_skills (
+                name TEXT PRIMARY KEY NOT NULL,
+                trigger_keywords TEXT NOT NULL,
+                instructions TEXT NOT NULL,
+                updated_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -270,6 +320,32 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             }
             db.insertWithOnConflict("adblock_subscriptions", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
         }
+        if (oldVersion < 11) {
+            createAiTables(db)
+        }
+        if (oldVersion < 12) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS ai_memory (
+                    k TEXT PRIMARY KEY NOT NULL,
+                    v TEXT NOT NULL,
+                    updated_ms INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
+        if (oldVersion < 13) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS ai_skills (
+                    name TEXT PRIMARY KEY NOT NULL,
+                    trigger_keywords TEXT NOT NULL,
+                    instructions TEXT NOT NULL,
+                    updated_ms INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
     }
 
     private fun seedDefaultShortcuts(db: SQLiteDatabase) {
@@ -326,7 +402,7 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "yue_browser.db"
-        private const val DB_VERSION = 10
+        private const val DB_VERSION = 13
 
         private val YUE_HOTFIX = "Yue Hotfix" to "${YueHub.BASE_URL}/shields/hotfix.txt"
 

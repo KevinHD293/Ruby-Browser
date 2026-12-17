@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Yue Browser Abyssal Jade-Ocean Squircle Backdrop -->
+    <path android:pathData="M24,6 H84 A18,18 0 0,1 102,24 V84 A18,18 0 0,1 84,102 H24 A18,18 0 0,1 6,84 V24 A18,18 0 0,1 24,6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="10"
+                android:startY="6"
+                android:endX="98"
+                android:endY="102"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF206B7A" />
+                <item android:offset="0.50" android:color="#FF113C59" />
+                <item android:offset="1.0" android:color="#FF0A1626" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft Celadon Aura -->
+    <path android:pathData="M54,54 m-44,0 a44,44 0 1,0 88,0 a44,44 0 1,0 -88,0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="58"
+                android:centerY="48"
+                android:gradientRadius="42"
+                android:type="radial">
+                <item android:offset="0.0" android:color="#6E4CCEDA" />
+                <item android:offset="0.58" android:color="#242E8EA3" />
+                <item android:offset="1.0" android:color="#000A1626" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Outer Celestial AI Orbital Ring -->
+    <path
+        android:pathData="M54,21 A33,33 0 1,0 87,54 A33,33 0 1,0 54,21"
+        android:strokeColor="#647CDEE8"
+        android:strokeWidth="1.5" />
+
+    <!-- Sculpted Pearl-to-Celadon Crescent Moon ("Yue") -->
+    <path android:pathData="M54.5,27.5 A23.5,23.5 0 1,0 73.5,67.0 A19.0,19.0 0 1,1 54.5,27.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="31"
+                android:startY="28"
+                android:endX="72"
+                android:endY="74"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FFFFFFFF" />
+                <item android:offset="0.58" android:color="#FFEBF9FB" />
+                <item android:offset="1.0" android:color="#FFA6E3EC" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Tapered Celadon Mist Ribbon -->
+    <path android:pathData="M37.5,73.5 C50.5,70.2 63.0,65.5 73.8,56.5 C64.5,68.2 52.2,74.2 37.5,73.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="38"
+                android:startY="74"
+                android:endX="74"
+                android:endY="56"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#B46CD6E0" />
+                <item android:offset="0.55" android:color="#EEB8F2F7" />
+                <item android:offset="1.0" android:color="#D696E8F0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Primary Aerodynamic Silk Wind Swoosh -->
+    <path android:pathData="M26.5,69.0 C44.0,63.2 60.5,57.0 78.2,43.8 C64.8,61.2 48.2,69.2 26.5,69.0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="26"
+                android:startY="69"
+                android:endX="78"
+                android:endY="44"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#E6F0FAFC" />
+                <item android:offset="0.45" android:color="#FFFFFFFF" />
+                <item android:offset="1.0" android:color="#FFE4F8FA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Prominent Luminous Celestial AI Star Spark (A Yue Twin-Star) -->
+    <path
+        android:fillColor="#484CCEDA"
+        android:pathData="M65.5,27.0 Q66.5,38.0 77.5,39.0 Q66.5,40.0 65.5,51.0 Q64.5,40.0 53.5,39.0 Q64.5,38.0 65.5,27.0 Z" />
+    <path
+        android:fillColor="#FFFFFCF0"
+        android:pathData="M65.5,29.8 Q66.1,38.3 74.6,39.0 Q66.1,39.7 65.5,48.2 Q64.9,39.7 56.4,39.0 Q64.9,38.3 65.5,29.8 Z" />
+    <path
+        android:fillColor="#FFA6E3EC"
+        android:pathData="M77.0,22.5 Q77.4,26.1 81.0,26.5 Q77.4,26.9 77.0,30.5 Q76.6,26.9 73.0,26.5 Q76.6,26.1 77.0,22.5 Z" />
+</vector>

@@ -1,0 +1,1718 @@
+package vn.tp.yue.ui
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.util.Base64
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import vn.tp.yue.R
+import vn.tp.yue.ai.AgentActionCard
+import vn.tp.yue.ai.AiMessage
+import vn.tp.yue.ai.YueAgentTools
+import vn.tp.yue.ai.YueEcosystemBridge
+import vn.tp.yue.ai.YueWeatherHelper
+import vn.tp.yue.ai.AiModelTier
+import vn.tp.yue.ai.AiPageContext
+import vn.tp.yue.ai.AiPersona
+import vn.tp.yue.ai.AiProvider
+import vn.tp.yue.ai.YueAiClient
+import vn.tp.yue.ai.YueAiEcosystemKnowledge
+import vn.tp.yue.ai.YueAiKeyStore
+import vn.tp.yue.ai.YueAiRepository
+import vn.tp.yue.ai.YueAiSpeechInput
+import vn.tp.yue.ai.YueAiVoiceEngine
+import vn.tp.yue.ai.YueDeviceAssistants
+import vn.tp.yue.ai.YueLocalActionRouter
+import vn.tp.yue.core.WindowInsetsControllerCompat
+import vn.tp.yue.core.YueBrowserActivity
+import java.io.ByteArrayOutputStream
+
+/**
+ * A Yue — YOYO / Gemini-style Floating Blur Overlay & Expandable AI Agent Workspace:
+ * - Launches as a translucent Frosted Glass bottom overlay over browser/other apps (Compact <-> Fullscreen)
+ * - Features YueAssistantGlowView (accent edge aura + live RMS voice wave)
+ * - Renders Markdown + Code Cards + interactive Action Cards + Follow-up chips
+ * - Uses Multi-Service Auto-Failover Pool (Gemini, Gemma 4, Groq, OpenRouter, NVIDIA, Mistral, DeepSeek)
+ */
+class YueAiChatActivity : Activity() {
+
+    private lateinit var palette: YueTheme.Palette
+    private lateinit var repo: YueAiRepository
+    private lateinit var voiceEngine: YueAiVoiceEngine
+    private lateinit var speechInput: YueAiSpeechInput
+
+    private val scopeJob = SupervisorJob()
+    private val uiScope = CoroutineScope(Dispatchers.Main + scopeJob)
+    private var activeJob: Job? = null
+
+    private lateinit var scrimRoot: FrameLayout
+    private lateinit var sheetCard: LinearLayout
+    private lateinit var glowView: YueAssistantGlowView
+    private lateinit var dragHandle: View
+    private lateinit var expandBtn: ImageView
+    private lateinit var messagesScroll: ScrollView
+    private lateinit var messagesCol: LinearLayout
+    private lateinit var emptyStateBox: LinearLayout
+    private lateinit var inputEt: EditText
+    private lateinit var sendBtn: ImageView
+    private lateinit var micBtn: ImageView
+    private lateinit var imageBtn: ImageView
+    private lateinit var attachPageChip: TextView
+    private lateinit var searchChip: TextView
+    private lateinit var statusLineTv: TextView
+    private lateinit var pendingImageChip: TextView
+
+    private var activeThemeIdSnapshot: String = ""
+    private var currentSessionId: Long = -1L
+    private var messages: MutableList<AiMessage> = ArrayList()
+    private var availablePageContext: AiPageContext? = null
+    private var attachPageEnabled: Boolean = false
+    private var lastInputWasVoice: Boolean = false
+    private var lastTurnSpoke: Boolean = false
+    private var isSpeaking: Boolean = false
+    private var isExpandedFullscreen: Boolean = false
+    private var overlayRequested: Boolean = true
+    private var isDismissing: Boolean = false
+    private var pendingImageBase64: String? = null
+    private var lastWeatherBrief: YueWeatherHelper.WeatherBrief? = null
+    private var weatherFetchFinished: Boolean = false
+    private var deferAutoVoiceForLocPerm: Boolean = false
+    private var lastLocPermState: Boolean = false
+    private var lastLocServiceState: Boolean = false
+    private var nhacQuanNowPlaying: String = ""
+
+    private var streamingBubbleTv: TextView? = null
+    private var streamingBubbleBox: LinearLayout? = null
+    private var streamingWrapper: LinearLayout? = null
+    private val pendingCards = ArrayList<AgentActionCard>()
+    private var lastUsedModel: String = ""
+    private val speakerBtns = ArrayList<ImageView>()
+    private var companionHintTv: TextView? = null
+    private var companionHintIdx = 0
+    private val companionTicker = object : Runnable {
+        override fun run() {
+            val tv = companionHintTv ?: return
+            if (isFinishing || isDestroyed || messages.isNotEmpty() || emptyStateBox.visibility != View.VISIBLE) return
+            val hints = listOf(
+                getString(R.string.ai_hint_1),
+                getString(R.string.ai_hint_2),
+                getString(R.string.ai_hint_3),
+                getString(R.string.ai_hint_4)
+            )
+            companionHintIdx = (companionHintIdx + 1) % hints.size
+            tv.animate().alpha(0f).setDuration(140L).withEndAction {
+                tv.text = hints[companionHintIdx]
+                tv.animate().alpha(1f).setDuration(180L).start()
+            }.start()
+            tv.postDelayed(this, 6_500L)
+        }
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(YueLocaleHelper.wrap(newBase))
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        overridePendingTransition(0, 0)
+        palette = YueTheme.resolve(this, false)
+        activeThemeIdSnapshot = YueThemeEngine.activeThemeId(this)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        overlayRequested = intent?.getBooleanExtra(EXTRA_OVERLAY_MODE, YueAiKeyStore.isFloatingOverlayMode(this))
+            ?: YueAiKeyStore.isFloatingOverlayMode(this)
+        isExpandedFullscreen = !overlayRequested
+
+        HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, !isExpandedFullscreen || YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true, 36)
+
+        repo = YueAiRepository(this)
+        lastWeatherBrief = YueWeatherHelper.getCachedBrief(this)
+        voiceEngine = YueAiVoiceEngine(
+            context = this,
+            onSpeakingChanged = { speaking ->
+                isSpeaking = speaking
+                updateSpeakerButtons()
+                refreshGlowState()
+            },
+            onAllDone = {
+                refreshGlowState()
+                if (lastTurnSpoke &&
+                    YueAiKeyStore.isContinuousVoice(this) &&
+                    activeJob == null
+                ) {
+                    sheetCard.postDelayed({
+                        if (!isFinishing && !isDestroyed && !isDismissing && activeJob == null && speechInput.hasMicPermission()) {
+                            speechInput.start(REQ_VOICE_FALLBACK)
+                        }
+                    }, 260L)
+                }
+            }
+        )
+        speechInput = YueAiSpeechInput(
+            activity = this,
+            onListeningChanged = { listening ->
+                updateMicVisual(listening)
+                refreshGlowState()
+            },
+            onRmsLevel = { rms -> glowView.updateRmsDb(rms) },
+            onPartialText = { partial ->
+                inputEt.setText(partial)
+                inputEt.setSelection(partial.length)
+            },
+            onResultText = { spoken ->
+                lastInputWasVoice = true
+                inputEt.setText(spoken)
+                sendCurrentMessage()
+            },
+            onErrorMsg = { msg -> YueToast.show(this, msg) }
+        )
+
+        lastLocPermState = YueWeatherHelper.hasLocationPermission(this)
+        lastLocServiceState = YueWeatherHelper.isLocationServiceEnabled(this)
+        val shouldAutoPromptLoc = !lastLocPermState && !YueWeatherHelper.wasLocationPrompted(this)
+        deferAutoVoiceForLocPerm = shouldAutoPromptLoc
+
+        buildUi()
+        applyWindowLayoutMode(animate = true)
+        handleIncomingIntent(intent)
+        refreshLiveSmartBriefAsync()
+        if (shouldAutoPromptLoc) {
+            sheetCard.postDelayed({
+                if (!isFinishing && !isDestroyed && !isDismissing && !YueWeatherHelper.hasLocationPermission(this)) {
+                    YueWeatherHelper.markLocationPrompted(this)
+                    requestPermissions(
+                        arrayOf(
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                            android.Manifest.permission.ACCESS_FINE_LOCATION
+                        ),
+                        REQ_LOCATION_PERMISSION
+                    )
+                }
+            }, 420L)
+        }
+        uiScope.launch(Dispatchers.IO) {
+            repo.seedDefaultSkillsIfEmpty()
+            YueAiEcosystemKnowledge.refreshManifestIfStale(this@YueAiChatActivity)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        isDismissing = false
+        overlayRequested = intent.getBooleanExtra(EXTRA_OVERLAY_MODE, YueAiKeyStore.isFloatingOverlayMode(this))
+        isExpandedFullscreen = !overlayRequested
+        applyWindowLayoutMode(animate = true)
+        handleIncomingIntent(intent)
+        refreshLiveSmartBriefAsync()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val livePalette = YueTheme.resolve(this, false)
+        val liveThemeId = YueThemeEngine.activeThemeId(this)
+        if (livePalette != palette || liveThemeId != activeThemeIdSnapshot) {
+            palette = livePalette
+            activeThemeIdSnapshot = liveThemeId
+            buildUi()
+            applyWindowLayoutMode(animate = false)
+            renderMessages()
+        } else {
+            renderEmptyStateCard()
+            updateModeChips()
+        }
+        val curPerm = YueWeatherHelper.hasLocationPermission(this)
+        val curSvc = YueWeatherHelper.isLocationServiceEnabled(this)
+        val locBecameAvailable = (!lastLocPermState && curPerm) || (!lastLocServiceState && curSvc)
+        lastLocPermState = curPerm
+        lastLocServiceState = curSvc
+        refreshLiveSmartBriefAsync(forceWeather = locBecameAvailable)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val livePalette = YueTheme.resolve(this, false, newConfig.uiMode)
+        if (livePalette != palette) {
+            palette = livePalette
+            buildUi()
+            applyWindowLayoutMode(animate = false)
+            renderMessages()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (!isExpandedFullscreen && !isDismissing) {
+            dismissSmoothly()
+        } else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
+    }
+
+    private fun refreshLiveSmartBriefAsync(forceWeather: Boolean = false) {
+        uiScope.launch(Dispatchers.IO) {
+            val freshWx = YueWeatherHelper.refreshIfStale(this@YueAiChatActivity, forceWeather)
+            val firstFinish = !weatherFetchFinished
+            weatherFetchFinished = true
+            val nqPlaying = runCatching {
+                if (YueEcosystemBridge.isNhacQuanBridgeReady(this@YueAiChatActivity)) {
+                    val st = YueEcosystemBridge.getStatus(this@YueAiChatActivity)
+                    if (st.ok && st.rawJson.optBoolean("playing", false)) {
+                        st.rawJson.optString("title").trim()
+                    } else ""
+                } else ""
+            }.getOrDefault("")
+            val wxChanged = freshWx != null && (freshWx.updatedMs != lastWeatherBrief?.updatedMs || forceWeather)
+            val nqChanged = nqPlaying != nhacQuanNowPlaying
+            if (wxChanged) lastWeatherBrief = freshWx
+            if (nqChanged) nhacQuanNowPlaying = nqPlaying
+            if (wxChanged || nqChanged || (firstFinish && lastWeatherBrief == null)) {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && messages.isEmpty()) {
+                        renderEmptyStateCard()
+                    }
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun dismissSmoothly() {
+        if (isDismissing || isFinishing || isDestroyed) return
+        isDismissing = true
+        speechInput.stop()
+        voiceEngine.stopSpeaking()
+        scrimRoot.animate().alpha(0f).setDuration(YueMotion.EXIT_MS).setInterpolator(YueMotion.ACCELERATE).start()
+        sheetCard.animate()
+            .translationY(dp(72f).toFloat())
+            .scaleX(0.95f)
+            .scaleY(0.95f)
+            .alpha(0f)
+            .setDuration(YueMotion.EXIT_MS)
+            .setInterpolator(YueMotion.ACCELERATE)
+            .withLayer()
+            .withEndAction {
+                finish()
+                overridePendingTransition(0, 0)
+            }
+            .start()
+    }
+
+    override fun onPause() {
+        speechInput.stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        companionHintTv?.removeCallbacks(companionTicker)
+        activeJob?.cancel()
+        scopeJob.cancel()
+        voiceEngine.release()
+        speechInput.release()
+        super.onDestroy()
+    }
+
+    private fun buildUi() {
+        val skin = YueThemeEngine.activeSkin(this)
+        val composerRadius = (skin?.pillRadiusDp ?: 22f).coerceIn(16f, 26f)
+
+        scrimRoot = FrameLayout(this).apply {
+            setBackgroundColor(if (isExpandedFullscreen) Color.TRANSPARENT else 0x52000000)
+            setOnClickListener {
+                if (!isExpandedFullscreen) dismissSmoothly()
+            }
+        }
+        WindowInsetsControllerCompat.applySystemInsets(scrimRoot, applyTop = true, applyBottom = true)
+
+        sheetCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { }
+        }
+
+        // YOYO / Gemini glow aura & live RMS voice wave at top edge
+        glowView = YueAssistantGlowView(this).apply {
+            setPalette(palette)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18f))
+        }
+        sheetCard.addView(glowView)
+
+        dragHandle = View(this).apply {
+            background = YueTheme.rounded(YueTheme.withAlpha(palette.textSecondary, 90), 2f, this@YueAiChatActivity)
+            layoutParams = FrameLayout.LayoutParams(dp(36f), dp(4f), Gravity.CENTER)
+        }
+        val dragArea = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(22f))
+            addView(dragHandle)
+        }
+        var dragDownStartY = 0f
+        dragArea.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    dragDownStartY = ev.rawY
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy = (ev.rawY - dragDownStartY).coerceAtLeast(0f)
+                    if (dy > 0f) sheetCard.translationY = dy * 0.72f
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    val dy = ev.rawY - dragDownStartY
+                    if (!isExpandedFullscreen && dy > dp(80f)) {
+                        dismissSmoothly()
+                    } else if (isExpandedFullscreen && dy > dp(96f)) {
+                        sheetCard.translationY = 0f
+                        isExpandedFullscreen = false
+                        applyWindowLayoutMode(animate = true)
+                    } else {
+                        sheetCard.animate().translationY(0f).setDuration(220L).setInterpolator(YueMotion.DECELERATE).start()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+        sheetCard.addView(dragArea)
+
+        // Compact header bar with Brand + Expand/Collapse + Actions
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), dp(2f), dp(10f), dp(6f))
+        }
+        val brandBadge = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            val starTint = if (palette.isDark) Color.WHITE else palette.accent
+            setImageDrawable(YueIcons.ayueEmblem(this@YueAiChatActivity, palette.accent, starTint, 24f))
+            layoutParams = LinearLayout.LayoutParams(dp(28f), dp(28f)).apply { marginEnd = dp(6f) }
+        }
+        val titleTv = YueTheme.text(this, getString(R.string.ai_ayue_title), 17f, palette.textPrimary, medium = true).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        expandBtn = headerIconBtn(YueIcons.CHEVRON_UP, R.string.ai_expand_collapse) {
+            isExpandedFullscreen = !isExpandedFullscreen
+            applyWindowLayoutMode(animate = true)
+        }
+        topBar.addView(brandBadge)
+        topBar.addView(titleTv)
+        topBar.addView(expandBtn)
+        topBar.addView(headerIconBtn(YueIcons.PLUS, R.string.ai_new_chat) { startNewChat() })
+        topBar.addView(headerIconBtn(YueIcons.HISTORY, R.string.ai_history) {
+            YueAiDialogs.showHistorySheet(
+                activity = this,
+                palette = palette,
+                repo = repo,
+                onSelect = { session -> loadSession(session.id) },
+                onDeletedCurrent = { deletedId ->
+                    if (deletedId == currentSessionId) startNewChat()
+                }
+            )
+        })
+        topBar.addView(headerIconBtn(YueIcons.SETTINGS, R.string.ai_settings_title) {
+            startActivity(YueSettingsActivity.createIntent(this, YueSettingsActivity.PAGE_KEY_AI))
+        })
+        topBar.addView(headerIconBtn(YueIcons.CLOSE, R.string.close) {
+            if (!isExpandedFullscreen) dismissSmoothly() else finish()
+        })
+        sheetCard.addView(topBar)
+
+        // Streamlined Context Strip (no manual Fast/Smart, Persona, or Voice toggle clutter)
+        val stripScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(dp(14f), 0, dp(14f), dp(6f))
+        }
+        val stripRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        attachPageChip = buildPillChip {
+            attachPageEnabled = !attachPageEnabled
+            updateModeChips()
+        }
+        searchChip = buildPillChip {
+            val next = !YueAiKeyStore.isSearchGroundingEnabled(this)
+            YueAiKeyStore.setSearchGroundingEnabled(this, next)
+            updateModeChips()
+        }
+        val assistantsChip = buildPillChip {
+            YueAiDialogs.showDeviceAssistantsSheet(this, palette, inputEt.text.toString())
+        }.apply {
+            text = getString(R.string.ai_device_assistants)
+            setTextColor(palette.textPrimary)
+            background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 14f, palette.isDark)
+        }
+        stripRow.addView(attachPageChip)
+        stripRow.addView(searchChip)
+        stripRow.addView(assistantsChip)
+        stripScroll.addView(stripRow)
+        sheetCard.addView(stripScroll)
+
+        // Messages area
+        messagesScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            isFillViewport = true
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14f), dp(4f), dp(14f), dp(10f))
+        }
+        emptyStateBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        messagesCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(emptyStateBox)
+        container.addView(messagesCol)
+        messagesScroll.addView(container)
+        sheetCard.addView(messagesScroll)
+
+        statusLineTv = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(palette.accent)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(18f), dp(2f), dp(18f), dp(4f))
+        }
+        sheetCard.addView(statusLineTv)
+
+        pendingImageChip = TextView(this).apply {
+            visibility = View.GONE
+            text = getString(R.string.ai_image_attached)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
+            background = YueTheme.ripple(this@YueAiChatActivity, palette.accent, 12f, palette.isDark)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(16f), 0, dp(16f), dp(4f))
+            }
+            setOnClickListener {
+                pendingImageBase64 = null
+                visibility = View.GONE
+            }
+        }
+        sheetCard.addView(pendingImageChip)
+
+        // Bottom Composer
+        val composerWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            background = YueTheme.rounded(palette.pillBg, composerRadius, this@YueAiChatActivity)
+            if (skin?.honorLiquidGlass == true) {
+                foreground = HonorLiquidGlassCompat.rimDrawable(this@YueAiChatActivity, composerRadius)
+            }
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(dp(12f), dp(4f), dp(12f), dp(10f))
+            }
+        }
+        micBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f))
+            background = YueTheme.ripple(this@YueAiChatActivity, Color.TRANSPARENT, 20f, palette.isDark)
+            setOnClickListener { onMicClicked() }
+        }
+        imageBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(YueIcons.stroke(this@YueAiChatActivity, YueIcons.IMAGE, palette.textSecondary, 19f))
+            background = YueTheme.ripple(this@YueAiChatActivity, Color.TRANSPARENT, 20f, palette.isDark)
+            contentDescription = getString(R.string.ai_attach_image)
+            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(40f))
+            setOnClickListener { pickImageForVision() }
+        }
+        inputEt = EditText(this).apply {
+            hint = getString(R.string.ai_input_hint)
+            setTextColor(palette.textPrimary)
+            setHintTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            background = null
+            maxLines = 4
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && speechInput.isListening) speechInput.stop()
+            }
+            setOnClickListener {
+                if (speechInput.isListening) speechInput.stop()
+            }
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    lastInputWasVoice = false
+                    sendCurrentMessage()
+                    true
+                } else false
+            }
+            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        sendBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f))
+            setOnClickListener {
+                if (activeJob != null) {
+                    activeJob?.cancel()
+                    activeJob = null
+                    voiceEngine.finishStreamingSession()
+                    updateSendButton(false)
+                    refreshGlowState()
+                } else {
+                    lastInputWasVoice = false
+                    sendCurrentMessage()
+                }
+            }
+        }
+        composerWrap.addView(micBtn)
+        composerWrap.addView(imageBtn)
+        composerWrap.addView(inputEt)
+        composerWrap.addView(sendBtn)
+        sheetCard.addView(composerWrap)
+
+        scrimRoot.addView(sheetCard)
+
+        updateMicVisual(false)
+        updateSendButton(false)
+        updateModeChips()
+        renderEmptyStateCard()
+        setContentView(scrimRoot)
+    }
+
+    private fun applyWindowLayoutMode(animate: Boolean) {
+        val screenH = resources.displayMetrics.heightPixels
+        val targetH = if (isExpandedFullscreen) {
+            FrameLayout.LayoutParams.MATCH_PARENT
+        } else {
+            (screenH * 0.58f).toInt().coerceAtLeast(dp(376f))
+        }
+        val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, targetH, Gravity.BOTTOM)
+        if (!isExpandedFullscreen) {
+            lp.setMargins(dp(8f), 0, dp(8f), dp(8f))
+        }
+        sheetCard.layoutParams = lp
+        dragHandle.visibility = if (isExpandedFullscreen) View.GONE else View.VISIBLE
+
+        val canvasBg = YueTheme.settingsCanvas(palette)
+        val skin = YueThemeEngine.activeSkin(this)
+        val pat = skin?.pattern.orEmpty()
+        val isGlass = skin?.honorLiquidGlass == true
+        val cardRadius = (skin?.pillRadiusDp ?: 26f).coerceIn(18f, 28f)
+
+        if (isExpandedFullscreen) {
+            scrimRoot.setBackgroundColor(Color.TRANSPARENT)
+            sheetCard.foreground = null
+            when {
+                isGlass -> {
+                    val alpha = skin?.toolbarAlpha ?: if (palette.isDark) 176 else 188
+                    sheetCard.setBackgroundColor(YueTheme.withAlpha(canvasBg, alpha))
+                }
+                pat.isNotEmpty() -> {
+                    sheetCard.background = YueThemePatternDrawable(
+                        this,
+                        palette,
+                        pat,
+                        ((skin?.patternAlpha ?: 36) * 0.55f).toInt().coerceIn(10, 26),
+                        ColorDrawable(canvasBg)
+                    )
+                }
+                skin?.useLunarHalo != false -> {
+                    sheetCard.background = YueTheme.lunarSkyBackground(this, palette)
+                }
+                else -> {
+                    sheetCard.setBackgroundColor(canvasBg)
+                }
+            }
+            expandBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CHEVRON_DOWN, palette.textSecondary, 19f))
+        } else {
+            scrimRoot.setBackgroundColor(if (palette.isDark) 0x5C000000 else 0x40000000)
+            val surfaceBase = if (isGlass) {
+                YueTheme.withAlpha(palette.surface, skin?.toolbarAlpha ?: if (palette.isDark) 202 else 214)
+            } else {
+                YueTheme.withAlpha(palette.surface, if (palette.isDark) 240 else 246)
+            }
+            val baseBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = YueTheme.dpF(this@YueAiChatActivity, cardRadius)
+                setColor(surfaceBase)
+                setStroke(dp(1f), YueTheme.withAlpha(palette.accent, if (palette.isDark) 82 else 60))
+            }
+            if (pat.isNotEmpty() && !isGlass) {
+                sheetCard.background = YueThemePatternDrawable(
+                    this,
+                    palette,
+                    pat,
+                    ((skin?.patternAlpha ?: 36) * 0.45f).toInt().coerceIn(8, 20),
+                    baseBg
+                )
+            } else {
+                sheetCard.background = baseBg
+            }
+            sheetCard.foreground = if (isGlass && android.os.Build.VERSION.SDK_INT >= 23) {
+                HonorLiquidGlassCompat.rimDrawable(this, cardRadius)
+            } else null
+            sheetCard.clipToOutline = true
+            expandBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CHEVRON_UP, palette.textSecondary, 19f))
+        }
+        YueTheme.applySystemBars(this, palette)
+
+        if (animate) {
+            glowView.triggerIntroPulse()
+            scrimRoot.animate().cancel()
+            if (!isExpandedFullscreen) {
+                scrimRoot.alpha = 0f
+                scrimRoot.animate().alpha(1f).setDuration(240L).setInterpolator(YueMotion.DECELERATE).start()
+            } else {
+                scrimRoot.alpha = 1f
+            }
+            sheetCard.post {
+                sheetCard.pivotX = sheetCard.width * 0.5f
+                sheetCard.pivotY = sheetCard.height.toFloat()
+                sheetCard.translationY = dp(84f).toFloat()
+                sheetCard.scaleX = 0.94f
+                sheetCard.scaleY = 0.94f
+                sheetCard.alpha = 0f
+                sheetCard.animate()
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .alpha(1f)
+                    .setDuration(YueMotion.ENTER_MS)
+                    .setInterpolator(YueMotion.DECELERATE)
+                    .withLayer()
+                    .start()
+            }
+            if (messages.isEmpty()) {
+                emptyStateBox.translationY = dp(16f).toFloat()
+                emptyStateBox.alpha = 0f
+                emptyStateBox.animate()
+                    .translationY(0f)
+                    .alpha(1f)
+                    .setStartDelay(70L)
+                    .setDuration(300L)
+                    .setInterpolator(YueMotion.DECELERATE)
+                    .start()
+            }
+        }
+    }
+
+    private fun refreshGlowState() {
+        val m = when {
+            speechInput.isListening -> YueAssistantGlowView.Mode.LISTENING
+            activeJob != null -> YueAssistantGlowView.Mode.THINKING
+            isSpeaking -> YueAssistantGlowView.Mode.SPEAKING
+            else -> YueAssistantGlowView.Mode.IDLE
+        }
+        glowView.setMode(m)
+    }
+
+    private fun handleIncomingIntent(inIntent: Intent?) {
+        if (inIntent == null) return
+        val pageUrl = inIntent.getStringExtra(EXTRA_PAGE_URL).orEmpty()
+        val pageTitle = inIntent.getStringExtra(EXTRA_PAGE_TITLE).orEmpty()
+        val pageExcerpt = inIntent.getStringExtra(EXTRA_PAGE_EXCERPT).orEmpty()
+        if (pageExcerpt.isNotBlank() || pageUrl.isNotBlank()) {
+            availablePageContext = AiPageContext(pageUrl, pageTitle, pageExcerpt)
+            attachPageEnabled = pageExcerpt.isNotBlank()
+            YueAgentTools.activePageUrl = pageUrl
+            YueAgentTools.activePageTitle = pageTitle
+        } else {
+            availablePageContext = null
+            attachPageEnabled = false
+            YueAgentTools.activePageUrl = ""
+            YueAgentTools.activePageTitle = ""
+        }
+
+        val screenShotPath = inIntent.getStringExtra(EXTRA_SCREENSHOT_PATH).orEmpty()
+        if (screenShotPath.isNotBlank()) {
+            loadScreenshotFileAsync(screenShotPath)
+        }
+
+        val initialQuery = inIntent.getStringExtra(EXTRA_INITIAL_QUERY).orEmpty()
+            .ifBlank { inIntent.getStringExtra(Intent.EXTRA_TEXT).orEmpty() }
+            .trim()
+        val autoVoice = inIntent.getBooleanExtra(EXTRA_AUTO_VOICE, false) ||
+            inIntent.action == Intent.ACTION_VOICE_COMMAND
+
+        updateModeChips()
+        if (initialQuery.isNotEmpty()) {
+            inputEt.setText(initialQuery)
+            sendCurrentMessage()
+        } else if (autoVoice) {
+            lastInputWasVoice = true
+            sheetCard.postDelayed({
+                if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening) {
+                    onMicClicked()
+                }
+            }, 300L)
+        } else if (!deferAutoVoiceForLocPerm && YueAiKeyStore.isContinuousVoice(this) && speechInput.hasMicPermission()) {
+            sheetCard.postDelayed({
+                if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening && activeJob == null && inputEt.text.isNullOrBlank()) {
+                    speechInput.start(REQ_VOICE_FALLBACK)
+                }
+            }, 380L)
+        }
+    }
+
+    private fun requestLocationPermissionOrOpenSettings() {
+        val noRationale = !shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_COARSE_LOCATION) &&
+            !shouldShowRequestPermissionRationale(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        if (YueWeatherHelper.wasLocationPrompted(this) && noRationale) {
+            YueToast.show(this, getString(R.string.ai_location_open_settings_toast))
+            runCatching {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    )
+                )
+            }
+        } else {
+            YueWeatherHelper.markLocationPrompted(this)
+            requestPermissions(
+                arrayOf(
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                    android.Manifest.permission.ACCESS_FINE_LOCATION
+                ),
+                REQ_LOCATION_PERMISSION
+            )
+        }
+    }
+
+    private fun onMicClicked() {
+        voiceEngine.stopSpeaking()
+        if (!speechInput.hasMicPermission()) {
+            speechInput.requestMicPermission(REQ_MIC_PERMISSION)
+            return
+        }
+        speechInput.start(REQ_VOICE_FALLBACK)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            REQ_MIC_PERMISSION -> {
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    speechInput.start(REQ_VOICE_FALLBACK)
+                } else {
+                    YueToast.show(this, getString(R.string.ai_mic_permission_needed))
+                }
+            }
+            REQ_LOCATION_PERMISSION -> {
+                lastLocPermState = YueWeatherHelper.hasLocationPermission(this)
+                lastLocServiceState = YueWeatherHelper.isLocationServiceEnabled(this)
+                if (grantResults.any { it == PackageManager.PERMISSION_GRANTED } || lastLocPermState) {
+                    refreshLiveSmartBriefAsync(forceWeather = true)
+                    if (messages.isEmpty()) renderEmptyStateCard()
+                } else if (messages.isEmpty()) {
+                    renderEmptyStateCard()
+                }
+                if (deferAutoVoiceForLocPerm) {
+                    deferAutoVoiceForLocPerm = false
+                    if (YueAiKeyStore.isContinuousVoice(this) && speechInput.hasMicPermission() && messages.isEmpty()) {
+                        sheetCard.postDelayed({
+                            if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening && activeJob == null && inputEt.text.isNullOrBlank()) {
+                                speechInput.start(REQ_VOICE_FALLBACK)
+                            }
+                        }, 300L)
+                    }
+                }
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (speechInput.handleActivityResult(requestCode, REQ_VOICE_FALLBACK, resultCode, data)) return
+        if (requestCode == REQ_PICK_IMAGE && resultCode == RESULT_OK) {
+            val uri = data?.data
+            if (uri != null) encodePickedImageAsync(uri)
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun loadScreenshotFileAsync(path: String) {
+        uiScope.launch(Dispatchers.IO) {
+            val encoded = runCatching {
+                val f = java.io.File(path)
+                if (!f.isFile) return@runCatching null
+                val bytes = f.readBytes()
+                runCatching { f.delete() }
+                if (bytes.isEmpty()) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }.getOrNull()
+            runOnUiThread {
+                if (!encoded.isNullOrEmpty()) {
+                    pendingImageBase64 = encoded
+                    pendingImageChip.visibility = View.VISIBLE
+                    if (messages.isEmpty()) renderEmptyStateCard()
+                }
+            }
+        }
+    }
+
+    private fun pickImageForVision() {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent.createChooser(intent, getString(R.string.ai_attach_image)), REQ_PICK_IMAGE)
+    }
+
+    private fun encodePickedImageAsync(uri: Uri) {
+        uiScope.launch(Dispatchers.IO) {
+            val encoded = runCatching {
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    val bmp = BitmapFactory.decodeStream(inp) ?: return@use null
+                    val maxDim = 1024
+                    val scale = minOf(1f, maxDim.toFloat() / maxOf(bmp.width, bmp.height).coerceAtLeast(1))
+                    val target = if (scale < 0.99f) {
+                        Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+                    } else bmp
+                    val out = ByteArrayOutputStream()
+                    target.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    if (target !== bmp) target.recycle()
+                    bmp.recycle()
+                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                }
+            }.getOrNull()
+            runOnUiThread {
+                if (!encoded.isNullOrEmpty()) {
+                    pendingImageBase64 = encoded
+                    pendingImageChip.visibility = View.VISIBLE
+                    if (messages.isEmpty()) renderEmptyStateCard()
+                }
+            }
+        }
+    }
+
+    private fun startNewChat() {
+        activeJob?.cancel()
+        activeJob = null
+        voiceEngine.stopSpeaking()
+        currentSessionId = -1L
+        messages.clear()
+        pendingCards.clear()
+        streamingBubbleTv = null
+        streamingBubbleBox = null
+        streamingWrapper = null
+        renderMessages()
+        updateSendButton(false)
+        refreshGlowState()
+    }
+
+    private fun loadSession(sessionId: Long) {
+        activeJob?.cancel()
+        activeJob = null
+        voiceEngine.stopSpeaking()
+        currentSessionId = sessionId
+        pendingCards.clear()
+        messages = repo.getMessages(sessionId).toMutableList()
+        streamingBubbleTv = null
+        streamingBubbleBox = null
+        streamingWrapper = null
+        renderMessages()
+        refreshGlowState()
+    }
+
+    private fun sendCurrentMessage() {
+        val text = inputEt.text.toString().trim()
+        val imagePayload = pendingImageBase64
+        if ((text.isEmpty() && imagePayload.isNullOrBlank()) || activeJob != null) return
+        if (speechInput.isListening) speechInput.stop()
+        val effectivePrompt = text.ifEmpty { getString(R.string.ai_image_attached) }
+        inputEt.setText("")
+        pendingImageBase64 = null
+        pendingImageChip.visibility = View.GONE
+        pendingCards.clear()
+        voiceEngine.stopSpeaking()
+
+        val attached = if (attachPageEnabled) availablePageContext else null
+        val pageUrlForTools = attached?.url ?: availablePageContext?.url.orEmpty()
+        val pageTitleForTools = attached?.title ?: availablePageContext?.title.orEmpty()
+        YueAgentTools.activePageUrl = pageUrlForTools
+        YueAgentTools.activePageTitle = pageTitleForTools
+        if (currentSessionId < 0L) {
+            currentSessionId = repo.createSession(
+                title = effectivePrompt.take(60),
+                personaId = YueAiKeyStore.getPersona(this).id,
+                providerId = YueAiKeyStore.getProvider(this).id
+            )
+        }
+
+        val userMsg = AiMessage(0L, currentSessionId, "user", effectivePrompt, attached?.url.orEmpty(), attached?.title.orEmpty())
+        repo.appendMessage(currentSessionId, "user", effectivePrompt, userMsg.attachedUrl, userMsg.attachedTitle)
+        messages.add(userMsg)
+        uiScope.launch(Dispatchers.IO) {
+            repo.extractAndSavePassiveMemories(effectivePrompt)
+        }
+
+        val wasVoice = lastInputWasVoice
+        val speakStream = wasVoice || YueAiKeyStore.isAlwaysSpeakTextReplies(this)
+        lastInputWasVoice = false
+        lastTurnSpoke = wasVoice
+
+        val placeholder = AiMessage(0L, currentSessionId, "assistant", "")
+        messages.add(placeholder)
+        renderMessages()
+
+        val historySnapshot = messages.dropLast(2)
+        val deviceInfo = YueDeviceAssistants.formatSummaryForPrompt(this)
+        val memories = repo.listMemories()
+        val matchedSkills = repo.matchSkills(effectivePrompt)
+        val skillIndex = if (matchedSkills.isEmpty()) repo.skillIndexBlock() else ""
+        val rollingSummary = repo.buildRollingSummary(historySnapshot, recentLimit = 8)
+        val wxPromptLine = (lastWeatherBrief ?: YueWeatherHelper.getCachedBrief(this))?.promptLine().orEmpty()
+        val systemPrompt = YueAiEcosystemKnowledge.buildSystemPrompt(
+            ctx = this,
+            userQuery = effectivePrompt,
+            pageContext = attached,
+            deviceAssistantsInfo = deviceInfo,
+            memories = memories,
+            matchedSkills = matchedSkills,
+            skillIndex = skillIndex,
+            rollingSummary = rollingSummary,
+            weatherBrief = wxPromptLine
+        )
+        if (speakStream) voiceEngine.startStreamingSession()
+
+        updateSendButton(true)
+        statusLineTv.text = getString(R.string.ai_thinking)
+        statusLineTv.visibility = View.VISIBLE
+        val replyBuf = StringBuilder()
+        var lastUiTick = 0L
+        lastUsedModel = ""
+
+        activeJob = uiScope.launch {
+            refreshGlowState()
+            if (imagePayload.isNullOrBlank()) {
+                val readAloudRe = Regex("(?i)^(?:(?:đọc to|doc to|nghe đọc(?:\\s+to)?|nghe doc(?:\\s+to)?)(?:\\s+(?:bài|trang)(?:\\s+này)?)?|read\\s+(?:this\\s+page\\s+)?aloud)\\s*$")
+                val ctxPageForRead = availablePageContext
+                if (readAloudRe.matches(effectivePrompt) && ctxPageForRead != null && ctxPageForRead.excerpt.isNotBlank()) {
+                    val label = ctxPageForRead.title.ifBlank { ctxPageForRead.url }
+                    val reply = getString(R.string.ai_reading_page_prefix, label)
+                    cleanUpdateOnFailure(reply)
+                    repo.appendMessage(currentSessionId, "assistant", reply)
+                    pendingCards.add(AgentActionCard("browser", label, "Trình đọc trang A Yue", actionUrl = ctxPageForRead.url))
+                    voiceEngine.speakMessage(ctxPageForRead.excerpt.take(2800))
+                    statusLineTv.visibility = View.GONE
+                    finalizeStreamingBubble(reply, "")
+                    activeJob = null
+                    updateSendButton(false)
+                    refreshGlowState()
+                    return@launch
+                }
+                val local = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    YueLocalActionRouter.tryHandle(this@YueAiChatActivity, effectivePrompt, pageUrlForTools, pageTitleForTools)
+                }
+                if (local is YueLocalActionRouter.RouteResult.Handled) {
+                    cleanUpdateOnFailure(local.replyText)
+                    repo.appendMessage(currentSessionId, "assistant", local.replyText)
+                    pendingCards.addAll(local.allCards())
+                    if (speakStream && !local.suppressTts) {
+                        voiceEngine.feedStreamingDelta(local.replyText)
+                        voiceEngine.finishStreamingSession()
+                    } else if (local.suppressTts) {
+                        voiceEngine.stopSpeaking()
+                    }
+                    statusLineTv.visibility = View.GONE
+                    finalizeStreamingBubble(local.replyText, "")
+                    activeJob = null
+                    updateSendButton(false)
+                    refreshGlowState()
+                    return@launch
+                }
+            }
+            var suppressTtsThisTurn = false
+            try {
+                val finalReply = YueAiClient.streamAgentChat(
+                    ctx = this@YueAiChatActivity,
+                    prompt = effectivePrompt,
+                    history = historySnapshot,
+                    systemPrompt = systemPrompt,
+                    imageBase64 = imagePayload,
+                    enableTools = true,
+                    currentSessionId = currentSessionId,
+                    callbacks = YueAiClient.StreamCallbacks(
+                        onDelta = { delta ->
+                            replyBuf.append(delta)
+                            if (speakStream && !suppressTtsThisTurn) voiceEngine.feedStreamingDelta(delta)
+                            val now = System.currentTimeMillis()
+                            if (now - lastUiTick >= 45L) {
+                                lastUiTick = now
+                                runOnUiThread {
+                                    streamingBubbleTv?.text = replyBuf.toString()
+                                    scrollToBottom()
+                                }
+                            }
+                        },
+                        onModelSelected = { modelName ->
+                            lastUsedModel = modelName
+                        },
+                        onToolStatus = { status ->
+                            runOnUiThread {
+                                if (status.isBlank()) {
+                                    if (!speechInput.isListening) statusLineTv.visibility = View.GONE
+                                } else {
+                                    statusLineTv.text = status
+                                    statusLineTv.visibility = View.VISIBLE
+                                }
+                            }
+                        },
+                        onActionCard = { card ->
+                            runOnUiThread {
+                                if (pendingCards.size < 4) pendingCards.add(card)
+                            }
+                        },
+                        onSuppressTts = {
+                            suppressTtsThisTurn = true
+                            runOnUiThread { voiceEngine.stopSpeaking() }
+                        }
+                    )
+                )
+                val cleanFinal = finalReply.ifBlank { replyBuf.toString() }
+                if (messages.isNotEmpty() && messages.last().role == "assistant") {
+                    messages[messages.lastIndex] = messages.last().copy(content = cleanFinal)
+                }
+                repo.appendMessage(currentSessionId, "assistant", cleanFinal)
+                if (speakStream && !suppressTtsThisTurn) voiceEngine.finishStreamingSession()
+                statusLineTv.visibility = View.GONE
+                finalizeStreamingBubble(cleanFinal, lastUsedModel)
+            } catch (e: Exception) {
+                val baseErr = when {
+                    e is YueAiClient.AiException && e.statusCode == 499 -> replyBuf.toString()
+                    e.message == "NO_API_KEY" -> getString(R.string.ai_err_no_key)
+                    e is YueAiClient.AiException && (e.statusCode == 401 || e.statusCode == 403) -> getString(R.string.ai_err_invalid_key)
+                    e is YueAiClient.AiException && e.statusCode == 429 -> getString(R.string.ai_err_quota)
+                    else -> e.message ?: "Error"
+                }
+                val errText = if (e is YueAiClient.AiException && e.statusCode == 499) {
+                    baseErr
+                } else {
+                    buildOfflineGracefulReply(effectivePrompt, baseErr)
+                }
+                if (cleanUpdateOnFailure(errText)) {
+                    repo.appendMessage(currentSessionId, "assistant", errText)
+                }
+                if (speakStream) voiceEngine.finishStreamingSession()
+                statusLineTv.visibility = View.GONE
+                finalizeStreamingBubble(errText.ifBlank { "..." }, lastUsedModel)
+            } finally {
+                activeJob = null
+                updateSendButton(false)
+                refreshGlowState()
+            }
+        }
+    }
+
+    private fun buildOfflineGracefulReply(query: String, reason: String): String {
+        val ctxPage = availablePageContext
+        val wantsSummary = Regex("(?i)(tóm tắt|tom tat|summarize|ý chính|y chinh|đọc|doc)").containsMatchIn(query)
+        if (attachPageEnabled && ctxPage != null && ctxPage.excerpt.isNotBlank() && wantsSummary) {
+            val snippet = if (vn.tp.yue.nativecore.YueNative.ensureLoaded()) {
+                vn.tp.yue.nativecore.YueNative.nativeAiCompressContext(ctxPage.excerpt, 750)
+            } else {
+                ctxPage.excerpt.take(750)
+            }
+            return getString(R.string.ai_offline_summary_prefix, snippet, reason)
+        }
+        val wantsBrowser = Regex("(?i)(lịch sử|lich su|dấu trang|dau trang|bookmark|history)").containsMatchIn(query)
+        if (wantsBrowser) {
+            val res = vn.tp.yue.ai.YueAgentTools.searchBrowserOfflineFallback(this, query)
+            val arr = res.json.optJSONArray("items")
+            if (arr != null && arr.length() > 0) {
+                res.card?.let { pendingCards.add(it) }
+                val listTxt = buildString {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        append("- ").append(o.optString("title").ifBlank { o.optString("url") })
+                            .append('\n')
+                    }
+                }.trim()
+                return getString(R.string.ai_offline_browser_hit, arr.length(), listTxt)
+            }
+        }
+        return getString(R.string.ai_offline_graceful_fallback, reason)
+    }
+
+    private fun cleanUpdateOnFailure(errText: String): Boolean {
+        if (messages.isEmpty() || messages.last().role != "assistant") return false
+        val finalErr = errText.ifBlank { "..." }
+        messages[messages.lastIndex] = messages.last().copy(content = finalErr)
+        return errText.isNotBlank()
+    }
+
+    private fun renderEmptyStateCard() {
+        companionHintTv?.removeCallbacks(companionTicker)
+        companionHintTv = null
+        emptyStateBox.removeAllViews()
+        if (messages.isNotEmpty()) {
+            emptyStateBox.visibility = View.GONE
+            return
+        }
+        emptyStateBox.visibility = View.VISIBLE
+
+        val isVi = java.util.Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val cardRadius = (YueThemeEngine.activeSkin(this)?.pillRadiusDp ?: 20f).coerceIn(14f, 24f)
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+            background = YueTheme.rounded(YueTheme.settingsCard(palette), cardRadius, this@YueAiChatActivity, palette.divider, 0.7f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(10f)
+            }
+        }
+        val cal = java.util.Calendar.getInstance()
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val userName = repo.getUserDisplayName()
+        val clockDate = java.text.SimpleDateFormat("HH:mm \u2022 EEEE, dd/MM", java.util.Locale.getDefault()).format(cal.time)
+        val greeting = when {
+            availablePageContext != null && availablePageContext!!.url.startsWith("http") ->
+                getString(R.string.ai_proactive_page, availablePageContext!!.title.ifBlank { availablePageContext!!.url }.take(46))
+            availablePageContext != null || !pendingImageBase64.isNullOrEmpty() ->
+                getString(R.string.ai_proactive_screen)
+            userName.isNotEmpty() -> when (hour) {
+                in 5..11 -> getString(R.string.ai_proactive_morning_named, userName)
+                in 12..17 -> getString(R.string.ai_proactive_afternoon_named, userName)
+                in 18..21 -> getString(R.string.ai_proactive_evening_named, userName)
+                else -> getString(R.string.ai_proactive_night_named, userName)
+            }
+            hour in 5..11 -> getString(R.string.ai_proactive_morning)
+            hour in 12..17 -> getString(R.string.ai_proactive_afternoon)
+            hour in 18..21 -> getString(R.string.ai_proactive_evening)
+            else -> getString(R.string.ai_proactive_night)
+        }
+        if (availablePageContext == null && pendingImageBase64.isNullOrEmpty()) {
+            hero.addView(YueTheme.text(this, clockDate, 11.8f, palette.accent, medium = true).apply {
+                setPadding(0, 0, 0, dp(3f))
+            })
+        }
+        hero.addView(YueTheme.text(this, greeting, 14f, palette.textPrimary, medium = true))
+
+        val wxBrief = lastWeatherBrief ?: YueWeatherHelper.getCachedBrief(this)
+        val isNight = hour >= 18 || hour < 5
+        if (wxBrief != null || !weatherFetchFinished) {
+            val wmo = wxBrief?.wmoCode ?: -1
+            val wxCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+                background = YueIllustrations.weatherCardBackground(
+                    this@YueAiChatActivity,
+                    wmo,
+                    isNight,
+                    palette,
+                    (cardRadius - 4f).coerceAtLeast(12f)
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10f) }
+                setOnClickListener {
+                    inputEt.setText(getString(R.string.ai_weather_ask_prompt))
+                    sendCurrentMessage()
+                }
+            }
+            val wxIcon = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIllustrations.weatherIcon(this@YueAiChatActivity, wmo, isNight, palette, 44f))
+                layoutParams = LinearLayout.LayoutParams(dp(46f), dp(46f)).apply { marginEnd = dp(12f) }
+            }
+            wxCard.addView(wxIcon)
+
+            val wxInfoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            if (wxBrief != null) {
+                val topWxRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                topWxRow.addView(TextView(this).apply {
+                    text = "${wxBrief.tempC}\u00B0C"
+                    setTextColor(palette.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                })
+                topWxRow.addView(YueTheme.text(this, wxBrief.conditionText(isVi), 13.5f, palette.accent, medium = true).apply {
+                    setPadding(dp(8f), 0, 0, 0)
+                })
+                wxInfoCol.addView(topWxRow)
+
+                val detailStr = buildString {
+                    if (wxBrief.city.isNotBlank()) append(wxBrief.city).append(" \u2022 ")
+                    if (isVi) {
+                        append("Cảm giác ").append(wxBrief.feelsC).append("\u00B0C \u2022 Ẩm ").append(wxBrief.humidity).append('%')
+                        if (wxBrief.maxC > wxBrief.minC) append(" \u2022 ").append(wxBrief.minC).append('-').append(wxBrief.maxC).append("\u00B0C")
+                        if (wxBrief.rainChancePct > 0) append(" \u2022 Mưa ").append(wxBrief.rainChancePct).append('%')
+                    } else {
+                        append("Feels ").append(wxBrief.feelsC).append("\u00B0C \u2022 ").append(wxBrief.humidity).append("% RH")
+                        if (wxBrief.maxC > wxBrief.minC) append(" \u2022 ").append(wxBrief.minC).append('-').append(wxBrief.maxC).append("\u00B0C")
+                        if (wxBrief.rainChancePct > 0) append(" \u2022 Rain ").append(wxBrief.rainChancePct).append('%')
+                    }
+                }
+                wxInfoCol.addView(YueTheme.text(this, detailStr, 11.8f, palette.textSecondary).apply {
+                    maxLines = 2
+                    setPadding(0, dp(2f), 0, 0)
+                })
+            } else {
+                wxInfoCol.addView(YueTheme.text(this, getString(R.string.ai_weather_loading), 13f, palette.textSecondary))
+            }
+            wxCard.addView(wxInfoCol)
+            val relocateBtn = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIcons.stroke(this@YueAiChatActivity, YueIcons.RELOAD, palette.textSecondary, 16f))
+                background = YueTheme.ripple(this@YueAiChatActivity, Color.TRANSPARENT, 16f, palette.isDark)
+                alpha = 0.72f
+                setOnClickListener {
+                    YueToast.show(this@YueAiChatActivity, getString(R.string.ai_weather_relocating))
+                    refreshLiveSmartBriefAsync(forceWeather = true)
+                }
+            }
+            wxCard.addView(relocateBtn, LinearLayout.LayoutParams(dp(32f), dp(32f)).apply { marginStart = dp(4f) })
+            hero.addView(wxCard)
+        }
+        if (!YueWeatherHelper.hasLocationPermission(this)) {
+            hero.addView(TextView(this).apply {
+                text = getString(R.string.ai_weather_grant_loc)
+                setTextColor(palette.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+                background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 12f, palette.isDark, strokeColor = palette.divider, strokeDp = 0.6f)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6f)
+                }
+                setOnClickListener {
+                    requestLocationPermissionOrOpenSettings()
+                }
+            })
+        } else if (!YueWeatherHelper.isLocationServiceEnabled(this)) {
+            hero.addView(TextView(this).apply {
+                text = getString(R.string.ai_weather_enable_gps)
+                setTextColor(palette.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.8f)
+                setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+                background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 12f, palette.isDark, strokeColor = palette.divider, strokeDp = 0.6f)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6f)
+                }
+                setOnClickListener {
+                    runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                }
+            })
+        }
+
+        if (nhacQuanNowPlaying.isNotBlank()) {
+            hero.addView(TextView(this).apply {
+                text = getString(R.string.ai_now_playing_pill, nhacQuanNowPlaying)
+                setTextColor(palette.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+                background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 12f, palette.isDark)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6f)
+                }
+                setOnClickListener {
+                    uiScope.launch(Dispatchers.IO) {
+                        YueEcosystemBridge.openNhacQuanScreen(this@YueAiChatActivity, "player")
+                    }
+                }
+            })
+        }
+
+        val hintTv = TextView(this).apply {
+            text = getString(R.string.ai_hint_1)
+            setTextColor(palette.textSecondary)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(8f), 0, 0)
+        }
+        companionHintTv = hintTv
+        hero.addView(hintTv)
+        hintTv.postDelayed(companionTicker, 6_500L)
+        emptyStateBox.addView(hero)
+
+        val configuredProviders = YueAiKeyStore.getConfiguredPoolProviders(this)
+        val hasAnyKey = configuredProviders.any { it == AiProvider.CUSTOM || YueAiKeyStore.hasAnyKey(this, it) }
+        if (!hasAnyKey) {
+            val setupCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+                background = YueTheme.rounded(palette.surface, 18f, this@YueAiChatActivity)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10f)
+                }
+            }
+            setupCard.addView(TextView(this).apply {
+                text = getString(R.string.ai_key_setup_title)
+                setTextColor(palette.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            setupCard.addView(TextView(this).apply {
+                text = getString(R.string.ai_key_setup_desc)
+                setTextColor(palette.textSecondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(0, dp(4f), 0, dp(10f))
+            })
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            btnRow.addView(TextView(this).apply {
+                text = getString(R.string.ai_key_setup_btn)
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+                background = YueTheme.ripple(this@YueAiChatActivity, palette.accent, 12f, palette.isDark)
+                setOnClickListener { startActivity(YueSettingsActivity.createIntent(this@YueAiChatActivity, YueSettingsActivity.PAGE_KEY_AI)) }
+            })
+            val provider = YueAiKeyStore.getProvider(this)
+            if (provider.keyHelpUrl.isNotBlank()) {
+                btnRow.addView(TextView(this).apply {
+                    text = getString(R.string.ai_get_free_key)
+                    setTextColor(palette.accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+                    background = YueTheme.ripple(this@YueAiChatActivity, palette.accentSoft, 12f, palette.isDark)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = dp(8f)
+                    }
+                    setOnClickListener {
+                        startActivity(Intent(this@YueAiChatActivity, YueBrowserActivity::class.java).apply {
+                            action = Intent.ACTION_VIEW
+                            data = Uri.parse(provider.keyHelpUrl)
+                        })
+                    }
+                })
+            }
+            setupCard.addView(btnRow)
+            emptyStateBox.addView(setupCard)
+        }
+
+        val starters = when {
+            !pendingImageBase64.isNullOrEmpty() -> listOf(
+                getString(R.string.ai_starter_screen_yoyo),
+                getString(R.string.ai_starter_screen_1),
+                getString(R.string.ai_starter_screen_2),
+                getString(R.string.ai_starter_4)
+            )
+            availablePageContext != null -> listOf(
+                getString(R.string.ai_starter_page_1),
+                getString(R.string.ai_starter_page_read),
+                getString(R.string.ai_starter_page_bookmark),
+                getString(R.string.ai_starter_page_2)
+            )
+            else -> listOf(
+                getString(R.string.ai_starter_ritual),
+                getString(R.string.ai_changelog_starter),
+                getString(R.string.ai_starter_1),
+                getString(R.string.ai_starter_2)
+            )
+        }
+        for (s in starters) {
+            emptyStateBox.addView(TextView(this).apply {
+                text = s
+                setTextColor(palette.textPrimary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setPadding(dp(14f), dp(11f), dp(14f), dp(11f))
+                background = YueTheme.ripple(this@YueAiChatActivity, YueTheme.settingsCard(palette), (cardRadius - 4f).coerceAtLeast(12f), palette.isDark, strokeColor = palette.divider, strokeDp = 0.6f)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8f)
+                }
+                setOnClickListener {
+                    inputEt.setText(s)
+                    sendCurrentMessage()
+                }
+            })
+        }
+    }
+
+    private fun renderMessages() {
+        renderEmptyStateCard()
+        messagesCol.removeAllViews()
+        speakerBtns.clear()
+        streamingBubbleTv = null
+        streamingBubbleBox = null
+        streamingWrapper = null
+
+        val bubbleRadius = (YueThemeEngine.activeSkin(this)?.pillRadiusDp ?: 18f).coerceIn(14f, 24f)
+        for ((idx, m) in messages.withIndex()) {
+            val isUser = m.role == "user"
+            val wrapper = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (isUser) Gravity.END else Gravity.START
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(10f)
+                }
+            }
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+                background = if (isUser) {
+                    YueTheme.ripple(this@YueAiChatActivity, palette.accentSoft, bubbleRadius, palette.isDark)
+                } else {
+                    YueTheme.rounded(YueTheme.settingsCard(palette), bubbleRadius, this@YueAiChatActivity, palette.divider, 0.65f)
+                }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+            if (isUser && m.attachedTitle.isNotBlank()) {
+                bubble.addView(TextView(this).apply {
+                    text = m.attachedTitle
+                    setTextColor(palette.accent)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    maxLines = 1
+                    setPadding(0, 0, 0, dp(4f))
+                })
+            }
+            val maxBubbleW = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+            if (!isUser && m.content.isNotBlank()) {
+                val mdBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                YueMarkdownRenderer.renderInto(this, mdBox, m.content, palette, maxBubbleW)
+                bubble.addView(mdBox)
+                if (idx == messages.lastIndex) {
+                    for (c in pendingCards) bubble.addView(YueAiActionCardView.build(this, c, palette))
+                }
+            } else {
+                val msgTv = TextView(this).apply {
+                    text = m.content
+                    setTextColor(palette.textPrimary)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+                    setTextIsSelectable(true)
+                    maxWidth = maxBubbleW
+                }
+                bubble.addView(msgTv)
+                if (!isUser && idx == messages.lastIndex && m.content.isEmpty()) {
+                    streamingBubbleTv = msgTv
+                    streamingBubbleBox = bubble
+                    streamingWrapper = wrapper
+                }
+            }
+            wrapper.addView(bubble)
+
+            if (!isUser && m.content.isNotBlank()) {
+                wrapper.addView(buildAssistantActionsRow(m.content, if (idx == messages.lastIndex) lastUsedModel else ""))
+                if (idx == messages.lastIndex) wrapper.addView(buildFollowUpRow())
+            }
+            messagesCol.addView(wrapper)
+        }
+        scrollToBottom()
+    }
+
+    private fun finalizeStreamingBubble(finalText: String, modelName: String) {
+        val box = streamingBubbleBox
+        val wrap = streamingWrapper
+        if (box == null || wrap == null) {
+            renderMessages()
+            return
+        }
+        val maxBubbleW = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        box.removeAllViews()
+        val mdBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        YueMarkdownRenderer.renderInto(this, mdBox, finalText, palette, maxBubbleW)
+        box.addView(mdBox)
+        for (c in pendingCards) {
+            box.addView(YueAiActionCardView.build(this, c, palette))
+        }
+        if (finalText.isNotBlank()) {
+            wrap.addView(buildAssistantActionsRow(finalText, modelName))
+            wrap.addView(buildFollowUpRow())
+        }
+        streamingBubbleTv = null
+        streamingBubbleBox = null
+        streamingWrapper = null
+        scrollToBottom()
+    }
+
+    private fun buildFollowUpRow(): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4f), dp(6f), 0, 0)
+        }
+        val followUps = listOf(
+            getString(R.string.ai_followup_more),
+            getString(R.string.ai_followup_shorter)
+        )
+        for (q in followUps) {
+            row.addView(TextView(this).apply {
+                text = q
+                setTextColor(palette.accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+                background = YueTheme.ripple(this@YueAiChatActivity, palette.accentSoft, 12f, palette.isDark)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6f)
+                }
+                setOnClickListener {
+                    inputEt.setText(q)
+                    sendCurrentMessage()
+                }
+            })
+        }
+        return row
+    }
+
+    private fun buildAssistantActionsRow(content: String, modelName: String): LinearLayout {
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4f), dp(4f), 0, 0)
+        }
+        actions.addView(smallActionBtn(YueIcons.COPY, getString(R.string.copy)) {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("A Yue", content))
+            YueToast.show(this, getString(R.string.ai_copied))
+        })
+        val speakBtn = smallActionBtn(
+            if (isSpeaking) YueIcons.STOP else YueIcons.VOLUME,
+            getString(if (isSpeaking) R.string.ai_stop_speak else R.string.ai_speak)
+        ) {
+            if (isSpeaking) voiceEngine.stopSpeaking() else voiceEngine.speakMessage(content)
+        }
+        speakerBtns.add(speakBtn)
+        actions.addView(speakBtn)
+        actions.addView(smallActionBtn(YueIcons.SHARE, getString(R.string.share)) {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, content)
+            }, getString(R.string.ai_ayue_title)))
+        })
+        if (modelName.isNotBlank()) {
+            actions.addView(TextView(this).apply {
+                text = modelName
+                setTextColor(palette.textSecondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setPadding(dp(6f), 0, 0, 0)
+            })
+        }
+        return actions
+    }
+
+    private fun updateSpeakerButtons() {
+        val icon = if (isSpeaking) YueIcons.STOP else YueIcons.VOLUME
+        val tint = if (isSpeaking) palette.accent else palette.textSecondary
+        val desc = getString(if (isSpeaking) R.string.ai_stop_speak else R.string.ai_speak)
+        for (btn in speakerBtns) {
+            btn.setImageDrawable(YueIcons.stroke(this, icon, tint, 15f))
+            btn.contentDescription = desc
+        }
+    }
+
+    private fun scrollToBottom() {
+        messagesScroll.post { messagesScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun updateModeChips() {
+        val ctxAvail = availablePageContext != null
+        attachPageChip.visibility = if (ctxAvail) View.VISIBLE else View.GONE
+        attachPageChip.text = getString(if (attachPageEnabled) R.string.ai_attach_page_on else R.string.ai_attach_page)
+        styleChip(attachPageChip, attachPageEnabled)
+
+        searchChip.visibility = View.VISIBLE
+        searchChip.text = getString(R.string.ai_search_web)
+        styleChip(searchChip, YueAiKeyStore.isSearchGroundingEnabled(this))
+    }
+
+    private fun updateMicVisual(listening: Boolean) {
+        val color = if (listening) palette.danger else palette.textSecondary
+        micBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.MIC, color, 20f))
+        if (listening) {
+            statusLineTv.text = getString(R.string.ai_listening)
+            statusLineTv.visibility = View.VISIBLE
+        } else if (activeJob == null) {
+            statusLineTv.visibility = View.GONE
+        }
+    }
+
+    private fun updateSendButton(streaming: Boolean) {
+        val icon = if (streaming) YueIcons.STOP else YueIcons.SEND
+        val tint = if (streaming) palette.danger else Color.WHITE
+        val bg = if (streaming) palette.pillBg else palette.accent
+        sendBtn.setImageDrawable(YueIcons.stroke(this, icon, tint, 18f))
+        sendBtn.background = YueTheme.ripple(this, bg, 20f, palette.isDark)
+    }
+
+    private fun headerIconBtn(path: String, descRes: Int, onClick: () -> Unit): ImageView = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.CENTER
+        setImageDrawable(YueIcons.stroke(this@YueAiChatActivity, path, palette.textSecondary, 18.5f))
+        background = YueTheme.ripple(this@YueAiChatActivity, Color.TRANSPARENT, 20f, palette.isDark)
+        contentDescription = getString(descRes)
+        layoutParams = LinearLayout.LayoutParams(dp(38f), dp(38f))
+        setOnClickListener { onClick() }
+    }
+
+    private fun smallActionBtn(path: String, label: String, onClick: () -> Unit): ImageView = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.CENTER
+        setImageDrawable(YueIcons.stroke(this@YueAiChatActivity, path, palette.textSecondary, 15f))
+        background = YueTheme.ripple(this@YueAiChatActivity, Color.TRANSPARENT, 14f, palette.isDark)
+        contentDescription = label
+        layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply { marginEnd = dp(4f) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildPillChip(onClick: () -> Unit): TextView = TextView(this).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(8f)
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun styleChip(tv: TextView, active: Boolean) {
+        tv.setTextColor(if (active) Color.WHITE else palette.textPrimary)
+        tv.background = YueTheme.ripple(this, if (active) palette.accent else palette.pillBg, 14f, palette.isDark)
+    }
+
+    private fun dp(v: Float): Int = YueTheme.dp(this, v)
+
+    companion object {
+        private const val REQ_MIC_PERMISSION = 9201
+        private const val REQ_VOICE_FALLBACK = 9202
+        private const val REQ_PICK_IMAGE = 9203
+        private const val REQ_LOCATION_PERMISSION = 9204
+
+        const val EXTRA_INITIAL_QUERY = "yue_ai_initial_query"
+        const val EXTRA_AUTO_VOICE = "yue_ai_auto_voice"
+        const val EXTRA_OVERLAY_MODE = "yue_ai_overlay_mode"
+        const val EXTRA_PAGE_URL = "yue_ai_page_url"
+        const val EXTRA_PAGE_TITLE = "yue_ai_page_title"
+        const val EXTRA_PAGE_EXCERPT = "yue_ai_page_excerpt"
+        const val EXTRA_SCREENSHOT_PATH = "yue_ai_screenshot_path"
+
+        fun createBrowserIntent(
+            ctx: Context,
+            pageUrl: String = "",
+            pageTitle: String = "",
+            pageExcerpt: String = "",
+            screenshotPath: String = "",
+            initialQuery: String = "",
+            autoVoice: Boolean = false,
+            overlayMode: Boolean = YueAiKeyStore.isFloatingOverlayMode(ctx)
+        ): Intent = Intent(ctx, YueAiChatActivity::class.java).apply {
+            putExtra(EXTRA_PAGE_URL, pageUrl)
+            putExtra(EXTRA_PAGE_TITLE, pageTitle)
+            putExtra(EXTRA_PAGE_EXCERPT, pageExcerpt)
+            if (screenshotPath.isNotBlank()) putExtra(EXTRA_SCREENSHOT_PATH, screenshotPath)
+            putExtra(EXTRA_INITIAL_QUERY, initialQuery)
+            putExtra(EXTRA_AUTO_VOICE, autoVoice)
+            putExtra(EXTRA_OVERLAY_MODE, overlayMode)
+        }
+    }
+}

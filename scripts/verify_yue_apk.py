@@ -40,7 +40,8 @@ def find_build_tools():
 def main():
     os.chdir(ROOT)
     version = open("VERSION", encoding="utf-8").read().strip()
-    parts = [int(x) for x in version.split(".")[:3]]
+    version_core = version.split("-", 1)[0]
+    parts = [int(x) for x in version_core.split(".")[:3]]
     expected_vcode = str(parts[0] * 10000 + parts[1] * 100 + parts[2])
 
     apk = os.path.join(ROOT, "android", "app", "build", "outputs", "apk", "release", "app-arm64-v8a-release.apk")
@@ -65,10 +66,10 @@ def main():
     assert "application-label:'Yue'" in badging, badging[:400]
     print(f"[Gate 2/10 PASS] Identity synced: vn.tp.yue v{version} (code={expected_vcode}, minSdk=24, targetSdk=35)")
 
-    # Gate 3: Strict <= 6.10 MB APK size ceiling (raised in 1.0.8 for bookmarks, DNS and Shields work)
+    # Gate 3: Strict <= 6.35 MB APK size ceiling (raised for full A Yue Agent + Rust hybrid ranker + device tools)
     size_mb = os.path.getsize(apk) / (1024 * 1024)
-    assert 0.50 < size_mb <= 6.10, f"APK exceeded 6.10 MB ceiling: {size_mb:.2f} MB"
-    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 6.10 MB)")
+    assert 0.50 < size_mb <= 6.35, f"APK exceeded 6.35 MB ceiling: {size_mb:.2f} MB"
+    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 6.35 MB)")
 
     # Gate 4: 16 KB ELF alignment check on libyue_core.so
     so_path = os.path.join(ROOT, "android", "app", "src", "main", "jniLibs", "arm64-v8a", "libyue_core.so")
