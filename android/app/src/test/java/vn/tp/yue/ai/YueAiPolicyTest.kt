@@ -118,6 +118,26 @@ class YueAiPolicyTest {
         assertEquals(99L, blocked.earliestResumeMs())
     }
 
+    @Test fun repeatedlyBusyStrongModelRestsLonger() {
+        var now = t0
+        val l = AiQuotaLedger { now }
+        fun rest(m: String, slow: Boolean): Long {
+            l.markBusy(AiProvider.GEMINI, "k", m, slow)
+            return l.blockedUntil(AiProvider.GEMINI, "k", m) - now
+        }
+        assertEquals(listOf(45_000L, 180_000L, 600_000L, 1_800_000L, 1_800_000L), List(5) { rest("gemini-3.8-flash", false) })
+        l.recordSuccess(AiProvider.GEMINI, "k", "gemini-3.8-flash", 1, 0)
+        assertEquals(600_000L, rest("gemini-3.8-flash", true))
+        assertEquals(listOf(45_000L, 45_000L), List(2) { rest("gemini-3.5-flash-lite", true) })
+    }
+
+    @Test fun memoryRequestsAreRecognised() {
+        for (q in listOf("nhớ giúp anh là anh thích uống cà phê đen", "nhớ giúp anh là anh không ăn cay", "em ghi nhớ là con anh tên Bo", "remember that I live in Hue"))
+            assertTrue(q, YueAgentTools.mustSaveMemory(q))
+        for (q in listOf("em nhớ anh thích gì không", "em có nhớ là anh thích gì không", "anh nhớ nhà quá", "nhớ là mấy giờ rồi?"))
+            assertFalse(q, YueAgentTools.mustSaveMemory(q))
+    }
+
     @Test fun poolIsFreeOnly() {
         val all: (AiProvider) -> Boolean = { it != AiProvider.CUSTOM }
         assertFalse(AiProvider.DEEPSEEK in YueAiRouter.poolOrder(AiProvider.GEMINI, true, all))

@@ -16,9 +16,12 @@ import vn.tp.yue.dns.YueDnsVpnService
 import vn.tp.yue.nativecore.YueNative
 import vn.tp.yue.shields.ShieldsManager
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * Hermes-inspired progressive toolsets and safe local/HTTPS execution:
@@ -133,8 +136,8 @@ object YueAgentTools {
         ToolSpec(
             group = ToolGroup.CORE,
             name = "get_current_location_weather",
-            description = "Actively locate the user's current device position (GPS/network/IP fallback) and fetch live local weather. Call this whenever the user asks where they are, asks to auto-locate, or asks for local weather.",
-            paramsJson = """{"force_refresh":{"type":"boolean","description":"Set true to force a fresh live location and weather fix (default true)"}}""",
+            description = "Live weather and 7-day forecast for any place, or for the user's own position when place is omitted (GPS/network/IP). Use this, not web_search, for every weather question and for asking where the user is.",
+            paramsJson = """{"place":{"type":"string","description":"City or province, e.g. Đà Lạt. For a district give its city. Omit for the user's current position"},"force_refresh":{"type":"boolean","description":"Set true to force a fresh live location and weather fix (default true)"}}""",
             required = emptyList()
         ),
         ToolSpec(
@@ -213,6 +216,13 @@ object YueAgentTools {
         if (NHAC_QUAN_RE.containsMatchIn(prompt)) groups.add(ToolGroup.NHAC_QUAN)
         return groups
     }
+
+    private val REMEMBER_RE = Regex("(?i)(?<![\\p{L}])(nhớ|ghi nhớ|remember)\\s+(giúp|giùm|dùm|hộ|cho|là|rằng|that)(?![\\p{L}])")
+    private val RECALL_RE = Regex("(?i)(có nhớ|còn nhớ|do you remember|\\?\\s*$|(?<![\\p{L}])không\\s*$)")
+
+    /** "Nhớ giúp anh là..." must really be stored; light models otherwise just claim they did. */
+    fun mustSaveMemory(prompt: String): Boolean =
+        REMEMBER_RE.containsMatchIn(prompt) && !RECALL_RE.containsMatchIn(prompt.trim())
 
     fun approxSchemaChars(groups: Set<ToolGroup>): Int =
         SPECS.filter { it.group in groups }.sumOf { it.name.length + it.description.length + it.paramsJson.length + 110 }
@@ -316,7 +326,9 @@ object YueAgentTools {
             "set_alarm" -> setAlarm(ctx, args.optInt("hour", 7), args.optInt("minute", 0), args.optString("label"))
             "open_app" -> openApp(ctx, args.optString("app_name"))
             "device_action" -> deviceAction(ctx, args.optString("action"), args.optString("target"))
-            "get_current_location_weather" -> getCurrentLocationWeather(ctx, args.optBoolean("force_refresh", true))
+            "get_current_location_weather" -> args.optString("place").trim().let { place ->
+                if (place.isNotEmpty()) getPlaceWeather(place) else getCurrentLocationWeather(ctx, args.optBoolean("force_refresh", true))
+            }
             "prepare_call_or_sms" -> prepareCallOrSms(
                 ctx,
                 args.optString("mode"),
@@ -396,35 +408,91 @@ object YueAgentTools {
         if (System.currentTimeMillis() < webCircuitOpenUntilMs) {
             return ToolExecResult(JSONObject().put("ok", false).put("error", "Web search temporarily unavailable offline"))
         }
-        val ddgUrl = "https://html.duckduckgo.com/html/?q=${Uri.encode(q)}"
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(ddgUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 9_000
-                readTimeout = 10_000
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-            }
-            if (conn.responseCode !in 200..299) {
-                recordWebFailure()
-                return ToolExecResult(JSONObject().put("ok", false).put("error", "HTTP ${conn.responseCode}"))
-            }
-            val html = conn.inputStream.bufferedReader().use { it.readText() }
-            val results = parseDdgResults(html)
-            val firstUrl = results.optJSONObject(0)?.optString("url").orEmpty()
-            val firstTitle = results.optJSONObject(0)?.optString("title").orEmpty()
-            val card = if (firstUrl.isNotBlank()) {
-                AgentActionCard("web", firstTitle.ifBlank { q }, firstUrl, actionUrl = firstUrl)
-            } else {
-                AgentActionCard("web", q, "https://www.google.com/search?q=${Uri.encode(q)}", actionUrl = "https://www.google.com/search?q=${Uri.encode(q)}")
-            }
-            val res = ToolExecResult(JSONObject().put("ok", true).put("query", q).put("results", results), card)
-            recordWebSuccess(cacheKey, res)
-            res
+        val (results, note) = try {
+            searchDuckDuckGo(q)?.let { it to "" } ?: (searchNewsAndWiki(q) to NEWS_NOTE)
         } catch (e: Exception) {
             recordWebFailure()
-            ToolExecResult(JSONObject().put("ok", false).put("error", e.message ?: "Search failed"))
+            return ToolExecResult(JSONObject().put("ok", false).put("error", e.message ?: "Search failed"))
+        }
+        if (results.length() == 0) {
+            // Never cached: an empty page usually means a blocked source, not a missing answer.
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "No results. Say the search found nothing; do not guess."))
+        }
+        val first = results.getJSONObject(0)
+        val payload = JSONObject().put("ok", true).put("query", q).put("results", results)
+        if (note.isNotEmpty()) payload.put("note", note)
+        val res = ToolExecResult(payload, AgentActionCard("web", first.optString("title"), first.optString("url"), actionUrl = first.optString("url")))
+        recordWebSuccess(cacheKey, res)
+        return res
+    }
+
+    @Volatile private var ddgBlockedUntilMs = 0L
+    private const val NEWS_NOTE =
+        "News headlines with dates plus Wikipedia. news.google.com links open in the browser but cannot be read with fetch_page_text."
+
+    /** Null when DuckDuckGo is unreachable or answers with its bot check (HTTP 202, no results). */
+    private fun searchDuckDuckGo(q: String): JSONArray? {
+        if (System.currentTimeMillis() < ddgBlockedUntilMs) return null
+        val results = runCatching {
+            parseDdgResults(httpText("https://html.duckduckgo.com/html/?q=${Uri.encode(q)}", 5_000))
+        }.getOrNull()
+        if (results == null || results.length() == 0) {
+            ddgBlockedUntilMs = System.currentTimeMillis() + 10 * 60 * 1000L
+            return null
+        }
+        return results
+    }
+
+    /** Keyless backup: dated Google News headlines for current events, Wikipedia for stable facts. */
+    private fun searchNewsAndWiki(q: String): JSONArray {
+        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val region = if (isVi) "hl=vi&gl=VN&ceid=VN:vi" else "hl=en-US&gl=US&ceid=US:en"
+        val wiki = FutureTask {
+            parseWiki(
+                httpText("https://${if (isVi) "vi" else "en"}.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=2&srsearch=${Uri.encode(q)}", 5_000),
+                if (isVi) "vi" else "en"
+            )
+        }
+        Thread(wiki, "yue-ai-wiki").start()
+        val news = runCatching { parseNewsRss(httpText("https://news.google.com/rss/search?$region&q=${Uri.encode(q)}", 7_000)) }
+        val facts = runCatching { wiki.get(6, TimeUnit.SECONDS) }
+        if (news.isFailure && facts.isFailure) throw IOException("Search sources unreachable")
+        val out = JSONArray()
+        for (r in news.getOrDefault(emptyList()) + facts.getOrDefault(emptyList())) out.put(r)
+        return out
+    }
+
+    private val RSS_ITEM_RE = Regex("(?s)<item>(.*?)</item>")
+
+    internal fun parseNewsRss(xml: String): List<JSONObject> = RSS_ITEM_RE.findAll(xml).take(7).mapNotNull { m ->
+        fun tag(name: String) = m.groupValues[1].substringAfter("<$name>", "").substringBefore("</$name>").trim()
+        val title = stripTags(tag("title"))
+        val link = tag("link")
+        if (title.isBlank() || !link.startsWith("https://")) null
+        else JSONObject().put("title", title).put("url", link).put("date", tag("pubDate").removeSuffix(" GMT"))
+    }.toList()
+
+    private fun parseWiki(json: String, lang: String): List<JSONObject> {
+        val hits = JSONObject(json).optJSONObject("query")?.optJSONArray("search") ?: return emptyList()
+        return (0 until hits.length()).map { hits.getJSONObject(it) }.map {
+            val title = it.optString("title")
+            JSONObject().put("title", "$title (Wikipedia)")
+                .put("url", "https://$lang.wikipedia.org/wiki/${Uri.encode(title.replace(' ', '_'))}")
+                .put("snippet", stripTags(it.optString("snippet")))
+        }
+    }
+
+    private fun httpText(url: String, timeoutMs: Int): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+        }
+        try {
+            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
-            conn?.disconnect()
+            conn.disconnect()
         }
     }
 
@@ -873,6 +941,16 @@ object YueAgentTools {
         return ToolExecResult(payload, out.card)
     }
 
+    private fun getPlaceWeather(place: String): ToolExecResult {
+        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val w = YueWeatherHelper.weatherForPlace(place)
+            ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Place not found or weather service unreachable: $place. Try the parent city name."))
+        val payload = JSONObject().put("ok", true).put("place", w.city).put("temp_c", w.tempC).put("feels_c", w.feelsC)
+            .put("humidity", w.humidity).put("condition", w.conditionText(isVi))
+        YueWeatherHelper.dailyForecast(w.latitude, w.longitude, isVi)?.let { payload.put("daily", it) }
+        return ToolExecResult(payload, AgentActionCard("device", w.city, "${w.tempC}\u00B0C \u2022 ${w.conditionText(isVi)}"))
+    }
+
     private fun getCurrentLocationWeather(ctx: Context, forceRefresh: Boolean): ToolExecResult {
         val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
         val hasPerm = YueWeatherHelper.hasLocationPermission(ctx)
@@ -894,6 +972,9 @@ object YueAgentTools {
             .put("rain_chance_pct", brief?.rainChancePct ?: 0)
             .put("condition", brief?.conditionText(isVi).orEmpty())
             .put("summary", brief?.promptLine().orEmpty())
+        if (brief != null && !brief.latitude.isNaN()) {
+            YueWeatherHelper.dailyForecast(brief.latitude, brief.longitude, isVi)?.let { payload.put("daily", it) }
+        }
 
         if (brief == null) {
             val title = if (isVi) "Chưa thể định vị" else "Unable to locate"

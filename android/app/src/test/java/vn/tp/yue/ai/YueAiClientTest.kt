@@ -36,7 +36,7 @@ class YueAiClientTest {
         Thread {
             while (!server.isClosed) {
                 val socket = runCatching { server.accept() }.getOrNull() ?: break
-                socket.use {
+                Thread { runCatching { socket.use {
                     val input = it.getInputStream()
                     val path = line(input).split(' ').getOrElse(1) { "/" }
                     var length = 0
@@ -58,7 +58,7 @@ class YueAiClientTest {
                         write(bytes)
                         flush()
                     }
-                }
+                } } }.start()
             }
         }.apply { isDaemon = true }.start()
         val base = "http://127.0.0.1:${server.localPort}"
@@ -205,6 +205,35 @@ class YueAiClientTest {
         }
         assertEquals("Kết luận", ask("tra giúp anh"))
         assertEquals(5, requests.size)
+    }
+
+    @Test fun slowStrongModelIsSkippedThenRested() {
+        handler = { m, _, _ ->
+            if (m == "gemini-4-hydrogen") Thread.sleep(9_000)
+            Reply(200, gem("từ $m"))
+        }
+        val t = System.currentTimeMillis()
+        assertEquals("từ gemini-3-flash-preview", ask("viết code python đọc file csv"))
+        assertTrue(System.currentTimeMillis() - t < 8_800)
+        requests.clear()
+        assertEquals("từ gemini-3-flash-preview", ask("viết code python đọc file json"))
+        assertEquals(listOf("gemini-3-flash-preview"), models())
+    }
+
+    @Test fun busyModelsAreRetriedWhenNothingElseIsOpen() {
+        YueAiKeyStore.setRawKeys(ctx, AiProvider.GROQ, "")
+        handler = { _, _, _ -> Reply(503, "overloaded") }
+        repeat(2) { runCatching { ask("chào em") } }
+        handler = { _, _, _ -> Reply(200, gem("ổn rồi")) }
+        assertEquals("ổn rồi", ask("chào em"))
+    }
+
+    @Test fun newsFeedIsParsed() {
+        val xml = "<rss><title>x</title><item><title>Giá vàng &amp; tỷ giá 17/12 - Báo A</title><link>https://news.google.com/rss/articles/1</link><pubDate>Thu, 17 Dec 2026 01:00:00 GMT</pubDate></item><item><title>bad</title><link>javascript:1</link></item></rss>"
+        val r = YueAgentTools.parseNewsRss(xml).single()
+        assertEquals("Giá vàng & tỷ giá 17/12 - Báo A", r.getString("title"))
+        assertEquals("Thu, 17 Dec 2026 01:00:00", r.getString("date"))
+        assertTrue(YueAgentTools.parseNewsRss("<html>challenge</html>").isEmpty())
     }
 
     @Test fun silentAudioCostsOneRequest() {
