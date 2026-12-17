@@ -54,18 +54,18 @@ object YueAboutPage {
                 YueTheme.dp(act, 20f)
             )
             addView(ImageView(act).apply {
-                scaleType = ImageView.ScaleType.CENTER
-                setImageDrawable(YueIcons.brandEmblem(act, palette.accent, 38f))
-                background = YueTheme.rounded(
-                    palette.accentSoft,
-                    22f,
-                    act,
-                    YueTheme.withAlpha(palette.accent, if (palette.isDark) 80 else 45),
-                    1f
-                )
-            }, LinearLayout.LayoutParams(YueTheme.dp(act, 68f), YueTheme.dp(act, 68f)))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setImageResource(R.drawable.ruby_logo)
+                val cornerPx = YueTheme.dpF(act, 22f)
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                    }
+                }
+                clipToOutline = true
+            }, LinearLayout.LayoutParams(YueTheme.dp(act, 88f), YueTheme.dp(act, 88f)))
 
-            addView(YueTheme.text(act, "${act.getString(R.string.app_name)} Browser", 22f, palette.textPrimary, medium = true).apply {
+            addView(YueTheme.text(act, act.getString(R.string.app_name), 22f, palette.textPrimary, medium = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, YueTheme.dp(act, 12f), 0, YueTheme.dp(act, 2f))
             })
@@ -221,14 +221,14 @@ object YueAboutPage {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 setOnClickListener {
                     val diag = buildString {
-                        appendLine("Yue Browser $verName ($verCode)")
+                        appendLine("Ruby Browser $verName ($verCode)")
                         appendLine("Package: ${act.packageName}")
                         appendLine("Web Engine: $webViewInfo")
                         appendLine("Platform: $abi")
                         appendLine("OS: $osInfo")
                     }
                     val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Yue Diagnostics", diag))
+                    cm.setPrimaryClip(ClipData.newPlainText("Ruby Diagnostics", diag))
                     YueToast.show(act, act.getString(R.string.copied), YueToast.Kind.SUCCESS)
                 }
             })
@@ -236,28 +236,7 @@ object YueAboutPage {
         specsCard.addView(copyRow)
         listCol.addView(specsCard)
 
-        // 5. Open Source Links & Repository
-        addSectionHeader(act, listCol, palette, act.getString(R.string.settings_group_project))
-        val projectCard = cardContainer(act, palette)
-        appendToCard(projectCard, palette, buildIconDetailRow(
-            act, palette, YueIcons.CODE,
-            act.getString(R.string.about_github_repo),
-            act.getString(R.string.about_github_repo_desc),
-            showChevron = true
-        ) {
-            onOpenUrl("https://github.com/doccosau/Yue-Browser")
-        })
-        appendToCard(projectCard, palette, buildIconDetailRow(
-            act, palette, YueIcons.EXTERNAL,
-            act.getString(R.string.about_report_issue),
-            act.getString(R.string.about_report_issue_desc),
-            showChevron = true
-        ) {
-            onOpenUrl("https://github.com/doccosau/Yue-Browser/issues")
-        })
-        listCol.addView(projectCard)
-
-        // 6. Privacy Commitment Card
+        // 5. Privacy Commitment Card
         addSectionHeader(act, listCol, palette, act.getString(R.string.settings_about_privacy_title))
         val pledgeCard = cardContainer(act, palette)
         val pledgeCol = LinearLayout(act).apply {

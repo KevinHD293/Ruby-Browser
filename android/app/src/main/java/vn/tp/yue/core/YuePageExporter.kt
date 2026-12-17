@@ -40,7 +40,7 @@ object YuePageExporter {
 
     fun exportPdf(activity: Activity, webView: WebView, title: String) {
         val pm = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
-        val jobName = sanitizeFilename(title.ifBlank { "Yue_Page" })
+        val jobName = sanitizeFilename(title.ifBlank { "Ruby_Page" })
         val adapter = webView.createPrintDocumentAdapter(jobName)
         pm.print(jobName, adapter, PrintAttributes.Builder().build())
     }
@@ -53,7 +53,7 @@ object YuePageExporter {
         incognito: Boolean = false,
         scope: CoroutineScope? = null
     ) {
-        val baseStem = sanitizeFilename(title.ifBlank { "Yue_Offline" })
+        val baseStem = sanitizeFilename(title.ifBlank { "Ruby_Offline" })
         val tmpName = "${baseStem}_${System.currentTimeMillis() % 100000}.mht"
         val tmpFile = File(activity.cacheDir, tmpName)
         webView.saveWebArchive(tmpFile.absolutePath, false) { savedPath ->
@@ -228,13 +228,13 @@ object YuePageExporter {
     }
 
     private fun saveBitmapToGallery(ctx: Context, bmp: Bitmap, title: String): android.net.Uri? {
-        val fileName = sanitizeFilename(title.ifBlank { "Yue_Shot" }) + "_${System.currentTimeMillis() % 100000}.png"
+        val fileName = sanitizeFilename(title.ifBlank { "Ruby_Shot" }) + "_${System.currentTimeMillis() % 100000}.png"
         return runCatching {
             if (Build.VERSION.SDK_INT >= 29) {
                 val cv = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Yue")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Ruby")
                 }
                 val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
                     ?: return@runCatching null
@@ -407,5 +407,5 @@ object YuePageExporter {
     }
 
     private fun sanitizeFilename(raw: String): String =
-        raw.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").trim().take(48).ifEmpty { "Yue_Page" }
+        raw.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_").trim().take(48).ifEmpty { "Ruby_Page" }
 }

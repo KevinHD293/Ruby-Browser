@@ -3,6 +3,7 @@ package vn.tp.yue.ui
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -159,32 +160,12 @@ class YueNtpView(
                 })
             } else {
                 val crest = ImageView(context).apply {
-                    scaleType = ImageView.ScaleType.CENTER
-                    setImageDrawable(YueIcons.brandEmblem(context, palette.accent, 32f))
-                    background = YueTheme.rounded(
-                        palette.surface,
-                        19f,
-                        context,
-                        YueTheme.withAlpha(palette.accent, if (palette.isDark) 75 else 50),
-                        0.9f
-                    )
-                    elevation = YueTheme.dpF(context, 3f)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setImageResource(R.drawable.ruby_wordmark)
+                    setColorFilter(palette.accent, PorterDuff.Mode.SRC_IN)
                 }
-                brandCol.addView(crest, LinearLayout.LayoutParams(YueTheme.dp(context, 56f), YueTheme.dp(context, 56f)))
-
-                brandCol.addView(YueTheme.text(context, context.getString(R.string.app_name), 28f, wpPrimary, medium = true).apply {
-                    letterSpacing = 0.06f
-                    gravity = Gravity.CENTER
-                    if (hasWallpaper) setShadowLayer(6f, 0f, 2f, 0x80000000.toInt())
-                    setPadding(0, YueTheme.dp(context, 12f), 0, YueTheme.dp(context, 2f))
-                })
-                brandCol.addView(YueTheme.text(context, context.getString(R.string.app_subtitle).uppercase(), 10.5f, wpSecondary, medium = true).apply {
-                    letterSpacing = 0.22f
-                    alpha = if (hasWallpaper) 0.92f else 0.78f
-                    gravity = Gravity.CENTER
-                    if (hasWallpaper) setShadowLayer(4f, 0f, 1f, 0x80000000.toInt())
-                    setPadding(0, 0, 0, YueTheme.dp(context, 24f))
-                })
+                brandCol.addView(crest, LinearLayout.LayoutParams(YueTheme.dp(context, 115f), YueTheme.dp(context, 68f)))
+                brandCol.setPadding(0, 0, 0, YueTheme.dp(context, 28f))
             }
             contentCol.addView(brandCol)
         }

@@ -92,7 +92,7 @@ class YueDownloadsFileProvider : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
 
     companion object {
-        const val AUTHORITY = "vn.tp.yue.downloadsprovider"
+        const val AUTHORITY = "com.ruby.browser.downloadsprovider"
 
         fun uriForFile(ctx: Context, file: File): Uri =
             Uri.Builder()

@@ -80,7 +80,7 @@ class YueDnsVpnService : VpnService() {
 
     private fun establishTunnel(provider: String, physNet: Network?, dualStack: Boolean): ParcelFileDescriptor? {
         val builder = Builder()
-            .setSession("Yue Secure DNS ($provider)")
+            .setSession("Ruby Secure DNS ($provider)")
             .setMtu(4096)
             .addAddress("10.215.173.1", 30)
             .addDnsServer("10.215.173.2")

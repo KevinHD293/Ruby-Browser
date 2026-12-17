@@ -145,7 +145,7 @@ object YueOtaUpdater {
             return CheckOutcome.Error(ctx.getString(R.string.ota_err_untrusted_host))
         }
 
-        val apkName = apkAsset.optString("name", "Yue-$remoteVer.apk")
+        val apkName = apkAsset.optString("name", "Ruby-$remoteVer.apk")
         val bodyText = root.optString("body", "").trim()
         var sha256 = parseAssetDigest(apkAsset)
         if (sha256 == null) {
@@ -156,7 +156,7 @@ object YueOtaUpdater {
             ReleaseInfo(
                 tagName = tag,
                 version = remoteVer,
-                title = root.optString("name", "").ifBlank { "Yue Browser v$remoteVer" },
+                title = root.optString("name", "").ifBlank { "Ruby Browser v$remoteVer" },
                 changelog = bodyText.ifBlank { ctx.getString(R.string.ota_changelog_empty) }.take(1400),
                 apkName = apkName,
                 apkUrl = apkUrl,
@@ -437,8 +437,8 @@ object YueOtaUpdater {
         // Clean old OTA APKs
         otaDir.listFiles()?.forEach { it.delete() }
 
-        val finalFile = File(otaDir, "Yue-${release.version}.apk")
-        val tmpFile = File(otaDir, "Yue-update.apk.tmp")
+        val finalFile = File(otaDir, "Ruby-${release.version}.apk")
+        val tmpFile = File(otaDir, "Ruby-update.apk.tmp")
 
         var conn: HttpURLConnection? = null
         try {

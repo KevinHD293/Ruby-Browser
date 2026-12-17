@@ -112,12 +112,12 @@
 
         <provider
             android:name=".data.YueDataProvider"
-            android:authorities="vn.tp.yue.provider"
+            android:authorities="com.ruby.browser.provider"
             android:exported="false" />
 
         <provider
             android:name=".downloads.YueDownloadsFileProvider"
-            android:authorities="vn.tp.yue.downloadsprovider"
+            android:authorities="com.ruby.browser.downloadsprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
 
@@ -158,7 +158,7 @@
             android:process=":incognito"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="vn.tp.yue.incognito"
+            android:taskAffinity="com.ruby.browser.incognito"
             android:alwaysRetainTaskState="true"
             android:supportsPictureInPicture="true"
             android:theme="@style/YueIncognitoTheme"

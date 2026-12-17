@@ -476,7 +476,7 @@ object QrMatrixEncoder {
                     val cv = ContentValues().apply {
                         put(MediaStore.Images.Media.DISPLAY_NAME, filename)
                         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Yue")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Ruby")
                     }
                     val uri = appCtx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
                         ?: return@runCatching false
@@ -488,7 +488,7 @@ object QrMatrixEncoder {
                     true
                 } else {
                     @Suppress("DEPRECATION")
-                    val pubDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Yue")
+                    val pubDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Ruby")
                     val targetDir = if (pubDir.exists() || pubDir.mkdirs()) pubDir else File(appCtx.filesDir, "downloads").apply { mkdirs() }
                     val f = File(targetDir, filename)
                     FileOutputStream(f).use { copy.compress(Bitmap.CompressFormat.PNG, 100, it) }

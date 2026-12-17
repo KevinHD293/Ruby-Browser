@@ -795,7 +795,7 @@ class YueDataProvider : ContentProvider() {
     }
 
     companion object {
-        const val AUTHORITY = "vn.tp.yue.provider"
+        const val AUTHORITY = "com.ruby.browser.provider"
         val CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
 
         const val METHOD_GET_SETTING = "get_setting"

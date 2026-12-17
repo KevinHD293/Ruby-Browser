@@ -116,6 +116,15 @@ class YueSettingsActivity : Activity() {
         super.attachBaseContext(YueLocaleHelper.wrap(newBase))
     }
 
+    private var pendingCloseOpenTabs = false
+
+    override fun finish() {
+        if (pendingCloseOpenTabs) {
+            setResult(RESULT_OK, Intent().putExtra(EXTRA_CLOSE_OPEN_TABS, true))
+        }
+        super.finish()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val deepKey = intent?.getStringExtra(EXTRA_INITIAL_PAGE)
@@ -468,9 +477,7 @@ class YueSettingsActivity : Activity() {
             openDefaultBrowserSettings()
         }
 
-        addRailHeader(getString(R.string.settings_group_project))
-        addRailItem(YueIcons.MOSAIC, getString(R.string.settings_ecosystem_title), Page.ECOSYSTEM)
-        addRailItem(YueIcons.HEART, getString(R.string.settings_donate_title), Page.DONATE)
+        addRailHeader(getString(R.string.settings_about))
         addRailItem(YueIcons.INFO, getString(R.string.settings_about), Page.ABOUT)
     }
 
@@ -569,19 +576,9 @@ class YueSettingsActivity : Activity() {
         ) { openDefaultBrowserSettings() })
         listCol.addView(mediaCard)
 
-        // Section 4: Project, Ecosystem & Support
-        addSectionHeader(getString(R.string.settings_group_project))
+        // Section 4: About
+        addSectionHeader(getString(R.string.settings_about))
         val aboutCard = startCardGroup()
-        appendToCard(aboutCard, buildNavRow(
-            YueIcons.MOSAIC,
-            getString(R.string.settings_ecosystem_title),
-            getString(R.string.settings_ecosystem_desc)
-        ) { navigateTo(Page.ECOSYSTEM) })
-        appendToCard(aboutCard, buildNavRow(
-            YueIcons.HEART,
-            getString(R.string.settings_donate_title),
-            getString(R.string.settings_donate_desc)
-        ) { navigateTo(Page.DONATE) })
         appendToCard(aboutCard, buildNavRow(
             YueIcons.INFO,
             getString(R.string.settings_about),
@@ -741,7 +738,7 @@ class YueSettingsActivity : Activity() {
             addSectionHeader(getString(R.string.accent_color))
             val curAccent = YuePrefsClient.getInt(this, YuePrefsClient.KEY_ACCENT_PALETTE, YueTheme.ACCENT_TP_TEAL)
             val accents = listOf(
-                Triple(YueTheme.ACCENT_TP_TEAL, if (palette.isDark) 0xFF7BD1D8.toInt() else 0xFF1A6E7A.toInt(), getString(R.string.accent_tp_teal).substringBefore(" (")),
+                Triple(YueTheme.ACCENT_TP_TEAL, if (palette.isDark) 0xFFFF94B2.toInt() else 0xFFFF6984.toInt(), getString(R.string.accent_tp_teal).substringBefore(" (")),
                 Triple(YueTheme.ACCENT_BLUE, if (palette.isDark) 0xFF82B4FF.toInt() else 0xFF1E6CE5.toInt(), getString(R.string.accent_blue).substringBefore(" (")),
                 Triple(YueTheme.ACCENT_CRIMSON, if (palette.isDark) 0xFFF28B82.toInt() else 0xFFC23B3B.toInt(), getString(R.string.accent_crimson).substringBefore(" (")),
                 Triple(YueTheme.ACCENT_JADE, if (palette.isDark) 0xFF6FD0A5.toInt() else 0xFF1C7C59.toInt(), getString(R.string.accent_jade).substringBefore(" (")),
@@ -1442,6 +1439,34 @@ class YueSettingsActivity : Activity() {
             }
         })
         listCol.addView(pwCard)
+
+        // Import/export data from other browsers
+        addSectionHeader(getString(R.string.privacy_import_data))
+        val importCard = startCardGroup()
+        appendToCard(importCard, buildNavRow(
+            YueIcons.BOOKMARK,
+            getString(R.string.bookmarks_export_html),
+            getString(R.string.bookmarks_html_desc)
+        ) {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/html"
+                putExtra(Intent.EXTRA_TITLE, "ruby_bookmarks.html")
+            }
+            startActivityForResult(intent, REQ_EXPORT_BOOKMARKS)
+        })
+        appendToCard(importCard, buildNavRow(
+            YueIcons.BOOK_OPEN,
+            getString(R.string.bookmarks_import_html),
+            getString(R.string.bookmarks_html_desc)
+        ) {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(intent, REQ_IMPORT_BOOKMARKS)
+        })
+        listCol.addView(importCard)
 
         // Data cleanup
         addSectionHeader(getString(R.string.settings_clear_data_title))
@@ -2580,6 +2605,8 @@ class YueSettingsActivity : Activity() {
         const val PAGE_KEY_ECOSYSTEM = "ecosystem"
         const val PAGE_KEY_DONATE = "donate"
         const val PAGE_KEY_ABOUT = "about"
+        const val EXTRA_CLOSE_OPEN_TABS = "close_open_tabs"
+        const val EXTRA_OPEN_TAB_COUNT = "open_tab_count"
 
         fun createIntent(ctx: Context, initialPageKey: String? = null, openTabCount: Int = -1): Intent {
             return Intent(ctx, YueSettingsActivity::class.java).apply {

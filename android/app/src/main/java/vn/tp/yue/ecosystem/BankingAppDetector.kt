@@ -64,7 +64,7 @@ object BankingAppDetector {
         memo: String = VietQrGenerator.DEFAULT_MEMO
     ) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Yue Donate STK", accountNumber))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Ruby Donate STK", accountNumber))
 
         YueToast.show(context, context.getString(R.string.bank_app_copied_opening, VietQrGenerator.TPBANK_NAME, accountNumber, accountName, bankApp.shortName), YueToast.Kind.SUCCESS)
 

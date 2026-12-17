@@ -84,6 +84,7 @@ import vn.tp.yue.ui.YueSheets
 import vn.tp.yue.ui.YueSiteControlsSheet
 import vn.tp.yue.ui.YueSourceViewerActivity
 import vn.tp.yue.ui.YueSwipeRefreshLayout
+import vn.tp.yue.ui.YueMiniTabStrip
 import vn.tp.yue.ui.YueTabSwitcherView
 import vn.tp.yue.ui.YueTheme
 import vn.tp.yue.ui.YueToolbarHost
@@ -157,6 +158,7 @@ open class YueBrowserActivity : Activity() {
         refreshInlineVideoCapsule()
     }
     private lateinit var tabSwitcher: YueTabSwitcherView
+    private lateinit var miniTabStrip: YueMiniTabStrip
     private lateinit var omniboxOverlay: YueOmniboxOverlay
     // Predictive back (Android 13+/14+) and the finger-tracking page swipe it shares with edge gestures
     private lateinit var pageSwipe: vn.tp.yue.ui.YueMotion.PageSwipe
@@ -217,6 +219,12 @@ open class YueBrowserActivity : Activity() {
     @Volatile
     private var edgeGesturesCache = true
     private var smoothFlingCache = true
+    // Swipe-up-on-toolbar gesture → open the tab switcher.
+    private var toolSwipeCandidate = false
+    private var toolSwipeDownX = 0f
+    private var toolSwipeDownY = 0f
+    private var toolSwipeActive = false
+    private var toolSwipeFromTop = false
     private var homepageUrlCache = ""
     private var blockAutoplayCache = false
     private var forceZoomCache = false
@@ -835,6 +843,38 @@ open class YueBrowserActivity : Activity() {
         })
         WindowInsetsControllerCompat.applySystemInsets(tabSwitcher, applyTop = true, applyBottom = true)
 
+        miniTabStrip = YueMiniTabStrip(this, object : YueMiniTabStrip.Host {
+            override fun count() = tabManager.tabs.size
+            override fun active() = tabManager.activeIndex
+            override fun thumbnail(index: Int) =
+                tabManager.tabs.getOrNull(index)?.thumbnail
+            override fun isNtp(index: Int) = tabManager.tabs.getOrNull(index)?.isNtp == true
+            override fun label(index: Int): String {
+                val t = tabManager.tabs.getOrNull(index) ?: return ""
+                if (t.isNtp) return getString(R.string.new_tab)
+                val host = YueNative.nativeExtractHost(t.url)
+                return host.ifEmpty { t.title.ifEmpty { t.url } }
+            }
+            override fun pageBackground() = palette.bg
+            override fun accent() = palette.accent
+            override fun isDark() = palette.isDark
+            override fun select(index: Int) {
+                if (index in tabManager.tabs.indices && index != tabManager.activeIndex) {
+                    switchToTabIndex(index)
+                }
+            }
+            override fun closeTab(index: Int) {
+                tabManager.closeTabAt(index) { onBeforeWebViewDestroy(it) }
+                if (tabManager.tabs.isEmpty()) {
+                    tabManager.createTab("yue://newtab", makeActive = true)
+                }
+                refreshUi()
+                persistTabsAsync()
+            }
+            override fun newTab() = openNewTab("yue://newtab")
+            override fun onStripClosed() {}
+        })
+
         omniboxOverlay = YueOmniboxOverlay(this, isIncognito, activityScope, object : YueOmniboxOverlay.Callbacks {
             override fun onSubmit(input: String) = openUserInput(input)
             override fun onVoiceClicked() = launchVoiceSearch()
@@ -906,6 +946,7 @@ open class YueBrowserActivity : Activity() {
     private fun backOverlayView(): View? = when {
         omniboxOverlay.visibility == View.VISIBLE -> omniboxOverlay
         tabSwitcher.visibility == View.VISIBLE -> tabSwitcher
+        miniTabStrip.isOpen() -> miniTabStrip
         else -> null
     }
 
@@ -970,6 +1011,7 @@ open class YueBrowserActivity : Activity() {
             eqDrawer.visibility == View.VISIBLE -> eqDrawer.dismiss()
             omniboxOverlay.visibility == View.VISIBLE -> omniboxOverlay.hide()
             tabSwitcher.visibility == View.VISIBLE -> tabSwitcher.hide()
+            miniTabStrip.isOpen() -> miniTabStrip.close(-1)
             findBar.visibility == View.VISIBLE -> {
                 closeFindBar()
             }
@@ -2519,9 +2561,114 @@ open class YueBrowserActivity : Activity() {
         return b.build().toString()
     }
 
+    /** Which visible toolbar slot contains the point: 0 none, 1 top, 2 bottom. */
+    private fun toolbarSlotAt(rawX: Float, rawY: Float): Int {
+        fun inside(v: View): Boolean {
+            if (v.visibility != View.VISIBLE || v.width <= 0 || v.height <= 0) return false
+            val loc = IntArray(2)
+            v.getLocationOnScreen(loc)
+            return rawX >= loc[0] && rawX <= loc[0] + v.width &&
+                rawY >= loc[1] && rawY <= loc[1] + v.height
+        }
+        return when {
+            inside(toolbarHost.topSlot) -> 1
+            inside(toolbarHost.bottomSlot) -> 2
+            else -> 0
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        // Velo-style: the pull that opened the strip keeps scrubbing it until release.
+        if (toolSwipeActive) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    miniTabStrip.scrubTo(ev.x)
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    toolSwipeActive = false
+                    toolSwipeCandidate = false
+                    miniTabStrip.endScrub(false)
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    toolSwipeActive = false
+                    toolSwipeCandidate = false
+                    miniTabStrip.endScrub(true)
+                    return true
+                }
+                else -> return true
+            }
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val slot = if (::toolbarHost.isInitialized && tabManager.tabs.isNotEmpty()) {
+                    toolbarSlotAt(ev.rawX, ev.rawY)
+                } else 0
+                // translateBar/findBar live in topChromeGroup below topSlot and never
+                // overlap the toolbar slots, so they must not block the pull gesture
+                // (a visible translate bar on foreign-language pages used to kill it).
+                toolSwipeCandidate = slot != 0 &&
+                    ::tabSwitcher.isInitialized && ::miniTabStrip.isInitialized &&
+                    tabSwitcher.visibility != View.VISIBLE &&
+                    !miniTabStrip.isOpen() &&
+                    omniboxOverlay.visibility != View.VISIBLE &&
+                    (!::eqDrawer.isInitialized || eqDrawer.visibility != View.VISIBLE) &&
+                    activeCustomView == null
+                toolSwipeFromTop = slot == 1
+                toolSwipeDownX = ev.rawX
+                toolSwipeDownY = ev.rawY
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (toolSwipeCandidate) {
+                    val dx = abs(ev.rawX - toolSwipeDownX)
+                    val ady = abs(ev.rawY - toolSwipeDownY)
+                    // pull away from the bar's screen edge opens the strip mid-gesture
+                    val pull = if (toolSwipeFromTop) ev.rawY - toolSwipeDownY else toolSwipeDownY - ev.rawY
+                    if (pull > YueTheme.dpF(this, 18f) && pull > dx * 1.2f) {
+                        // cancel the touch already delivered to children so the omnibox
+                        // long-press (copy URL) and buttons do not fire mid-gesture
+                        MotionEvent.obtain(ev).also {
+                            it.action = MotionEvent.ACTION_CANCEL
+                            super.dispatchTouchEvent(it)
+                            it.recycle()
+                        }
+                        openTabStrip(ev.x)
+                        toolSwipeActive = true
+                        toolSwipeCandidate = false
+                        return true
+                    }
+                    if (ady > YueTheme.dpF(this, 20f) && ady > dx) {
+                        toolSwipeCandidate = false // vertical toward the edge / a scroll: not ours
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                toolSwipeCandidate = false
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     private fun openTabSwitcher() {
         tabManager.activeTab()?.let { tabManager.captureThumbnail(it) }
         tabSwitcher.show(palette, tabManager.tabs, tabManager.activeIndex)
+    }
+
+    /** Velo tab strip: pull the toolbar away from its screen edge, drag sideways to pick, release to open. */
+    private fun openTabStrip(fingerX: Float) {
+        // Fresh snapshot of the visible tab; background tabs keep their cached
+        // thumbnail (recapturing every WebView on each open causes jank).
+        tabManager.activeTab()?.let { tabManager.captureThumbnail(it) }
+        tabManager.tabs.forEach { t ->
+            if (t.thumbnail == null && t.webView != null) tabManager.captureThumbnail(t)
+        }
+        val slot = if (toolSwipeFromTop) toolbarHost.topSlot else toolbarHost.bottomSlot
+        val loc = IntArray(2)
+        slot.getLocationInWindow(loc)
+        val anchor = if (toolSwipeFromTop) loc[1] + slot.height.toFloat() else loc[1].toFloat()
+        miniTabStrip.setColors(palette.isDark, palette.accent, palette.bg)
+        miniTabStrip.open(rootStack, anchor, if (toolSwipeFromTop) 1 else -1, fingerX)
     }
 
     private fun showQuickTabDialog() {
@@ -2891,6 +3038,10 @@ open class YueBrowserActivity : Activity() {
             if (::tabSwitcher.isInitialized && tabSwitcher.visibility == View.VISIBLE) {
                 tabSwitcher.show(palette, tabManager.tabs, tabManager.activeIndex)
             }
+            if (::miniTabStrip.isInitialized && miniTabStrip.isOpen()) {
+                miniTabStrip.setColors(palette.isDark, palette.accent, palette.bg)
+                miniTabStrip.refreshData()
+            }
         }
     }
 
@@ -3095,7 +3246,7 @@ open class YueBrowserActivity : Activity() {
 
     protected fun copyToClipboard(text: String, showToast: Boolean = true) {
         val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("Yue", text)
+        val clip = ClipData.newPlainText("Ruby", text)
         if (isIncognito && Build.VERSION.SDK_INT >= 33) {
             clip.description.extras = android.os.PersistableBundle().apply {
                 putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -3305,6 +3456,7 @@ open class YueBrowserActivity : Activity() {
     override fun onPause() {
         super.onPause()
         isActivityResumed = false
+        if (::miniTabStrip.isInitialized) miniTabStrip.dismissNow()
         ShieldsManager.flushPendingStatsSync(this)
         // Gesture-bar quick-switch / Recents / split-screen can bypass onUserLeaveHint():
         // ALWAYS arm background playback + MediaSession right here on onPause() (unless navigating inside Yue)!
@@ -3804,13 +3956,16 @@ open class YueBrowserActivity : Activity() {
 
     private fun syncBrowserFrameMargins(@Suppress("UNUSED_PARAMETER") animate: Boolean = false) {
         val lp = swipeRefresh.layoutParams as? FrameLayout.LayoutParams ?: return
-        val topH = if (topChromeGroup.visibility == View.VISIBLE) topChromeGroup.height else 0
-        val botH = if (toolbarHost.bottomSlot.visibility == View.VISIBLE) toolbarHost.bottomSlot.height else 0
+        val barsHidden = toolbarHost.isScrollHidden()
+        val topHiddenPx = if (barsHidden) toolbarHost.topSlot.height else 0
+        val botHiddenPx = if (barsHidden) toolbarHost.bottomSlot.height else 0
+        val topH = (if (topChromeGroup.visibility == View.VISIBLE) topChromeGroup.height else 0) - topHiddenPx
+        val botH = (if (toolbarHost.bottomSlot.visibility == View.VISIBLE) toolbarHost.bottomSlot.height else 0) - botHiddenPx
         val isFloatingZen = currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
         val isGlass = !isIncognito && vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
         val hiddenByScroll = toolbarHost.isScrollHidden()
         val wantTop = if (isGlass || hiddenByScroll) 0 else topH
-        val wantBot = if (isFloatingZen || isGlass || hiddenByScroll) 0 else botH
+        val wantBot = if (isFloatingZen || isGlass || hiddenByScroll) 0 else botH.coerceAtLeast(0)
 
         if (swipeRefresh.translationY != 0f) swipeRefresh.translationY = 0f
         if (lp.topMargin != wantTop || lp.bottomMargin != wantBot) {

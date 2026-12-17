@@ -39,7 +39,7 @@ android {
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = "vn.tp.yue"
+        applicationId = "com.ruby.browser"
         minSdk = 24
         targetSdk = 35
         versionCode = computedVersionCode

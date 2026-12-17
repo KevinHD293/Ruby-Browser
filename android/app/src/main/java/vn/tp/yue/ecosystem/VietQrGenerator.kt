@@ -16,7 +16,7 @@ object VietQrGenerator {
     const val TPBANK_BIN = "970423"
     const val DEFAULT_ACCOUNT_NUMBER = "93150637084"
     const val DEFAULT_ACCOUNT_NAME = "DO CHI DANH"
-    const val DEFAULT_MEMO = "Ung ho Yue"
+    const val DEFAULT_MEMO = "Ung ho Ruby"
 
     fun buildVietQrPayload(
         bankBin: String = TPBANK_BIN,

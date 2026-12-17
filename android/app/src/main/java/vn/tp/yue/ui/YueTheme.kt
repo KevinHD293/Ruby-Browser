@@ -87,8 +87,8 @@ object YueTheme {
             if (dark) 0xFF6FD0A5.toInt() to 0xFF143B2B.toInt() else 0xFF1C7C59.toInt() to 0xFFE3F5EE.toInt()
         ACCENT_VIOLET -> // Tử Đằng (Wisteria Dusk)
             if (dark) 0xFFC4B5F4.toInt() to 0xFF2D254A.toInt() else 0xFF63559B.toInt() to 0xFFEEEAF9.toInt()
-        else -> // Thiên Thanh (Celadon Moon — signature Tịch Phong)
-            if (dark) 0xFF7BD1D8.toInt() to 0xFF173A3F.toInt() else 0xFF1A6E7A.toInt() to 0xFFE2F2F4.toInt()
+        else -> // Ruby Rose (#FF6984 / #FF94B2)
+            if (dark) 0xFFFF94B2.toInt() to 0xFF4A2030.toInt() else 0xFFFF6984.toInt() to 0xFFFBDCE6.toInt()
     }
 
     fun resolve(ctx: Context, incognito: Boolean, overrideUiMode: Int? = null): Palette {
@@ -103,8 +103,8 @@ object YueTheme {
                 divider = 0xFF343840.toInt(),
                 textPrimary = 0xFFECEFF4.toInt(),
                 textSecondary = 0xFF9AA3AE.toInt(),
-                accent = 0xFF7BD1D8.toInt(),
-                accentSoft = 0xFF1A3A40.toInt(),
+                accent = 0xFFFF94B2.toInt(),
+                accentSoft = 0xFF4A2030.toInt(),
                 danger = 0xFFF28B82.toInt()
             )
         }
