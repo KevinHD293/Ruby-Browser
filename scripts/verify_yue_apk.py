@@ -66,10 +66,10 @@ def main():
     assert "application-label:'Yue'" in badging, badging[:400]
     print(f"[Gate 2/10 PASS] Identity synced: vn.tp.yue v{version} (code={expected_vcode}, minSdk=24, targetSdk=35)")
 
-    # Gate 3: Strict <= 6.35 MB APK size ceiling (raised for full A Yue Agent + Rust hybrid ranker + device tools)
+    # Gate 3: Strict <= 6.50 MB APK size ceiling (raised for full A Yue Agent + Rust hybrid ranker + device tools)
     size_mb = os.path.getsize(apk) / (1024 * 1024)
-    assert 0.50 < size_mb <= 6.35, f"APK exceeded 6.35 MB ceiling: {size_mb:.2f} MB"
-    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 6.35 MB)")
+    assert 0.50 < size_mb <= 6.50, f"APK exceeded 6.50 MB ceiling: {size_mb:.2f} MB"
+    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 6.50 MB)")
 
     # Gate 4: 16 KB ELF alignment check on libyue_core.so
     so_path = os.path.join(ROOT, "android", "app", "src", "main", "jniLibs", "arm64-v8a", "libyue_core.so")

@@ -228,6 +228,25 @@ class YueAiClientTest {
         assertEquals("ổn rồi", ask("chào em"))
     }
 
+    @Test fun skillsMatchWholeWordsOnly() {
+        val repo = YueAiRepository(ctx).apply { seedDefaultSkillsIfEmpty() }
+        fun names(q: String) = repo.matchSkills(q).map { it.name }
+        for (q in listOf("tình hình thế giới", "máy tính nào tốt", "dịch giúp anh câu này", "tin tức gần đây", "học tiếng Trung bắt đầu từ đâu"))
+            assertEquals(q, emptyList<String>(), names(q))
+        assertTrue("smart_math_code_helper" in names("tính toán giúp anh 15% của 2 triệu"))
+        assertTrue("multi_source_research" in names("so sánh Honor Magic 9 và iPhone 18"))
+        assertTrue("yoyo_screen_translator" in names("nhờ YOYO mở đèn pin"))
+    }
+
+    @Test fun longPageKeepsTheAnswer() {
+        val filler = "Đây là đoạn văn không liên quan gì tới câu hỏi đang cần. ".repeat(600)
+        val page = "Mở đầu bài viết. $filler Giá vé tàu Thống Nhất dịp Tết là 1.250.000 đồng. $filler"
+        val out = YuePageText.select(page, "giá vé tàu Thống Nhất", 6_000)
+        assertTrue(out.length <= 6_100)
+        assertTrue(out.startsWith("Mở đầu bài viết") && out.contains("1.250.000"))
+        assertEquals("ngắn", YuePageText.select(" ngắn ", "x", 100))
+    }
+
     @Test fun newsFeedIsParsed() {
         val xml = "<rss><title>x</title><item><title>Giá vàng &amp; tỷ giá 17/12 - Báo A</title><link>https://news.google.com/rss/articles/1</link><pubDate>Thu, 17 Dec 2026 01:00:00 GMT</pubDate></item><item><title>bad</title><link>javascript:1</link></item></rss>"
         val r = YueAgentTools.parseNewsRss(xml).single()

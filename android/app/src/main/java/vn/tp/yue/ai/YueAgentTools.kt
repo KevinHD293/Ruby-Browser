@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.AlarmClock
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +21,8 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 
@@ -74,8 +77,15 @@ object YueAgentTools {
             group = ToolGroup.CORE,
             name = "fetch_page_text",
             description = "Fetch and extract readable text from a public HTTP/HTTPS web page URL.",
-            paramsJson = """{"url":{"type":"string","description":"Public http/https URL"}}""",
+            paramsJson = """{"url":{"type":"string","description":"Public http/https URL"},"question":{"type":"string","description":"What to look for; long pages return only matching parts"}}""",
             required = listOf("url")
+        ),
+        ToolSpec(
+            group = ToolGroup.CORE,
+            name = "research",
+            description = "Search and read several web pages at once, returning the relevant passages with numbered sources. Use once for comparisons, buying advice, fact checks and any question needing more than one source.",
+            paramsJson = """{"question":{"type":"string","description":"Full search question"},"alt_query":{"type":"string","description":"Optional second search, e.g. in English"}}""",
+            required = listOf("question")
         ),
         ToolSpec(
             group = ToolGroup.BROWSER_DATA,
@@ -158,7 +168,7 @@ object YueAgentTools {
             group = ToolGroup.NHAC_QUAN,
             name = "nhacquan_bridge",
             description = "Full 2-way bridge into Tich Phong Nhac Quan app. STRICT CONTEXT ROUTING: (1) ask_triam: USE THIS whenever user wants to CREATE/BUILD a playlist, mood mix, or Ancient Style curation (set save_playlist=true!). (2) play_song: Play a song from Nhac Quan main catalog. (3) chieu_am_search: ONLY use when user explicitly mentions 'Chieu Am', 'Chieu Anh', 'YouTube', 'MV', or 'video' (NEVER default playlists or general songs to chieu_am_search!). (4) vault_play: Play tracks from Google Drive vault ('drive'), Telegram vault ('telegram'), or device storage ('local'). (5) set_eq: Apply EQ presets (Guqin, Pipa, Erhu, Flute, Zen, BassBoost, NightMode, Dolby, 3D, Bit-Perfect). (6) browse: Read/play Favorites, History, Charts, Playlists, Shows. (7) navigate: Open a specific Nhac Quan screen. (8) control/get_status. (9) toggle_favorite: Heart/unheart current playing track. (10) seek_offset: Seek forward/backward by delta_seconds (+/-). (11) sleep_timer: Set auto-stop timer in minutes (cancel=true to turn off). (12) queue: View queue or jump to 1-based queue index.",
-            paramsJson = """{"action":{"type":"string","description":"ask_triam, play_song, chieu_am_search, vault_play, set_eq, browse, navigate, control, get_status, toggle_favorite, seek_offset, sleep_timer, or queue"},"query":{"type":"string","description":"Prompt, song name, YouTube/vault query, EQ preset, or screen name"},"source":{"type":"string","description":"For vault_play: drive, telegram, or local"},"shuffle":{"type":"boolean","description":"Shuffle tracks for vault_play"},"auto_play":{"type":"boolean","description":"Auto play returned song/tracks"},"video_mode":{"type":"boolean","description":"Open Chieu Am MV video mode"},"save_playlist":{"type":"boolean","description":"Save Tri Am playlist (set true when creating playlists)"},"delta_seconds":{"type":"integer","description":"For seek_offset: seconds forward (>0) or backward (<0)"},"minutes":{"type":"integer","description":"For sleep_timer: minutes until playback stops"},"cancel":{"type":"boolean","description":"For sleep_timer: true to cancel active timer"},"index":{"type":"integer","description":"For queue: 1-based track index to jump to"}}""",
+            paramsJson = """{"action":{"type":"string","description":"ask_triam, play_song, chieu_am_search, vault_play, set_eq, browse, navigate, control, get_status, toggle_favorite, seek_offset, sleep_timer, or queue"},"query":{"type":"string","description":"Prompt, song name, YouTube/vault query, EQ preset, or screen name"},"source":{"type":"string","description":"For vault_play: drive, telegram, or local"},"shuffle":{"type":"boolean","description":"Shuffle tracks for vault_play"},"auto_play":{"type":"boolean","description":"Auto play returned song/tracks (browse: default false)"},"video_mode":{"type":"boolean","description":"Open Chieu Am MV video mode"},"save_playlist":{"type":"boolean","description":"Save Tri Am playlist (set true when creating playlists)"},"delta_seconds":{"type":"integer","description":"For seek_offset: seconds forward (>0) or backward (<0)"},"minutes":{"type":"integer","description":"For sleep_timer: minutes until playback stops"},"cancel":{"type":"boolean","description":"For sleep_timer: true to cancel active timer"},"index":{"type":"integer","description":"For queue: 1-based track index to jump to"}}""",
             required = listOf("action")
         ),
         ToolSpec(
@@ -197,6 +207,10 @@ object YueAgentTools {
 
     private const val WEB_CACHE_TTL_MS = 15 * 60 * 1000L
     private const val MAX_WEB_CACHE_ENTRIES = 24
+    private const val MIN_PAGE_CHARS = 500
+    private const val MAX_PAGE_BYTES = 700 * 1024
+    private const val MAX_RESEARCH_PAGES = 6
+    private const val RESEARCH_MS = 22_000L
     private const val CB_OPEN_MS = 30 * 1000L
 
     private data class CachedWebEntry(val result: ToolExecResult, val cachedAtMs: Long)
@@ -284,6 +298,7 @@ object YueAgentTools {
         "search_history" -> if (isVi) "Đang tìm trong lịch sử Yue..." else "Searching Yue history..."
         "search_bookmarks" -> if (isVi) "Đang tìm trong dấu trang..." else "Searching bookmarks..."
         "browser_control" -> if (isVi) "Đang điều khiển trình duyệt Yue..." else "Controlling Yue Browser..."
+        "research" -> if (isVi) "Đang đọc và đối chiếu nhiều nguồn..." else "Reading several sources..."
         "fetch_page_text" -> if (isVi) "Đang đọc nội dung trang web..." else "Reading web page..."
         "open_in_yue" -> if (isVi) "Đang mở trên trình duyệt Yue..." else "Opening in Yue Browser..."
         "set_timer" -> if (isVi) "Đang mở hẹn giờ..." else "Opening timer..."
@@ -320,7 +335,8 @@ object YueAgentTools {
                 limit = args.optInt("limit", 5).coerceIn(1, 10)
             )
             "browser_control" -> executeBrowserControl(ctx, args.optString("action"), args.optString("url"))
-            "fetch_page_text" -> fetchPageText(args.optString("url"))
+            "fetch_page_text" -> fetchPageText(ctx, args.optString("url"), args.optString("question"))
+            "research" -> research(ctx, args.optString("question"), args.optString("alt_query"))
             "open_in_yue" -> openInYue(ctx, args.optString("url_or_query"))
             "set_timer" -> setTimer(ctx, args.optInt("seconds", 60), args.optString("label"))
             "set_alarm" -> setAlarm(ctx, args.optInt("hour", 7), args.optInt("minute", 0), args.optString("label"))
@@ -342,7 +358,8 @@ object YueAgentTools {
                 query = args.optString("query"),
                 source = args.optString("source"),
                 shuffle = args.optBoolean("shuffle", false),
-                autoPlay = args.optBoolean("auto_play", true),
+                // "Xem danh sách yêu thích" only lists; music starts when the model asks for it.
+                autoPlay = args.optBoolean("auto_play", args.optString("action") !in setOf("browse", "browse_library", "library")),
                 videoMode = args.optBoolean("video_mode", false),
                 savePlaylist = args.optBoolean("save_playlist", false),
                 deltaSeconds = args.optInt("delta_seconds", 0),
@@ -428,7 +445,7 @@ object YueAgentTools {
 
     @Volatile private var ddgBlockedUntilMs = 0L
     private const val NEWS_NOTE =
-        "News headlines with dates plus Wikipedia. news.google.com links open in the browser but cannot be read with fetch_page_text."
+        "News headlines with dates plus Wikipedia. Snippets are short: call research or fetch_page_text when exact figures matter."
 
     /** Null when DuckDuckGo is unreachable or answers with its bot check (HTTP 202, no results). */
     private fun searchDuckDuckGo(q: String): JSONArray? {
@@ -445,7 +462,7 @@ object YueAgentTools {
 
     /** Keyless backup: dated Google News headlines for current events, Wikipedia for stable facts. */
     private fun searchNewsAndWiki(q: String): JSONArray {
-        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true) || VI_LETTER_RE.containsMatchIn(q)
         val region = if (isVi) "hl=vi&gl=VN&ceid=VN:vi" else "hl=en-US&gl=US&ceid=US:en"
         val wiki = FutureTask {
             parseWiki(
@@ -462,6 +479,7 @@ object YueAgentTools {
         return out
     }
 
+    private val VI_LETTER_RE = Regex("(?i)[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]")
     private val RSS_ITEM_RE = Regex("(?s)<item>(.*?)</item>")
 
     internal fun parseNewsRss(xml: String): List<JSONObject> = RSS_ITEM_RE.findAll(xml).take(7).mapNotNull { m ->
@@ -619,7 +637,42 @@ object YueAgentTools {
         return queryDbList(ctx, table, orderCol, cleaned.ifBlank { query }, 5)
     }
 
-    private fun fetchPageText(rawUrl: String): ToolExecResult {
+    /** Plain HTTP first (fast, cheap); the hidden reader only for pages that need JavaScript or refuse plain clients. */
+    private fun readPage(url: String, reader: YueReaderClient, timeoutMs: Long): YueReaderClient.Page? {
+        val end = SystemClock.elapsedRealtime() + timeoutMs
+        fun left() = end - SystemClock.elapsedRealtime()
+        val target = if (YueReaderService.isNewsHop(url)) reader.read(url, left())?.url ?: return null else url
+        val plain = runCatching { httpPageText(target, minOf(6_000L, left()).coerceAtLeast(1L).toInt()) }.getOrNull()
+        if (plain != null && plain.length >= MIN_PAGE_CHARS) return YueReaderClient.Page("", target, plain)
+        return reader.read(target, left())?.takeIf { it.text.isNotBlank() }
+    }
+
+    private fun httpPageText(url: String, timeoutMs: Int): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+        }
+        try {
+            if (conn.responseCode !in 200..299) throw IOException("HTTP ${conn.responseCode}")
+            if (YueNative.nativeIsLoopbackOrPrivate(conn.url.toString())) throw IOException("Blocked private URL")
+            if (!conn.contentType.orEmpty().startsWith("text/", ignoreCase = true)) throw IOException("Not a text page")
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            conn.inputStream.use { inp ->
+                while (out.size() < MAX_PAGE_BYTES) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+            return YueNative.nativeAiHtmlToCleanText(out.toString("UTF-8"), 30_000)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchPageText(ctx: Context, rawUrl: String, question: String): ToolExecResult {
         val url = rawUrl.trim()
         if (!url.startsWith("https://") && !url.startsWith("http://")) {
             return ToolExecResult(JSONObject().put("ok", false).put("error", "Only http/https URLs supported"))
@@ -627,53 +680,75 @@ object YueAgentTools {
         if (YueNative.nativeIsLoopbackOrPrivate(url)) {
             return ToolExecResult(JSONObject().put("ok", false).put("error", "Blocked private/loopback URL"))
         }
-        val cacheKey = "page:$url"
+        val cacheKey = "page:$url|${question.lowercase(Locale.ROOT)}"
         getCachedWeb(cacheKey)?.let { return it }
-        if (System.currentTimeMillis() < webCircuitOpenUntilMs) {
-            return ToolExecResult(JSONObject().put("ok", false).put("error", "Page fetch paused temporarily offline"))
+        val page = YueReaderClient(ctx).use { readPage(url, it, 16_000L) }
+            ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Could not read this page"))
+        val budget = if (YuePageText.isRoomy(ctx)) 9_000 else 2_200
+        val host = runCatching { Uri.parse(page.url).host.orEmpty() }.getOrDefault("")
+        val res = ToolExecResult(
+            JSONObject().put("ok", true).put("url", page.url).put("text", YuePageText.select(page.text, question, budget)),
+            AgentActionCard("web", page.title.ifBlank { host.ifBlank { page.url } }, page.url, actionUrl = page.url)
+        )
+        recordWebSuccess(cacheKey, res)
+        return res
+    }
+
+    /** Searches, reads the best sources in parallel and returns only matching passages: many pages, one model request. */
+    private fun research(ctx: Context, question: String, altQuery: String): ToolExecResult {
+        val q = question.trim()
+        if (q.isEmpty()) return ToolExecResult(JSONObject().put("ok", false).put("error", "Empty question"))
+        if (YueAiEcosystemKnowledge.isYueSelfSearchQuery(q)) return ToolExecResult(YueAiEcosystemKnowledge.officialKnowledgePayload(ctx))
+        val cacheKey = "research:${q.lowercase(Locale.ROOT)}|${altQuery.lowercase(Locale.ROOT)}"
+        getCachedWeb(cacheKey)?.let { return it }
+        val end = SystemClock.elapsedRealtime() + RESEARCH_MS
+        val lists = listOf(q, altQuery.trim()).filter { it.isNotEmpty() }.distinct().map { term ->
+            val r = webSearch(ctx, term).json.optJSONArray("results") ?: JSONArray()
+            (0 until r.length()).map { r.getJSONObject(it) }
         }
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 9_000
-                readTimeout = 11_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                recordWebFailure()
-                return ToolExecResult(JSONObject().put("ok", false).put("error", "HTTP $code"))
-            }
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(8192)
-            conn.inputStream.use { inp ->
-                while (true) {
-                    val n = inp.read(buf)
-                    if (n <= 0) break
-                    out.write(buf, 0, n)
-                    if (out.size() >= 160 * 1024) break
+        // Alternate between the two searches so both languages are represented.
+        val hits = (0 until (lists.maxOfOrNull { it.size } ?: 0)).flatMap { i -> lists.mapNotNull { it.getOrNull(i) } }
+            .distinctBy { it.optString("title").lowercase(Locale.ROOT) }
+        if (hits.isEmpty()) return ToolExecResult(JSONObject().put("ok", false).put("error", "No sources found; do not guess."))
+
+        val pool = Executors.newFixedThreadPool(3)
+        val pages = try {
+            YueReaderClient(ctx).use { reader ->
+                val jobs = hits.take(MAX_RESEARCH_PAGES).map { h ->
+                    pool.submit(Callable { readPage(h.optString("url"), reader, minOf(11_000L, end - SystemClock.elapsedRealtime())) })
+                }
+                jobs.map { j ->
+                    runCatching { j.get((end - SystemClock.elapsedRealtime()).coerceAtLeast(1L), TimeUnit.MILLISECONDS) }.getOrNull()
                 }
             }
-            val rawHtml = out.toString("UTF-8")
-            val clean = if (YueNative.ensureLoaded()) {
-                YueNative.nativeAiHtmlToCleanText(rawHtml, 4500)
-            } else {
-                rawHtml.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").take(4500)
-            }
-            val host = runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("")
-            val res = ToolExecResult(
-                JSONObject().put("ok", true).put("url", url).put("text", clean),
-                AgentActionCard("web", host.ifBlank { url }, url, actionUrl = url)
-            )
-            recordWebSuccess(cacheKey, res)
-            res
-        } catch (e: Exception) {
-            recordWebFailure()
-            ToolExecResult(JSONObject().put("ok", false).put("error", e.message ?: "Fetch failed"))
         } finally {
-            conn?.disconnect()
+            pool.shutdownNow()
         }
+        val perSource = if (YuePageText.isRoomy(ctx)) 2_200 else 420
+        val sources = JSONArray()
+        var read = 0
+        for ((i, h) in hits.take(8).withIndex()) {
+            val page = pages.getOrNull(i)
+            val o = JSONObject().put("n", sources.length() + 1).put("title", h.optString("title")).put("url", page?.url ?: h.optString("url"))
+            if (h.has("date")) o.put("date", h.optString("date"))
+            if (page != null) {
+                read++
+                o.put("text", YuePageText.select(page.text, q, perSource))
+            } else {
+                o.put("headline_only", true)
+                if (h.has("snippet")) o.put("snippet", h.optString("snippet"))
+            }
+            sources.put(o)
+        }
+        val first = sources.getJSONObject(0)
+        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val res = ToolExecResult(
+            JSONObject().put("ok", true).put("pages_read", read).put("sources", sources)
+                .put("note", "Cite sources as [n]. headline_only sources were not opened."),
+            AgentActionCard("web", if (isVi) "Đã đọc $read nguồn" else "Read $read sources", first.optString("title"), actionUrl = first.optString("url"))
+        )
+        if (read > 0) recordWebSuccess(cacheKey, res)
+        return res
     }
 
     private fun openInYue(ctx: Context, raw: String): ToolExecResult {
