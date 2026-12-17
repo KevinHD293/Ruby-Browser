@@ -23,7 +23,7 @@ object YueAiModelCatalog {
     /** Ordered model ids worth trying for this effort. */
     fun resolve(ctx: Context, provider: AiProvider, effort: AiEffort): List<String> {
         val tier = if (effort == AiEffort.DEEP) AiModelTier.SMART else AiModelTier.FAST
-        val custom = if (YueAiKeyStore.getProvider(ctx) == provider) YueAiKeyStore.getCustomModel(ctx) else ""
+        val custom = YueAiKeyStore.getCustomModel(ctx, provider)
         val recommended = YueAiEcosystemKnowledge.recommendedModels(ctx, provider, tier)
         return merge(provider, custom, recommended, aliveModels(ctx, provider))
     }
