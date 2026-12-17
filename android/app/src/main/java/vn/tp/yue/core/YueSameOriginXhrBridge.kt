@@ -63,7 +63,7 @@ class YueSameOriginXhrBridge(
             val origin = normalizeOrigin(sourceOrigin.toString()) ?: return@addWebMessageListener
             handleXhrRequest(view, tab, raw, origin)
         }
-        WebViewCompat.addDocumentStartJavaScript(wv, bridgeJs, setOf("*"))
+        WebViewCompat.addDocumentStartJavaScript(wv, YuePageGuard.wrap(bridgeJs), setOf("*"))
     }
 
     private fun handleXhrRequest(wv: WebView, tab: TabManager.BrowserTab, raw: String, sourceOrigin: String) {

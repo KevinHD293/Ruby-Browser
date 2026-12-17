@@ -6,6 +6,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import vn.tp.yue.core.YuePageGuard
+import vn.tp.yue.core.YuePlayerGuard
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.nativecore.YueNative
 import java.io.ByteArrayInputStream
@@ -107,22 +109,24 @@ object ShieldsManager {
         ctx: Context,
         pageUrl: String,
         desktopMode: Boolean,
-        incognito: Boolean = false
+        incognito: Boolean = false,
+        topUrl: String = pageUrl
     ): WebResourceResponse {
         val shieldsActive = isShieldsActiveFor(ctx, pageUrl)
         val bgPlay = YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_BG_PLAY, true)
+        val popupsOk = popupsAllowedFor(ctx, pageUrl) || popupsAllowedFor(ctx, topUrl) || !isShieldsActiveFor(ctx, topUrl)
         val raw = if (shieldsActive) {
             try { YueNative.nativeAdblockGetCosmeticBundle(pageUrl) } catch (_: Throwable) { "" }
         } else ""
         val json = when {
             raw.startsWith("{") && raw.endsWith("}") -> {
-                val activeField = ",\"shieldsActive\":$shieldsActive,\"bgPlay\":$bgPlay"
+                val activeField = ",\"shieldsActive\":$shieldsActive,\"popupsOk\":$popupsOk,\"bgPlay\":$bgPlay"
                 val deskField = if (desktopMode) ",\"desktop\":true" else ""
                 "${raw.dropLast(1)}$activeField$deskField}"
             }
             else -> {
                 val deskField = if (desktopMode) ",\"desktop\":true" else ""
-                "{\"css\":\"\",\"js\":\"\",\"proc\":[],\"shieldsActive\":$shieldsActive,\"bgPlay\":$bgPlay$deskField}"
+                "{\"css\":\"\",\"js\":\"\",\"proc\":[],\"shieldsActive\":$shieldsActive,\"popupsOk\":$popupsOk,\"bgPlay\":$bgPlay$deskField}"
             }
         }
         return WebResourceResponse(
@@ -164,6 +168,12 @@ object ShieldsManager {
         val host = YueNative.nativeExtractHost(pageUrl)
         if (host.isEmpty()) return true
         return !siteDisabledCache.getOrPut(host) { YuePrefsClient.getSiteSetting(ctx, host).shieldsDisabled }
+    }
+
+    /** The person let this site open windows on its own, here or for every site. */
+    fun popupsAllowedFor(ctx: Context, pageUrl: String): Boolean {
+        val site = YuePrefsClient.getSiteSetting(ctx, YueNative.nativeExtractHost(pageUrl)).allowPopups
+        return site == 1 || (site == 0 && YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_GLOBAL_POPUPS, false))
     }
 
     private fun loadBestSnapshotSync(ctx: Context) {
@@ -215,6 +225,9 @@ object ShieldsManager {
         // Never interfere with direct YouTube / GoogleVideo media stream chunks on Chromium's IO thread!
         if (reqUrl.contains(".googlevideo.com/videoplayback")) return null
 
+        // Human checks must load in full, whatever a tracker list says about them.
+        if (YuePageGuard.isCheckUrl(reqUrl)) return null
+
         val pageHost = YueNative.nativeExtractHost(pageUrl)
         if (pageHost.isNotEmpty()) {
             val disabled = siteDisabledCache.getOrPut(pageHost) {
@@ -225,6 +238,11 @@ object ShieldsManager {
 
         val reqType = inferRequestType(reqUrl, request.requestHeaders)
         var verdict = YueNative.nativeAdblockCheckRequest(reqUrl, pageUrl, reqType)
+        if (verdict.isEmpty() && reqType == "script" && YuePlayerGuard.isPopScript(reqUrl) &&
+            !YuePlayerGuard.sameSite(reqUrl, pageUrl)
+        ) {
+            verdict = "BLOCK"
+        }
         if (verdict.isEmpty() && shieldsAggressiveCache) {
             val reqHost = YueNative.nativeExtractHost(reqUrl)
             val isThirdParty = pageHost.isNotEmpty() && reqHost.isNotEmpty() &&

@@ -34,6 +34,10 @@ class BackgroundMediaController(
         fun onFullscreenVideoPreview(tab: TabManager.BrowserTab, dataUrl: String) {}
         /** User tapped on an inline video player: reveal the inline pill toolbar temporarily. */
         fun onInlinePlayerTap(tab: TabManager.BrowserTab) {}
+        /** A tap landed on a player ([on]) or elsewhere; [href] is the visible link under it, if any, [here] when it opens in this tab. */
+        fun onPlayerGuardTap(tab: TabManager.BrowserTab, on: Boolean, href: String, here: Boolean, pageHasPlayer: Boolean) {}
+        /** The page tried to leave ([isForm]) or open a window right after a tap on the player. */
+        fun onPlayerGuardBlocked(tab: TabManager.BrowserTab, url: String, isForm: Boolean) {}
     }
 
     data class TopPageMediaMeta(
@@ -67,6 +71,7 @@ class BackgroundMediaController(
 
     private val docStartJs: String by lazy {
         context.assets.open("js/bg_play_bridge.js").bufferedReader().use { it.readText() }
+            .let(vn.tp.yue.core.YuePageGuard::wrap)
     }
 
     fun attachToWebView(wv: WebView, tab: TabManager.BrowserTab) {
@@ -274,6 +279,15 @@ class BackgroundMediaController(
                 if (img.startsWith("data:image/")) callbacks.onFullscreenVideoPreview(tab, img)
             }
             "INLINE_PLAYER_TAP" -> callbacks.onInlinePlayerTap(tab)
+            "PLAYER_TAP" -> callbacks.onPlayerGuardTap(
+                tab, obj.optBoolean("on", false), obj.optString("href", "").take(4096),
+                obj.optBoolean("here", false), obj.optBoolean("seen", false)
+            )
+            "PLAYER_BLOCK" -> callbacks.onPlayerGuardBlocked(
+                tab,
+                obj.optString("url", "").take(4096).takeIf { it.startsWith("http://") || it.startsWith("https://") }.orEmpty(),
+                isForm = obj.optString("kind") == "form"
+            )
             "SNIFF_MEDIA" -> {
                 val url = obj.optString("url", "")
                 val hint = obj.optString("hintType", "")

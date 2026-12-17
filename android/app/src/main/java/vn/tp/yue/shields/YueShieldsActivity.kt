@@ -22,6 +22,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import vn.tp.yue.R
 import vn.tp.yue.core.WindowInsetsControllerCompat
+import vn.tp.yue.core.YueNavigationLog
+import vn.tp.yue.core.YuePlayerGuard
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.nativecore.YueNative
 import vn.tp.yue.ui.YueDialogs
@@ -183,6 +185,8 @@ class YueShieldsActivity : Activity() {
             setPadding(YueTheme.dp(this@YueShieldsActivity, 8f), YueTheme.dp(this@YueShieldsActivity, 6f), YueTheme.dp(this@YueShieldsActivity, 8f), 0)
         })
 
+        bodyCol.addView(buildNavigationLogCard())
+
         // Custom Filter List Subscriptions section
         val subHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -302,6 +306,71 @@ class YueShieldsActivity : Activity() {
                 if (missing) triggerSyncNow() else if (rerender && !isFinishing) renderBody()
             }
         }
+    }
+
+    private var navLogOpen = false
+
+    /** Recent page changes and windows, so a wrong "play" tap can be traced to the page behind it. */
+    private fun buildNavigationLogCard(): View {
+        fun dp(v: Float) = YueTheme.dp(this, v)
+        val entries = YueNavigationLog.recent()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = YueTheme.rounded(YueTheme.settingsCard(palette), 20f, this@YueShieldsActivity)
+            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(12f)
+            }
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(YueTheme.text(this, getString(R.string.nav_log_title), 15f, palette.textPrimary, medium = true),
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (navLogOpen && entries.isNotEmpty()) {
+            head.addView(smallChip(getString(R.string.nav_log_clear)) { YueNavigationLog.clear(); renderBody() })
+            head.addView(View(this), LinearLayout.LayoutParams(dp(6f), 1))
+        }
+        head.addView(smallChip(getString(if (navLogOpen) R.string.nav_log_hide else R.string.nav_log_show)) {
+            navLogOpen = !navLogOpen
+            renderBody()
+        })
+        card.addView(head)
+        card.addView(YueTheme.text(this, getString(R.string.nav_log_desc), 12f, palette.textSecondary).apply {
+            setPadding(0, dp(4f), 0, 0)
+        })
+        if (!navLogOpen) return card
+        if (entries.isEmpty()) {
+            card.addView(YueTheme.text(this, getString(R.string.nav_log_empty), 12.5f, palette.textSecondary).apply {
+                setPadding(0, dp(10f), 0, 0)
+            })
+            return card
+        }
+        val clock = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+        for (e in entries) {
+            val kind = getString(when (e.kind) {
+                YueNavigationLog.Kind.PAGE -> R.string.nav_log_page
+                YueNavigationLog.Kind.WINDOW -> R.string.nav_log_window
+                YueNavigationLog.Kind.FORM -> R.string.nav_log_form
+            })
+            val verdict = getString(when (e.blocked) {
+                null -> R.string.nav_log_opened
+                YuePlayerGuard.Reason.PLAYER -> R.string.nav_log_blocked_player
+                YuePlayerGuard.Reason.FILTER -> R.string.nav_log_blocked_filter
+            })
+            card.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(10f), 0, 0)
+                addView(YueTheme.text(this@YueShieldsActivity, e.url.ifBlank { getString(R.string.nav_log_unknown) }, 12.5f, palette.textPrimary).apply {
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                addView(YueTheme.text(this@YueShieldsActivity, getString(R.string.nav_log_meta, clock.format(java.util.Date(e.atMs)), kind, verdict),
+                    11.5f, if (e.blocked != null) palette.danger else palette.textSecondary))
+            })
+        }
+        return card
     }
 
     private fun buildStatsCard(): View {
