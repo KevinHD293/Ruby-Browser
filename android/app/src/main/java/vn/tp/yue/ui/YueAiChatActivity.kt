@@ -1,5 +1,6 @@
 package vn.tp.yue.ui
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -50,14 +51,13 @@ import vn.tp.yue.ai.YueAiSpeechInput
 import vn.tp.yue.ai.YueAiVoiceEngine
 import vn.tp.yue.ai.YueDeviceAssistants
 import vn.tp.yue.ai.YueLocalActionRouter
-import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.core.YueBrowserActivity
 import java.io.ByteArrayOutputStream
 
 /**
  * A Yue — YOYO / Gemini-style Floating Blur Overlay & Expandable AI Agent Workspace:
  * - Launches as a translucent Frosted Glass bottom overlay over browser/other apps (Compact <-> Fullscreen)
- * - Features YueAssistantGlowView (accent edge aura + live RMS voice wave)
+ * - Opens with YueAuroraView (light rising along the screen edges, halo around the sheet) and a live voice wave
  * - Renders Markdown + Code Cards + interactive Action Cards + Follow-up chips
  * - Uses Multi-Service Auto-Failover Pool (Gemini, Gemma 4, Groq, OpenRouter, NVIDIA, Mistral, DeepSeek)
  */
@@ -74,7 +74,22 @@ class YueAiChatActivity : Activity() {
 
     private lateinit var scrimRoot: FrameLayout
     private lateinit var sheetCard: LinearLayout
-    private lateinit var glowView: YueAssistantGlowView
+    private lateinit var auroraView: YueAuroraView
+    private lateinit var waveView: YueVoiceWaveView
+    private lateinit var stage: FrameLayout
+    private lateinit var composerBar: View
+    private lateinit var brandBadge: ImageView
+    /** Parts that slide in one after another while the sheet unfolds. */
+    private var unfoldParts: List<View> = emptyList()
+    private var cardBase: GradientDrawable? = null
+    private var sheetAnim: ValueAnimator? = null
+    /** 0 = floating sheet, 1 = fills the screen. */
+    private var expandT = 0f
+    /** 1 = folded down to the composer, 0 = fully open. */
+    private var foldT = 0f
+    private var cardRadiusPx = 0f
+    private var imeAnimating = false
+    private var backReg: YueBack.Registration? = null
     private lateinit var dragHandle: View
     private lateinit var expandBtn: ImageView
     private lateinit var messagesScroll: ScrollView
@@ -146,12 +161,13 @@ class YueAiChatActivity : Activity() {
         palette = YueTheme.resolve(this, false)
         activeThemeIdSnapshot = YueThemeEngine.activeThemeId(this)
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        // The scrim does the dimming, so it can fade together with the light.
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        layoutEdgeToEdge()
 
         overlayRequested = intent?.getBooleanExtra(EXTRA_OVERLAY_MODE, YueAiKeyStore.isFloatingOverlayMode(this))
             ?: YueAiKeyStore.isFloatingOverlayMode(this)
         isExpandedFullscreen = !overlayRequested
-
-        HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, !isExpandedFullscreen || YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true, 36)
 
         repo = YueAiRepository(this)
         lastWeatherBrief = YueWeatherHelper.getCachedBrief(this)
@@ -182,7 +198,10 @@ class YueAiChatActivity : Activity() {
                 updateMicVisual(listening)
                 refreshGlowState()
             },
-            onRmsLevel = { rms -> glowView.updateRmsDb(rms) },
+            onRmsLevel = { rms ->
+                auroraView.updateRmsDb(rms)
+                waveView.updateRmsDb(rms)
+            },
             onPartialText = { partial ->
                 inputEt.setText(partial)
                 inputEt.setSelection(partial.length)
@@ -192,7 +211,7 @@ class YueAiChatActivity : Activity() {
                 inputEt.setText(spoken)
                 sendCurrentMessage()
             },
-            onErrorMsg = { msg -> YueToast.show(this, msg) }
+            onErrorMsg = { msg -> if (!isDismissing && !isFinishing) YueToast.show(this, msg) }
         )
 
         lastLocPermState = YueWeatherHelper.hasLocationPermission(this)
@@ -201,7 +220,9 @@ class YueAiChatActivity : Activity() {
         deferAutoVoiceForLocPerm = shouldAutoPromptLoc
 
         buildUi()
-        applyWindowLayoutMode(animate = true)
+        applyWindowLayoutMode()
+        playOpen()
+        registerBack()
         handleIncomingIntent(intent)
         refreshLiveSmartBriefAsync()
         if (shouldAutoPromptLoc) {
@@ -229,10 +250,19 @@ class YueAiChatActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val wasLeaving = isDismissing
         isDismissing = false
         overlayRequested = intent.getBooleanExtra(EXTRA_OVERLAY_MODE, YueAiKeyStore.isFloatingOverlayMode(this))
+        val wasExpanded = isExpandedFullscreen
         isExpandedFullscreen = !overlayRequested
-        applyWindowLayoutMode(animate = true)
+        when {
+            wasLeaving -> {
+                applyWindowLayoutMode()
+                playOpen()
+            }
+            wasExpanded != isExpandedFullscreen -> morphSheet()
+            else -> auroraView.open()
+        }
         handleIncomingIntent(intent)
         refreshLiveSmartBriefAsync()
     }
@@ -245,7 +275,7 @@ class YueAiChatActivity : Activity() {
             palette = livePalette
             activeThemeIdSnapshot = liveThemeId
             buildUi()
-            applyWindowLayoutMode(animate = false)
+            applyWindowLayoutMode()
             renderMessages()
         } else {
             renderEmptyStateCard()
@@ -265,20 +295,45 @@ class YueAiChatActivity : Activity() {
         if (livePalette != palette) {
             palette = livePalette
             buildUi()
-            applyWindowLayoutMode(animate = false)
+            applyWindowLayoutMode()
             renderMessages()
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (!isExpandedFullscreen && !isDismissing) {
-            dismissSmoothly()
-        } else {
-            @Suppress("DEPRECATION")
-            super.onBackPressed()
-        }
+        dismissSmoothly()
     }
+
+    /** Android 13+ never calls [onBackPressed]: the back swipe pulls the sheet down, letting go closes it. */
+    private fun registerBack() {
+        backReg = YueBack.register(this, object : YueBack.Handler {
+            override fun canHandle() = true
+            override fun onProgress(progress: Float) {
+                if (isDismissing || keyboardShown()) return
+                sheetAnim?.cancel()
+                sheetCard.alpha = 1f
+                scrimRoot.alpha = 1f
+                sheetCard.translationY = dp(40f) * progress
+                if (!isExpandedFullscreen) setFold(0.22f * progress)
+                auroraView.invalidate()
+            }
+            override fun onCancel() {
+                if (!isDismissing && !keyboardShown()) settleSheet()
+            }
+            override fun onBack() {
+                if (keyboardShown()) {
+                    getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                        ?.hideSoftInputFromWindow(inputEt.windowToken, 0)
+                } else {
+                    dismissSmoothly()
+                }
+            }
+        })
+    }
+
+    private fun keyboardShown(): Boolean = android.os.Build.VERSION.SDK_INT >= 30 &&
+        stage.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
 
     private fun refreshLiveSmartBriefAsync(forceWeather: Boolean = false) {
         uiScope.launch(Dispatchers.IO) {
@@ -313,20 +368,23 @@ class YueAiChatActivity : Activity() {
         isDismissing = true
         speechInput.stop()
         voiceEngine.stopSpeaking()
-        scrimRoot.animate().alpha(0f).setDuration(YueMotion.EXIT_MS).setInterpolator(YueMotion.ACCELERATE).start()
-        sheetCard.animate()
-            .translationY(dp(72f).toFloat())
-            .scaleX(0.95f)
-            .scaleY(0.95f)
-            .alpha(0f)
-            .setDuration(YueMotion.EXIT_MS)
-            .setInterpolator(YueMotion.ACCELERATE)
-            .withLayer()
-            .withEndAction {
-                finish()
-                overridePendingTransition(0, 0)
-            }
-            .start()
+        sheetAnim?.cancel()
+        val fromY = sheetCard.translationY
+        val fromFold = foldT
+        val fromBlur = blurNow
+        val fold = !isExpandedFullscreen
+        sheetAnim = YueMotion.animate(0f, 1f, CLOSE_MS, LINEAR, onEnd = {
+            finish()
+            overridePendingTransition(0, 0)
+        }) { t ->
+            val e = YueMotion.STANDARD.getInterpolation(t)
+            if (fold) setFold(fromFold + (0.8f - fromFold) * e)
+            sheetCard.translationY = fromY + dp(if (fold) 56f else 40f) * e
+            sheetCard.alpha = 1f - ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            scrimRoot.alpha = 1f - ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
+            setBackdropBlur((fromBlur * (1f - e)).toInt())
+            auroraView.invalidate()
+        }
     }
 
     override fun onPause() {
@@ -336,6 +394,8 @@ class YueAiChatActivity : Activity() {
 
     override fun onDestroy() {
         companionHintTv?.removeCallbacks(companionTicker)
+        sheetAnim?.cancel()
+        backReg?.release()
         activeJob?.cancel()
         scopeJob.cancel()
         voiceEngine.release()
@@ -348,12 +408,16 @@ class YueAiChatActivity : Activity() {
         val composerRadius = (skin?.pillRadiusDp ?: 22f).coerceIn(16f, 26f)
 
         scrimRoot = FrameLayout(this).apply {
-            setBackgroundColor(if (isExpandedFullscreen) Color.TRANSPARENT else 0x52000000)
             setOnClickListener {
                 if (!isExpandedFullscreen) dismissSmoothly()
             }
         }
-        WindowInsetsControllerCompat.applySystemInsets(scrimRoot, applyTop = true, applyBottom = true)
+        auroraView = YueAuroraView(this).apply { setPalette(palette) }
+        stage = SheetStage().apply {
+            clipToPadding = false
+            clipChildren = false
+        }
+        followInsets(stage)
 
         sheetCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -361,13 +425,6 @@ class YueAiChatActivity : Activity() {
             isFocusable = true
             setOnClickListener { }
         }
-
-        // YOYO / Gemini glow aura & live RMS voice wave at top edge
-        glowView = YueAssistantGlowView(this).apply {
-            setPalette(palette)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18f))
-        }
-        sheetCard.addView(glowView)
 
         dragHandle = View(this).apply {
             background = YueTheme.rounded(YueTheme.withAlpha(palette.textSecondary, 90), 2f, this@YueAiChatActivity)
@@ -377,34 +434,7 @@ class YueAiChatActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(22f))
             addView(dragHandle)
         }
-        var dragDownStartY = 0f
-        dragArea.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    dragDownStartY = ev.rawY
-                    true
-                }
-                android.view.MotionEvent.ACTION_MOVE -> {
-                    val dy = (ev.rawY - dragDownStartY).coerceAtLeast(0f)
-                    if (dy > 0f) sheetCard.translationY = dy * 0.72f
-                    true
-                }
-                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    val dy = ev.rawY - dragDownStartY
-                    if (!isExpandedFullscreen && dy > dp(80f)) {
-                        dismissSmoothly()
-                    } else if (isExpandedFullscreen && dy > dp(96f)) {
-                        sheetCard.translationY = 0f
-                        isExpandedFullscreen = false
-                        applyWindowLayoutMode(animate = true)
-                    } else {
-                        sheetCard.animate().translationY(0f).setDuration(220L).setInterpolator(YueMotion.DECELERATE).start()
-                    }
-                    true
-                }
-                else -> false
-            }
-        }
+        followDrag(dragArea)
         sheetCard.addView(dragArea)
 
         // Compact header bar with Brand + Expand/Collapse + Actions
@@ -413,7 +443,7 @@ class YueAiChatActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12f), dp(2f), dp(10f), dp(6f))
         }
-        val brandBadge = ImageView(this).apply {
+        brandBadge = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
             val starTint = if (palette.isDark) Color.WHITE else palette.accent
             setImageDrawable(YueIcons.ayueEmblem(this@YueAiChatActivity, palette.accent, starTint, 24f))
@@ -424,7 +454,7 @@ class YueAiChatActivity : Activity() {
         }
         expandBtn = headerIconBtn(YueIcons.CHEVRON_UP, R.string.ai_expand_collapse) {
             isExpandedFullscreen = !isExpandedFullscreen
-            applyWindowLayoutMode(animate = true)
+            morphSheet()
         }
         topBar.addView(brandBadge)
         topBar.addView(titleTv)
@@ -445,7 +475,7 @@ class YueAiChatActivity : Activity() {
             startActivity(YueSettingsActivity.createIntent(this, YueSettingsActivity.PAGE_KEY_AI))
         })
         topBar.addView(headerIconBtn(YueIcons.CLOSE, R.string.close) {
-            if (!isExpandedFullscreen) dismissSmoothly() else finish()
+            dismissSmoothly()
         })
         sheetCard.addView(topBar)
 
@@ -497,9 +527,23 @@ class YueAiChatActivity : Activity() {
             visibility = View.GONE
             setTextColor(palette.accent)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(18f), dp(2f), dp(18f), dp(4f))
+            setPadding(0, dp(2f), 0, dp(4f))
         }
-        sheetCard.addView(statusLineTv)
+        waveView = YueVoiceWaveView(this).apply {
+            setPalette(palette)
+            layoutParams = LinearLayout.LayoutParams(dp(27f), dp(18f)).apply {
+                marginEnd = dp(10f)
+                topMargin = dp(2f)
+                bottomMargin = dp(4f)
+            }
+        }
+        sheetCard.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20f), 0, dp(18f), 0)
+            addView(waveView)
+            addView(statusLineTv)
+        })
 
         pendingImageChip = TextView(this).apply {
             visibility = View.GONE
@@ -591,7 +635,14 @@ class YueAiChatActivity : Activity() {
         composerWrap.addView(sendBtn)
         sheetCard.addView(composerWrap)
 
-        scrimRoot.addView(sheetCard)
+        composerBar = composerWrap
+        unfoldParts = listOf(dragArea, topBar, stripScroll, messagesScroll)
+        sheetCard.outlineProvider = sheetOutline
+        sheetCard.clipToOutline = true
+        auroraView.attachSheet(sheetCard)
+        stage.addView(sheetCard)
+        scrimRoot.addView(auroraView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        scrimRoot.addView(stage, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
         updateMicVisual(false)
         updateSendButton(false)
@@ -600,53 +651,216 @@ class YueAiChatActivity : Activity() {
         setContentView(scrimRoot)
     }
 
-    private fun applyWindowLayoutMode(animate: Boolean) {
-        val screenH = resources.displayMetrics.heightPixels
-        val targetH = if (isExpandedFullscreen) {
-            FrameLayout.LayoutParams.MATCH_PARENT
-        } else {
-            (screenH * 0.58f).toInt().coerceAtLeast(dp(376f))
+    /** Holds the sheet at the bottom: 58 % of the screen when floating, everything when expanded. */
+    private inner class SheetStage : FrameLayout(this@YueAiChatActivity) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val full = MeasureSpec.getSize(heightMeasureSpec)
+            val room = full - paddingTop - paddingBottom
+            val gap = (dp(8f) * (1f - expandT)).toInt()
+            val floating = (full * 0.58f).toInt().coerceAtLeast(dp(376f)).coerceAtMost(room - gap)
+            (sheetCard.layoutParams as LayoutParams).apply {
+                width = LayoutParams.MATCH_PARENT
+                height = (floating + (room - floating) * expandT).toInt().coerceAtLeast(0)
+                gravity = Gravity.BOTTOM
+                setMargins(gap, 0, gap, gap)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
-        val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, targetH, Gravity.BOTTOM)
-        if (!isExpandedFullscreen) {
-            lp.setMargins(dp(8f), 0, dp(8f), dp(8f))
-        }
-        sheetCard.layoutParams = lp
-        dragHandle.visibility = if (isExpandedFullscreen) View.GONE else View.VISIBLE
+    }
 
+    private val sheetOutline = object : android.view.ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: android.graphics.Outline) {
+            val side = (dp(10f) * foldT).toInt()
+            outline.setRoundRect(side, foldTop().toInt(), view.width - side, view.height, cardRadiusPx * (1f - expandT))
+        }
+    }
+
+    /** How much of the sheet's top is still folded away; what remains is the composer. */
+    private fun foldTop(): Float {
+        val keep = composerBar.height + dp(22f)
+        return ((sheetCard.height - keep) * foldT).coerceAtLeast(0f)
+    }
+
+    private fun setFold(value: Float) {
+        foldT = value.coerceIn(0f, 1f)
+        auroraView.sheetFold = foldTop()
+        sheetCard.invalidateOutline()
+    }
+
+    private fun setExpand(value: Float) {
+        expandT = value.coerceIn(0f, 1f)
+        val radius = cardRadiusPx * (1f - expandT)
+        cardBase?.cornerRadius = radius
+        auroraView.sheetRadius = radius
+        scrimRoot.setBackgroundColor(
+            android.animation.ArgbEvaluator().evaluate(expandT, overlayScrim(), expandedCanvas()) as Int
+        )
+        sheetCard.invalidateOutline()
+        stage.requestLayout()
+        auroraView.invalidate()
+    }
+
+    private fun overlayScrim(): Int = if (palette.isDark) 0x8F000000.toInt() else 0x70000000
+
+    private fun expandedCanvas(): Int {
+        val skin = YueThemeEngine.activeSkin(this)
+        val canvasBg = YueTheme.settingsCanvas(palette)
+        return if (skin?.honorLiquidGlass == true) YueTheme.withAlpha(canvasBg, skin.toolbarAlpha) else canvasBg
+    }
+
+    private var blurNow = 0
+
+    /** Blurs what is behind the window; follows the sheet, so it never snaps on or off. */
+    private fun setBackdropBlur(radius: Int) {
+        if (android.os.Build.VERSION.SDK_INT < 31 || radius == blurNow) return
+        blurNow = radius
+        runCatching { window.setBackgroundBlurRadius(radius) }
+    }
+
+    private fun backdropBlurGoal(): Int =
+        if (!isExpandedFullscreen || YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true) BACKDROP_BLUR else 0
+
+    @Suppress("DEPRECATION")
+    private fun layoutEdgeToEdge() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+    }
+
+    /** The light and the scrim run under the system bars; only the sheet keeps clear of them and the keyboard. */
+    private fun followInsets(target: View) {
+        fun pad(insets: android.view.WindowInsets) {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val sys = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+                target.setPadding(sys.left, sys.top, sys.right, maxOf(sys.bottom, ime.bottom))
+            } else {
+                @Suppress("DEPRECATION")
+                target.setPadding(
+                    insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom
+                )
+            }
+        }
+        imeAnimating = false
+        target.setOnApplyWindowInsetsListener { _, insets ->
+            if (!imeAnimating) pad(insets)
+            insets
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            target.setWindowInsetsAnimationCallback(object : android.view.WindowInsetsAnimation.Callback(DISPATCH_MODE_STOP) {
+                private fun isIme(a: android.view.WindowInsetsAnimation) =
+                    a.typeMask and android.view.WindowInsets.Type.ime() != 0
+
+                override fun onPrepare(animation: android.view.WindowInsetsAnimation) {
+                    if (isIme(animation)) imeAnimating = true
+                }
+
+                override fun onProgress(
+                    insets: android.view.WindowInsets,
+                    running: MutableList<android.view.WindowInsetsAnimation>
+                ): android.view.WindowInsets {
+                    if (imeAnimating) {
+                        pad(insets)
+                        auroraView.invalidate()
+                    }
+                    return insets
+                }
+
+                override fun onEnd(animation: android.view.WindowInsetsAnimation) {
+                    if (!isIme(animation)) return
+                    imeAnimating = false
+                    target.rootWindowInsets?.let { pad(it) }
+                    target.post { auroraView.invalidate() }
+                }
+            })
+        }
+        target.requestApplyInsets()
+    }
+
+    /** The handle: pull down to leave (or shrink), flick up to fill the screen. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun followDrag(handle: View) {
+        var startY = 0f
+        handle.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> startY = ev.rawY
+                android.view.MotionEvent.ACTION_MOVE -> if (!isDismissing) {
+                    val dy = ev.rawY - startY
+                    sheetCard.translationY = if (dy > 0f) dy * 0.8f else dy * 0.12f
+                    auroraView.invalidate()
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    val dy = ev.rawY - startY
+                    when {
+                        isDismissing -> Unit
+                        !isExpandedFullscreen && dy > dp(80f) -> dismissSmoothly()
+                        isExpandedFullscreen && dy > dp(96f) || !isExpandedFullscreen && dy < -dp(48f) -> {
+                            isExpandedFullscreen = !isExpandedFullscreen
+                            morphSheet()
+                        }
+                        else -> settleSheet()
+                    }
+                }
+            }
+            true
+        }
+    }
+
+    private fun settleSheet() {
+        sheetAnim?.cancel()
+        val fromY = sheetCard.translationY
+        val fromFold = foldT
+        sheetAnim = YueMotion.animate(1f, 0f, 420L, YueMotion.SPRING) {
+            sheetCard.translationY = fromY * it
+            setFold(fromFold * it)
+            auroraView.invalidate()
+        }
+    }
+
+    /** Puts the sheet in its resting state for the current mode, without motion. */
+    private fun applyWindowLayoutMode() {
+        sheetAnim?.cancel()
+        styleSheet(isExpandedFullscreen)
+        setFold(0f)
+        setExpand(if (isExpandedFullscreen) 1f else 0f)
+        sheetCard.translationY = 0f
+        sheetCard.alpha = 1f
+        scrimRoot.alpha = 1f
+        setBackdropBlur(backdropBlurGoal())
+    }
+
+    private fun styleSheet(expanded: Boolean) {
+        dragHandle.alpha = if (expanded) 0f else 1f
         val canvasBg = YueTheme.settingsCanvas(palette)
         val skin = YueThemeEngine.activeSkin(this)
         val pat = skin?.pattern.orEmpty()
         val isGlass = skin?.honorLiquidGlass == true
         val cardRadius = (skin?.pillRadiusDp ?: 26f).coerceIn(18f, 28f)
+        cardRadiusPx = YueTheme.dpF(this, cardRadius)
 
-        if (isExpandedFullscreen) {
-            scrimRoot.setBackgroundColor(Color.TRANSPARENT)
+        if (expanded) {
+            cardBase = null
             sheetCard.foreground = null
-            when {
-                isGlass -> {
-                    val alpha = skin?.toolbarAlpha ?: if (palette.isDark) 176 else 188
-                    sheetCard.setBackgroundColor(YueTheme.withAlpha(canvasBg, alpha))
-                }
-                pat.isNotEmpty() -> {
-                    sheetCard.background = YueThemePatternDrawable(
-                        this,
-                        palette,
-                        pat,
-                        ((skin?.patternAlpha ?: 36) * 0.55f).toInt().coerceIn(10, 26),
-                        ColorDrawable(canvasBg)
-                    )
-                }
-                skin?.useLunarHalo != false -> {
-                    sheetCard.background = YueTheme.lunarSkyBackground(this, palette)
-                }
-                else -> {
-                    sheetCard.setBackgroundColor(canvasBg)
-                }
+            sheetCard.background = when {
+                isGlass -> null
+                pat.isNotEmpty() -> YueThemePatternDrawable(
+                    this,
+                    palette,
+                    pat,
+                    ((skin?.patternAlpha ?: 36) * 0.55f).toInt().coerceIn(10, 26),
+                    ColorDrawable(canvasBg)
+                )
+                skin?.useLunarHalo != false -> YueTheme.lunarSkyBackground(this, palette)
+                else -> ColorDrawable(canvasBg)
             }
-            expandBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CHEVRON_DOWN, palette.textSecondary, 19f))
         } else {
-            scrimRoot.setBackgroundColor(if (palette.isDark) 0x5C000000 else 0x40000000)
             val surfaceBase = if (isGlass) {
                 YueTheme.withAlpha(palette.surface, skin?.toolbarAlpha ?: if (palette.isDark) 202 else 214)
             } else {
@@ -654,12 +868,13 @@ class YueAiChatActivity : Activity() {
             }
             val baseBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = YueTheme.dpF(this@YueAiChatActivity, cardRadius)
+                cornerRadius = cardRadiusPx
                 setColor(surfaceBase)
                 setStroke(dp(1f), YueTheme.withAlpha(palette.accent, if (palette.isDark) 82 else 60))
             }
-            if (pat.isNotEmpty() && !isGlass) {
-                sheetCard.background = YueThemePatternDrawable(
+            cardBase = baseBg
+            sheetCard.background = if (pat.isNotEmpty() && !isGlass) {
+                YueThemePatternDrawable(
                     this,
                     palette,
                     pat,
@@ -667,64 +882,111 @@ class YueAiChatActivity : Activity() {
                     baseBg
                 )
             } else {
-                sheetCard.background = baseBg
+                baseBg
             }
             sheetCard.foreground = if (isGlass && android.os.Build.VERSION.SDK_INT >= 23) {
                 HonorLiquidGlassCompat.rimDrawable(this, cardRadius)
             } else null
-            sheetCard.clipToOutline = true
-            expandBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.CHEVRON_UP, palette.textSecondary, 19f))
         }
-        YueTheme.applySystemBars(this, palette)
+        expandBtn.setImageDrawable(
+            YueIcons.stroke(this, if (expanded) YueIcons.CHEVRON_DOWN else YueIcons.CHEVRON_UP, palette.textSecondary, 19f)
+        )
+        // Expanded, the light lies over the content and only traces the screen edges.
+        auroraView.fullscreen = expanded
+        if (expanded) auroraView.bringToFront() else stage.bringToFront()
+        styleSystemBars(expanded)
+    }
 
-        if (animate) {
-            glowView.triggerIntroPulse()
-            scrimRoot.animate().cancel()
-            if (!isExpandedFullscreen) {
-                scrimRoot.alpha = 0f
-                scrimRoot.animate().alpha(1f).setDuration(240L).setInterpolator(YueMotion.DECELERATE).start()
-            } else {
-                scrimRoot.alpha = 1f
+    /** Bars are see-through; their icons are light over the scrim and follow the theme when expanded. */
+    @Suppress("DEPRECATION")
+    private fun styleSystemBars(expanded: Boolean) {
+        YueTheme.applySystemBars(this, if (expanded) palette else palette.copy(isDark = true))
+        if (android.os.Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = Color.TRANSPARENT
+            // Dark navigation icons need API 26; keep a tint behind the white ones before that.
+            window.navigationBarColor =
+                if (android.os.Build.VERSION.SDK_INT >= 26 || !expanded || palette.isDark) Color.TRANSPARENT else 0x66000000
+        }
+    }
+
+    /**
+     * Opening: the light rises from the bottom edge, the composer lifts off first and the sheet
+     * unfolds upward out of it while its parts slide in one after another.
+     */
+    private fun playOpen() {
+        sheetAnim?.cancel()
+        val unfold = !isExpandedFullscreen
+        val blurGoal = backdropBlurGoal()
+        sheetCard.alpha = 0f
+        scrimRoot.alpha = 0f
+        setBackdropBlur(0)
+        scrimRoot.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                scrimRoot.viewTreeObserver.removeOnPreDrawListener(this)
+                if (isFinishing || isDestroyed || isDismissing) return true
+                if (unfold) setFold(1f)
+                auroraView.open()
+                unfoldParts.forEachIndexed { i, part ->
+                    part.animate().cancel()
+                    part.alpha = 0f
+                    part.translationY = dp(22f).toFloat()
+                    part.animate().alpha(1f).translationY(0f)
+                        .setStartDelay(50L + 45L * i).setDuration(360L)
+                        .setInterpolator(YueMotion.DECELERATE).start()
+                }
+                brandBadge.rotation = -50f
+                brandBadge.scaleX = 0.5f
+                brandBadge.scaleY = 0.5f
+                brandBadge.animate().rotation(0f).scaleX(1f).scaleY(1f)
+                    .setStartDelay(120L).setDuration(640L).setInterpolator(YueMotion.SPRING).start()
+                val lift = dp(if (unfold) 96f else 48f).toFloat()
+                sheetAnim = YueMotion.animate(0f, 1f, OPEN_MS, LINEAR) { t ->
+                    sheetCard.translationY = lift * (1f - YueMotion.SPRING.getInterpolation(t))
+                    sheetCard.alpha = (t / 0.2f).coerceAtMost(1f)
+                    if (unfold) setFold(1f - YueMotion.DECELERATE.getInterpolation(((t - 0.12f) / 0.78f).coerceIn(0f, 1f)))
+                    scrimRoot.alpha = (t / 0.28f).coerceAtMost(1f)
+                    setBackdropBlur((blurGoal * (t / 0.6f).coerceAtMost(1f)).toInt())
+                    auroraView.invalidate()
+                }
+                return true
             }
-            sheetCard.post {
-                sheetCard.pivotX = sheetCard.width * 0.5f
-                sheetCard.pivotY = sheetCard.height.toFloat()
-                sheetCard.translationY = dp(84f).toFloat()
-                sheetCard.scaleX = 0.94f
-                sheetCard.scaleY = 0.94f
-                sheetCard.alpha = 0f
-                sheetCard.animate()
-                    .translationY(0f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .alpha(1f)
-                    .setDuration(YueMotion.ENTER_MS)
-                    .setInterpolator(YueMotion.DECELERATE)
-                    .withLayer()
-                    .start()
+        })
+    }
+
+    /** Floating sheet to full screen and back, one continuous move. */
+    private fun morphSheet() {
+        sheetAnim?.cancel()
+        val toExpanded = isExpandedFullscreen
+        val from = expandT
+        val to = if (toExpanded) 1f else 0f
+        val fromY = sheetCard.translationY
+        val fromBlur = blurNow
+        val blurGoal = backdropBlurGoal()
+        setFold(0f)
+        sheetCard.alpha = 1f
+        scrimRoot.alpha = 1f
+        if (!toExpanded) styleSheet(false)
+        sheetAnim = YueMotion.animate(0f, 1f, 440L, YueMotion.DECELERATE, onEnd = {
+            if (toExpanded) {
+                styleSheet(true)
+                setExpand(1f)
             }
-            if (messages.isEmpty()) {
-                emptyStateBox.translationY = dp(16f).toFloat()
-                emptyStateBox.alpha = 0f
-                emptyStateBox.animate()
-                    .translationY(0f)
-                    .alpha(1f)
-                    .setStartDelay(70L)
-                    .setDuration(300L)
-                    .setInterpolator(YueMotion.DECELERATE)
-                    .start()
-            }
+        }) { p ->
+            sheetCard.translationY = fromY * (1f - p)
+            setBackdropBlur((fromBlur + (blurGoal - fromBlur) * p).toInt())
+            setExpand(from + (to - from) * p)
         }
     }
 
     private fun refreshGlowState() {
         val m = when {
-            speechInput.isListening -> YueAssistantGlowView.Mode.LISTENING
-            activeJob != null -> YueAssistantGlowView.Mode.THINKING
-            isSpeaking -> YueAssistantGlowView.Mode.SPEAKING
-            else -> YueAssistantGlowView.Mode.IDLE
+            speechInput.isListening -> AyueMode.LISTENING
+            activeJob != null -> AyueMode.THINKING
+            isSpeaking -> AyueMode.SPEAKING
+            else -> AyueMode.IDLE
         }
-        glowView.setMode(m)
+        auroraView.setMode(m)
+        waveView.setMode(m)
     }
 
     private fun handleIncomingIntent(inIntent: Intent?) {
@@ -765,13 +1027,13 @@ class YueAiChatActivity : Activity() {
                 if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening) {
                     onMicClicked()
                 }
-            }, 300L)
+            }, OPEN_MS)
         } else if (!deferAutoVoiceForLocPerm && YueAiKeyStore.isContinuousVoice(this) && speechInput.hasMicPermission()) {
             sheetCard.postDelayed({
                 if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening && activeJob == null && inputEt.text.isNullOrBlank()) {
                     speechInput.start(REQ_VOICE_FALLBACK)
                 }
-            }, 380L)
+            }, OPEN_MS)
         }
     }
 
@@ -1649,8 +1911,9 @@ class YueAiChatActivity : Activity() {
     }
 
     private fun updateMicVisual(listening: Boolean) {
-        val color = if (listening) palette.danger else palette.textSecondary
+        val color = if (listening) palette.accent else palette.textSecondary
         micBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.MIC, color, 20f))
+        micBtn.background = YueTheme.ripple(this, if (listening) palette.accentSoft else Color.TRANSPARENT, 20f, palette.isDark)
         if (listening) {
             statusLineTv.text = getString(R.string.ai_listening)
             statusLineTv.visibility = View.VISIBLE
@@ -1702,6 +1965,11 @@ class YueAiChatActivity : Activity() {
     private fun dp(v: Float): Int = YueTheme.dp(this, v)
 
     companion object {
+        private const val OPEN_MS = 680L
+        private const val CLOSE_MS = 260L
+        private const val BACKDROP_BLUR = 60
+        private val LINEAR = android.view.animation.LinearInterpolator()
+
         private const val REQ_MIC_PERMISSION = 9201
         private const val REQ_VOICE_FALLBACK = 9202
         private const val REQ_PICK_IMAGE = 9203
