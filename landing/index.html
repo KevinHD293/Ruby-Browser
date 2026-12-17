@@ -27,7 +27,7 @@
   <meta property="og:locale" content="vi_VN">
   <meta property="og:locale:alternate" content="en_US">
   <meta property="og:title" content="Yue Browser — Lướt web nhẹ nhàng, không quảng cáo làm phiền">
-  <meta property="og:description" content="Trình duyệt Android siêu nhẹ chỉ 6.4 MB. Chặn quảng cáo từ gốc, tôn trọng quyền riêng tư, thiết kế Cổ Phong tinh tế.">
+  <meta property="og:description" content="Trình duyệt Android siêu nhẹ chỉ 6.4 MB. Chặn quảng cáo từ gốc, có trợ lý A Yue AI, tôn trọng quyền riêng tư.">
   <meta property="og:image" content="https://doccosau.github.io/Yue-Browser/assets/screen-ntp.webp">
   <meta property="og:image:alt" content="Giao diện trang chủ Yue Browser trên Android">
 
@@ -67,7 +67,7 @@
           "name": "Tịch Phong",
           "url": "https://github.com/doccosau"
         },
-        "description": "Trình duyệt Android siêu nhẹ chỉ 6.4 MB, tích hợp khiên chặn quảng cáo, DNS bảo mật, nghe nhạc nền & PiP, tối ưu cho điện thoại, máy tính bảng và máy gập."
+        "description": "Trình duyệt Android siêu nhẹ chỉ 6.4 MB, tích hợp khiên chặn quảng cáo, DNS bảo mật, nghe nhạc nền & PiP, trợ lý A Yue AI, tối ưu cho điện thoại, máy tính bảng và máy gập."
       },
       {
         "@type": "FAQPage",
@@ -102,6 +102,14 @@
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "Có. Ứng dụng sẽ tự kiểm tra phiên bản mới từ GitHub Releases và hiển thị thông báo cập nhật gọn gàng ngay trong app để bạn nâng cấp chỉ bằng một chạm."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Trợ lý A Yue AI có mất phí không?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yue không thu phí. Bạn dùng key của chính mình từ Gemini, Groq, Mistral, OpenRouter hoặc NVIDIA, các nơi này đều có gói miễn phí kèm hạn mức. Câu hỏi và nội dung trang bạn nhờ xử lý được gửi tới dịch vụ AI bạn chọn; không cài key thì tính năng này không chạy."
             }
           }
         ]
@@ -347,7 +355,9 @@
       transition: background-color 0.2s, transform 0.2s var(--ease);
     }
     .top-dl:hover { background: var(--accent-2); transform: translateY(-1px); }
-    @media (max-width: 820px) { .nav { display: none; } }
+    .brand, .top-dl, .nav a { white-space: nowrap; }
+    @media (max-width: 1020px) { .nav { display: none; } }
+    @media (max-width: 420px) { .topbar-inner { gap: 8px; } .topbar-right { gap: 6px; } .top-dl { padding-inline: 12px; } }
 
     /* ==========================================================================
        4. HERO — EDITORIAL ASYMMETRIC SPLIT + 3D HARDWARE PHONE
@@ -723,6 +733,31 @@
       margin: 0;
     }
 
+    /* A YUE AI */
+    .ay-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 56px; align-items: center; }
+    .ay-stage { position: relative; padding: 34px 26px 26px; border: 1px solid var(--line); background: var(--bg-inset); overflow: hidden; border-radius: 24px; }
+    .ay-stage::before { content: ""; position: absolute; inset: auto -20% -45% -20%; height: 85%; background: radial-gradient(closest-side, var(--accent-glow), transparent); pointer-events: none; }
+    .ay-card { position: relative; background: var(--bg-paper); border: 1px solid var(--line); border-radius: 20px; padding: 18px; min-height: 248px; display: flex; flex-direction: column; box-shadow: 0 18px 44px -18px var(--accent-glow); }
+    .ay-head { display: flex; align-items: center; gap: 10px; font-weight: 600; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+    .ay-head svg { color: var(--accent); }
+    .ay-head small { margin-left: auto; font-weight: 400; font-size: 0.76rem; color: var(--text-2); }
+    .ay-talk { flex: 1; padding: 16px 0; }
+    .ay-talk[hidden] { display: none; }
+    .ay-ask { margin: 0 0 14px auto; width: fit-content; max-width: 88%; padding: 10px 14px; border-radius: 16px 16px 4px 16px; background: var(--accent-wash); font-size: 0.92rem; }
+    .ay-ans { margin: 0; font-size: 0.92rem; line-height: 1.65; color: var(--text-2); }
+    .ay-tries { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+    .ay-try { font: inherit; font-size: 0.84rem; font-weight: 500; min-height: 40px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 20px; background: var(--bg-paper); color: var(--text); cursor: pointer; }
+    .ay-try:hover { border-color: var(--accent); }
+    .ay-try[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    .ay-list { margin: 0; padding: 0; list-style: none; }
+    .ay-list li { padding: 16px 0; border-bottom: 1px solid var(--line); }
+    .ay-list li:first-child { padding-top: 0; }
+    .ay-list h3 { margin: 0 0 4px; font-size: 1.06rem; }
+    .ay-list p, .ay-start { margin: 0; font-size: 0.92rem; line-height: 1.6; color: var(--text-2); }
+    .ay-start { margin-top: 18px; }
+    @media (max-width: 920px) { .ay-grid { grid-template-columns: minmax(0, 1fr); gap: 34px; } }
+    @media (max-width: 540px) { .ay-stage { padding: 18px 14px; } }
+
     /* ==========================================================================
        6. STICKY SCROLLYTELLING SHOWCASE (REAL SCREENSHOTS IN MOTION)
        ========================================================================== */
@@ -1001,6 +1036,7 @@
 
       <nav class="nav" aria-label="Điều hướng">
         <a href="#adblock" data-i18n="nav_adblock">Chặn quảng cáo</a>
+        <a href="#ayue" data-i18n="nav_ayue">A Yue AI</a>
         <a href="#tour" data-i18n="nav_tour">Giao diện thực tế</a>
         <a href="#specs" data-i18n="nav_specs">Cam kết</a>
         <a href="#faq" data-i18n="nav_faq">Hỏi đáp</a>
@@ -1138,12 +1174,81 @@
     </div>
   </section>
 
+  <!-- A YUE AI -->
+  <section id="ayue" class="band">
+    <div class="wrap">
+      <div class="band-head reveal">
+        <div>
+          <div class="kicker" data-i18n="ay_kicker">02 / TRỢ LÝ A YUE AI</div>
+          <h2 class="h2" data-i18n-html="ay_title">Gặp A Yue, trợ lý <em>ngay trong</em> trình duyệt.</h2>
+        </div>
+        <p class="lead-sm" data-i18n="ay_desc">Hỏi về trang đang đọc, nghiên cứu một chủ đề, mở nhạc hay xem thời tiết mà không cần rời Yue.</p>
+      </div>
+
+      <div class="ay-grid reveal">
+        <div class="ay-stage">
+          <div class="ay-card" aria-live="polite">
+            <div class="ay-head">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+              <span>A Yue</span>
+              <small data-i18n="ay_illus">Minh họa</small>
+            </div>
+            <div class="ay-talk" id="ay-sum">
+              <p class="ay-ask" data-i18n="ay_sum_q">Tóm tắt trang này giúp mình.</p>
+              <p class="ay-ans" data-i18n="ay_sum_a">Mình đọc trọn trang đang mở, kể cả bài dài, rồi rút ra các ý chính. Bạn có thể hỏi tiếp về một đoạn bất kỳ.</p>
+            </div>
+            <div class="ay-talk" id="ay-res" hidden>
+              <p class="ay-ask" data-i18n="ay_res_q">So sánh giúp mình mấy loại pin điện thoại.</p>
+              <p class="ay-ans" data-i18n="ay_res_a">Mình tìm và đọc song song tối đa 6 trang, tổng hợp lại rồi ghi rõ nguồn để bạn tự kiểm chứng.</p>
+            </div>
+            <div class="ay-talk" id="ay-mus" hidden>
+              <p class="ay-ask" data-i18n="ay_mus_q">Mở nhạc cổ phong, 30 phút nữa thì tắt.</p>
+              <p class="ay-ans" data-i18n="ay_mus_a">Mình phát nhạc từ kho Tịch Phong Nhạc Quán và đặt hẹn giờ tắt. Máy bạn cần cài sẵn Nhạc Quán.</p>
+            </div>
+            <div class="ay-talk" id="ay-wea" hidden>
+              <p class="ay-ask" data-i18n="ay_wea_q">Cuối tuần này ở Đà Lạt có mưa không?</p>
+              <p class="ay-ans" data-i18n="ay_wea_a">Mình xem dự báo 7 ngày của nơi bạn hỏi rồi trả lời ngắn gọn, đọc thành tiếng nếu bạn hỏi bằng giọng nói.</p>
+            </div>
+          </div>
+          <div class="ay-tries">
+            <button type="button" class="ay-try" data-ay="ay-sum" aria-pressed="true" data-i18n="ay_sum_b">Tóm tắt trang</button>
+            <button type="button" class="ay-try" data-ay="ay-res" aria-pressed="false" data-i18n="ay_res_b">Nghiên cứu</button>
+            <button type="button" class="ay-try" data-ay="ay-mus" aria-pressed="false" data-i18n="ay_mus_b">Nghe nhạc</button>
+            <button type="button" class="ay-try" data-ay="ay-wea" aria-pressed="false" data-i18n="ay_wea_b">Thời tiết</button>
+          </div>
+        </div>
+
+        <div>
+          <ul class="ay-list">
+            <li>
+              <h3 data-i18n="ay_f1_t">Hiểu trang bạn đang đọc</h3>
+              <p data-i18n="ay_f1_d">Tóm tắt, dịch và trả lời câu hỏi ngay trên trang, không cần sao chép qua ứng dụng khác.</p>
+            </li>
+            <li>
+              <h3 data-i18n="ay_f2_t">Tìm và đọc nhiều nguồn</h3>
+              <p data-i18n="ay_f2_d">Tìm web, đọc nhiều trang rồi trả lời kèm nguồn. Có sẵn 12 kỹ năng và trí nhớ dài hạn.</p>
+            </li>
+            <li>
+              <h3 data-i18n="ay_f3_t">Gọi lúc nào cũng được</h3>
+              <p data-i18n="ay_f3_d">Mở từ thanh công cụ, trang chủ, nút nổi, màn hình chính, hoặc đặt làm trợ lý mặc định của máy. Nói chuyện bằng giọng nói cũng được.</p>
+            </li>
+            <li>
+              <h3 data-i18n="ay_f4_t">Ưu tiên gói miễn phí</h3>
+              <p data-i18n="ay_f4_d">Tự chọn model hợp với câu hỏi và đổi sang nguồn khác khi một nguồn hết lượt, giữa Gemini, Groq, Mistral, OpenRouter và NVIDIA.</p>
+            </li>
+          </ul>
+          <p class="ay-start" data-i18n="ay_start">Để bắt đầu: vào Cài đặt → A Yue AI → Dịch vụ AI và dán key miễn phí của một trong các dịch vụ trên. Key được lưu trên máy bạn.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- STICKY SCROLLYTELLING SHOWCASE -->
   <section id="tour" class="band">
     <div class="wrap">
       <div class="band-head reveal">
         <div>
-          <div class="kicker" data-i18n="tr_kicker">02 / TRẢI NGHIỆM THỰC TẾ</div>
+          <div class="kicker" data-i18n="tr_kicker">03 / TRẢI NGHIỆM THỰC TẾ</div>
           <h2 class="h2" data-i18n-html="tr_title">Thiết kế cho bàn tay của bạn — từ <em>điện thoại</em> đến máy tính bảng.</h2>
         </div>
         <p class="lead-sm" data-i18n="tr_desc">Cuộn hoặc chạm vào từng mục bên phải để xem ảnh chụp thật từ thiết bị chạy Yue Browser.</p>
@@ -1198,7 +1303,7 @@
     <div class="wrap">
       <div class="band-head reveal">
         <div>
-          <div class="kicker" data-i18n="sp_kicker">03 / NHẸ &amp; MINH BẠCH</div>
+          <div class="kicker" data-i18n="sp_kicker">04 / NHẸ &amp; MINH BẠCH</div>
           <h2 class="h2" data-i18n-html="sp_title">Bốn lời hứa <em>rõ ràng</em> với người dùng.</h2>
         </div>
         <p class="lead-sm" data-i18n="sp_desc">Không thu thập dữ liệu để bán quảng cáo, chỉ hỏi quyền khi bạn dùng tới tính năng cần nó.</p>
@@ -1251,7 +1356,7 @@
     <div class="wrap">
       <div class="dl-panel reveal">
         <div>
-          <div class="kicker" data-i18n="dl_kicker">04 / CÀI ĐẶT TRONG 5 GIÂY</div>
+          <div class="kicker" data-i18n="dl_kicker">05 / CÀI ĐẶT TRONG 5 GIÂY</div>
           <h2 class="h2" data-i18n="dl_title">Tải Yue Browser cho Android</h2>
           <p class="lead-sm" style="margin-top:10px;" data-i18n="dl_desc">Hỗ trợ Android 7.0 trở lên. Ứng dụng tự động thông báo gọn gàng khi có phiên bản mới từ GitHub.</p>
           <div class="dl-meta">
@@ -1285,7 +1390,7 @@
     <div class="wrap">
       <div class="band-head reveal" style="margin-bottom:28px;">
         <div>
-          <div class="kicker" data-i18n="faq_kicker">05 / HỎI ĐÁP</div>
+          <div class="kicker" data-i18n="faq_kicker">06 / HỎI ĐÁP</div>
           <h2 class="h2" data-i18n="faq_title">Câu hỏi thường gặp</h2>
         </div>
       </div>
@@ -1421,6 +1526,16 @@
         compareBox.style.setProperty('--split', slider.value + '%');
       });
 
+      // 6b. A Yue sample questions
+      document.querySelectorAll('.ay-try').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.ay-try').forEach((b) => {
+            b.setAttribute('aria-pressed', String(b === btn));
+            document.getElementById(b.dataset.ay).hidden = b !== btn;
+          });
+        });
+      });
+
       // 7. Sticky Scrollytelling Chapters
       const chapters = document.querySelectorAll('.chapter');
       const storyImg = document.getElementById('story-img');
@@ -1489,6 +1604,32 @@
         en: {
           nav_adblock: 'Ad Blocking',
           nav_tour: 'Real Screens',
+          nav_ayue: "A Yue AI",
+          ay_kicker: "02 / A YUE AI ASSISTANT",
+          ay_title: "Meet A Yue, the assistant <em>inside</em> your browser.",
+          ay_desc: "Ask about the page you are reading, research a topic, play music or check the weather without leaving Yue.",
+          ay_illus: "Illustration",
+          ay_start: "To start: open Settings → A Yue AI → AI services and paste a free key from one of the providers above. The key is stored on your phone.",
+          ay_sum_b: "Summarize",
+          ay_sum_q: "Summarize this page for me.",
+          ay_sum_a: "I read the whole open page, even a long one, and pull out the key points. Then ask me about any part of it.",
+          ay_res_b: "Research",
+          ay_res_q: "Compare phone battery types for me.",
+          ay_res_a: "I search, read up to 6 pages in parallel, combine what they say and list the sources so you can check.",
+          ay_mus_b: "Music",
+          ay_mus_q: "Play some Co Phong music, stop in 30 minutes.",
+          ay_mus_a: "I play from the Nhac Quan library and set a sleep timer. The Nhac Quan app needs to be installed.",
+          ay_wea_b: "Weather",
+          ay_wea_q: "Will it rain in Da Lat this weekend?",
+          ay_wea_a: "I check the 7-day forecast for that place and answer briefly, out loud if you asked by voice.",
+          ay_f1_t: "Understands the page you are on",
+          ay_f1_d: "Summarize, translate and ask questions right on the page, with no copying into another app.",
+          ay_f2_t: "Searches and reads many sources",
+          ay_f2_d: "Searches the web, reads several pages and answers with sources. Comes with 12 skills and long-term memory.",
+          ay_f3_t: "There whenever you need it",
+          ay_f3_d: "Open it from the toolbar, start page, floating button or home screen, or make it your phone’s default assistant. Voice works too.",
+          ay_f4_t: "Built around free plans",
+          ay_f4_d: "Picks a model to suit each question and switches source when one runs out, across Gemini, Groq, Mistral, OpenRouter and NVIDIA.",
           nav_specs: 'Commitments',
           nav_faq: 'FAQ',
           nav_dev: 'Developers',
@@ -1513,7 +1654,7 @@
           ad_pop: 'Fake warning: Your phone storage may be full! Tap OK to clean now...',
           clean_msg: 'Yue blocked 14 ads & pop-up scripts',
           art_p2: 'No banners cutting across paragraphs, no surprise redirect tabs. Crisp typography that saves battery and mobile data.',
-          tr_kicker: '02 / REAL DEVICE TOUR',
+          tr_kicker: '03 / REAL DEVICE TOUR',
           tr_title: 'Shaped for your hand — from <em>phones</em> to foldables.',
           tr_desc: 'Scroll or tap each chapter to inspect real screenshots captured directly on hardware.',
           c1_t: 'Clean start page, search bar right under your thumb',
@@ -1526,7 +1667,7 @@
           c4_d: 'Move the toolbar top or bottom, enable Private DNS, or pick your favorite Co Phong palette.',
           c5_t: 'Adapts naturally to Tablets & Foldables',
           c5_d: 'Unfold your screen to reveal a top tab strip and two-column desktop layout.',
-          sp_kicker: '03 / LIGHT & TRANSPARENT',
+          sp_kicker: '04 / LIGHT & TRANSPARENT',
           sp_title: 'Four <em>simple</em> promises.',
           sp_desc: 'No data harvesting to fund ads, and permissions are requested only when a feature needs them.',
           s1_t: 'Featherweight install',
@@ -1540,13 +1681,13 @@
           sz_t: 'About 20× lighter than mainstream mobile browsers',
           sz_d: 'Keep hundreds of megabytes free for your photos, music, and everyday apps.',
           sz_other: 'Popular mobile browsers',
-          dl_kicker: '04 / READY IN 5 SECONDS',
+          dl_kicker: '05 / READY IN 5 SECONDS',
           dl_title: 'Download Yue Browser for Android',
           dl_desc: 'Supports Android 7.0+. Checks GitHub Releases neatly inside the app for updates.',
           dl_free: '100% Free',
           sha_sum: 'Verify checksum (SHA-256)',
           dl_btn: 'Download APK',
-          faq_kicker: '05 / QUESTIONS',
+          faq_kicker: '06 / QUESTIONS',
           faq_title: 'Frequently asked questions',
           q1: 'Is installing the APK from GitHub safe?',
           a1: 'Yes. Yue Browser is 100% open-source on GitHub with no hidden ads or telemetry. You can verify the SHA-256 checksum above.',
