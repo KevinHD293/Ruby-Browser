@@ -667,7 +667,7 @@ object DownloadCoordinator {
             var hops = 0
             while (hops < 5) {
                 if (!current.startsWith("http://") && !current.startsWith("https://")) return null
-                conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                conn = (vn.tp.yue.core.YueNetBypass.open(URL(current)) as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     requestMethod = "HEAD"
                     connectTimeout = 1300

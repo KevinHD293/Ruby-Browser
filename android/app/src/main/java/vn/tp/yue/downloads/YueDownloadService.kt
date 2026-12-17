@@ -1723,7 +1723,7 @@ class YueDownloadService : Service() {
         var redirects = 0
         while (redirects < 8) {
             if (!current.startsWith("https://") && !current.startsWith("http://")) return null
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+            val conn = (vn.tp.yue.core.YueNetBypass.open(URL(current)) as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 requestMethod = method
                 connectTimeout = 15_000

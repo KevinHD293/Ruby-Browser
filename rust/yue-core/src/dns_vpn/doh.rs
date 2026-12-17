@@ -585,7 +585,7 @@ fn read_http_dns_response<R: Read>(stream: &mut R) -> Option<(Vec<u8>, bool)> {
     }
 }
 
-fn build_dns_query(host: &str, qtype: u16) -> Vec<u8> {
+pub(crate) fn build_dns_query(host: &str, qtype: u16) -> Vec<u8> {
     let mut out = vec![0xAB, 0xCD, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     for label in host.split('.') {
         let b = label.as_bytes();
@@ -613,8 +613,38 @@ pub(crate) fn extract_first_ipv6(dns: &[u8]) -> Option<std::net::Ipv6Addr> {
 }
 
 fn extract_first_ip_by_type<'a>(dns: &'a [u8], want_type: u16, want_len: usize) -> Option<&'a [u8]> {
+    let mut found = None;
+    for_each_answer(dns, |rtype, data| {
+        if rtype == want_type && data.len() == want_len {
+            found = Some(data);
+        }
+        found.is_none()
+    });
+    found
+}
+
+/// Every A / AAAA address in the answer, in order.
+pub(crate) fn extract_ips(dns: &[u8]) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    for_each_answer(dns, |rtype, data| {
+        if rtype == 1 {
+            if let Ok(b) = <[u8; 4]>::try_from(data) {
+                out.push(IpAddr::from(b));
+            }
+        } else if rtype == 28 {
+            if let Ok(b) = <[u8; 16]>::try_from(data) {
+                out.push(IpAddr::from(b));
+            }
+        }
+        out.len() < 16
+    });
+    out
+}
+
+/// Walks the answer records until [f] returns false.
+fn for_each_answer<'a>(dns: &'a [u8], mut f: impl FnMut(u16, &'a [u8]) -> bool) {
     if dns.len() < 12 {
-        return None;
+        return;
     }
     let qd = u16::from_be_bytes([dns[4], dns[5]]) as usize;
     let an = u16::from_be_bytes([dns[6], dns[7]]) as usize;
@@ -634,7 +664,7 @@ fn extract_first_ip_by_type<'a>(dns: &'a [u8], want_type: u16, want_len: usize) 
     }
     for _ in 0..an {
         if pos + 12 > dns.len() {
-            return None;
+            return;
         }
         if (dns[pos] & 0xC0) == 0xC0 {
             pos += 2;
@@ -645,17 +675,17 @@ fn extract_first_ip_by_type<'a>(dns: &'a [u8], want_type: u16, want_len: usize) 
             pos += 1;
         }
         if pos + 10 > dns.len() {
-            return None;
+            return;
         }
         let rtype = u16::from_be_bytes([dns[pos], dns[pos + 1]]);
         let rdlen = u16::from_be_bytes([dns[pos + 8], dns[pos + 9]]) as usize;
         pos += 10;
-        if rtype == want_type && rdlen == want_len && pos + want_len <= dns.len() {
-            return Some(&dns[pos..pos + want_len]);
+        let Some(data) = dns.get(pos..pos + rdlen) else { return };
+        if !f(rtype, data) {
+            return;
         }
         pos += rdlen;
     }
-    None
 }
 
 #[cfg(test)]

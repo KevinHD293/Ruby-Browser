@@ -1168,4 +1168,15 @@
     <string name="nav_log_blocked_filter">bị bộ lọc chặn</string>
     <string name="nav_log_unknown">Không rõ địa chỉ</string>
     <string name="nav_log_meta">%1$s · %2$s, %3$s</string>
+    <string name="bypass_checking">Đang kiểm tra xem nhà mạng có chặn trang này không…</string>
+    <string name="bypass_blocked_title">Nhà mạng đang chặn %1$s</string>
+    <string name="bypass_blocked_desc">Nhà mạng đang chặn trang này.</string>
+    <string name="bypass_use_dns">Dùng DNS bảo mật</string>
+    <string name="bypass_ask_body">Yue có thể tra địa chỉ thật và mở thẳng trang này. Nội dung vẫn được mã hóa giữa bạn và trang, các trang khác không bị ảnh hưởng. Từ lần sau Yue sẽ tự làm vậy với các trang bị chặn khác. Bạn có thể tắt trong Cài đặt, Quyền riêng tư.</string>
+    <string name="bypass_ask_open">Mở trang</string>
+    <string name="bypass_ask_never">Không hỏi lại</string>
+    <string name="bypass_setting_title">Mở trang bị nhà mạng chặn</string>
+    <string name="bypass_setting_desc">Chỉ trang bị chặn mới đi đường riêng. Các trang khác kết nối như thường.</string>
+    <string name="bypass_sites_title">Trang bị chặn đã gặp (%1$d)</string>
+    <string name="bypass_sites_forget">Quên tất cả</string>
 </resources>

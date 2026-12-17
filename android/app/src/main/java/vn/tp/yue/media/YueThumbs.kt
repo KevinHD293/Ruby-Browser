@@ -187,7 +187,7 @@ object YueThumbs {
     private fun open(ctx: Context, url: String, referer: String, incognito: Boolean, range: String?): HttpURLConnection? {
         var current = url
         repeat(6) {
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+            val conn = (vn.tp.yue.core.YueNetBypass.open(URL(current)) as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 8_000
                 readTimeout = 10_000

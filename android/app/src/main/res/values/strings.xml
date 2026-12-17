@@ -1168,4 +1168,15 @@
     <string name="nav_log_blocked_filter">blocked by a filter</string>
     <string name="nav_log_unknown">Address not known</string>
     <string name="nav_log_meta">%1$s · %2$s, %3$s</string>
+    <string name="bypass_checking">Checking whether your network operator blocks this site…</string>
+    <string name="bypass_blocked_title">Your network operator blocks %1$s</string>
+    <string name="bypass_blocked_desc">Your network operator blocks this site.</string>
+    <string name="bypass_use_dns">Use Secure DNS</string>
+    <string name="bypass_ask_body">Yue can look up the real address and open the site directly. The page stays encrypted between you and the site, and other sites are not affected. Yue will then do the same for other blocked sites. You can turn this off in Settings, Privacy.</string>
+    <string name="bypass_ask_open">Open site</string>
+    <string name="bypass_ask_never">Don\'t ask again</string>
+    <string name="bypass_setting_title">Open sites blocked by the operator</string>
+    <string name="bypass_setting_desc">Only blocked sites take the other route. Everything else connects as usual.</string>
+    <string name="bypass_sites_title">Blocked sites found (%1$d)</string>
+    <string name="bypass_sites_forget">Forget all</string>
 </resources>

@@ -40,6 +40,7 @@ import vn.tp.yue.core.ExternalAppLauncher
 import vn.tp.yue.core.UserAgentManager
 import vn.tp.yue.core.WindowInsetsControllerCompat
 import vn.tp.yue.data.YueBackupManager
+import vn.tp.yue.core.YueNetBypass
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.dns.YueSecureDnsActivity
 import vn.tp.yue.downloads.YueDownloadsActivity
@@ -1498,6 +1499,37 @@ class YueSettingsActivity : Activity() {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_HTTPS_FIRST, checked)
             setResult(RESULT_OK)
         })
+        appendToCard(protCard, buildSwitchRow(
+            YueIcons.UNLOCK,
+            getString(R.string.bypass_setting_title),
+            getString(R.string.bypass_setting_desc),
+            YueNetBypass.state(this) == YueNetBypass.STATE_ON
+        ) { checked ->
+            YueNetBypass.setState(this, if (checked) YueNetBypass.STATE_ON else YueNetBypass.STATE_OFF)
+            renderCurrentPage(scrollToTop = false)
+        })
+        val bypassed = YueNetBypass.rememberedSites(this)
+        if (bypassed.isNotEmpty() && YueNetBypass.state(this) == YueNetBypass.STATE_ON) {
+            appendToCard(protCard, buildNavRow(
+                YueIcons.HISTORY,
+                getString(R.string.bypass_sites_title, bypassed.size),
+                bypassed.take(4).joinToString(", ") { it.removePrefix(".") }
+            ) {
+                YueDialogs.showConfirm(
+                    ctx = this,
+                    title = getString(R.string.bypass_sites_title, bypassed.size),
+                    message = bypassed.joinToString("\n") { it.removePrefix(".") },
+                    positiveText = getString(R.string.bypass_sites_forget),
+                    negativeText = getString(R.string.cancel),
+                    iconPath = YueIcons.UNLOCK,
+                    palette = palette,
+                    onPositive = {
+                        YueNetBypass.forgetSites(this)
+                        renderCurrentPage(scrollToTop = false)
+                    }
+                )
+            })
+        }
         listCol.addView(protCard)
 
         // Passwords & autofill

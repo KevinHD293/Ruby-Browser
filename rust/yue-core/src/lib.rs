@@ -4,6 +4,7 @@ pub mod dns_vpn;
 pub mod edge_tts;
 pub mod hls;
 pub mod media_sniffer;
+pub mod net_bypass;
 pub mod qr_scanner;
 pub mod scriptlets;
 pub mod url_engine;
@@ -454,6 +455,38 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDnsTestProvider
             Ok(ms) => format!("OK\t{ms}"),
             Err(_) => "ERR".to_string(),
         }
+    })
+}
+
+/// Sets the resolver and the hosts (one per line) the local proxy serves, starts it, returns its port.
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeBypassStart<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    provider: JString<'a>,
+    custom_url: JString<'a>,
+    hosts: JString<'a>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let prov = read_jstring(&mut env, provider);
+        let cust = read_jstring(&mut env, custom_url);
+        let list = read_jstring(&mut env, hosts);
+        net_bypass::configure(&prov, &cust);
+        net_bypass::set_hosts(&list);
+        net_bypass::start() as jint
+    }))
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeBypassDiagnose<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    host: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "DOWN", |e| {
+        let h = read_jstring(e, host);
+        net_bypass::diagnose(&h).to_string()
     })
 }
 

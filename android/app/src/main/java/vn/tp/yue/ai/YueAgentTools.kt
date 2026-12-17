@@ -660,7 +660,7 @@ object YueAgentTools {
     }
 
     private fun httpPageText(url: String, timeoutMs: Int): String {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        val conn = (vn.tp.yue.core.YueNetBypass.open(URL(url)) as HttpURLConnection).apply {
             connectTimeout = timeoutMs
             readTimeout = timeoutMs
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
