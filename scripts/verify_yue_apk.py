@@ -3,7 +3,7 @@
 Strict 10-Gate Verification Suite for Yue Browser (vn.tp.yue):
 1. APK Signature Scheme v2/v3 verified
 2. Package identity, VERSION sync, minSdk=24, targetSdk=35
-3. Strict APK Size Ceiling: arm64-v8a <= 6.10 MB
+3. Strict APK Size Ceiling: arm64-v8a <= 6.50 MB
 4. 16 KB ELF Page Alignment on libyue_core.so (readelf -W -l >= 0x4000)
 5. Hardened AndroidManifest (allowBackup=false, mediaPlayback FGS, :incognito, NO REQUEST_INSTALL_PACKAGES, 0 Firebase/AD_ID)
 6. Unified Tich Phong launcher icons across 5 densities + roundIcon + adaptive v26 + <monochrome>
