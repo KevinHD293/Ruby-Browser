@@ -1152,4 +1152,20 @@
     <string name="ai_mic_perm_title">Microphone</string>
     <string name="ai_mic_perm_on">Allowed, you can talk to A Yue</string>
     <string name="ai_mic_perm_off">Not allowed, tap to allow talking to A Yue</string>
+    <string name="hijack_blocked">Blocked a page the site tried to open: %1$s</string>
+    <string name="hijack_open">Open</string>
+    <string name="nav_log_title">Page change log</string>
+    <string name="nav_log_desc">Recent page changes and windows, including the ones Yue refused after a tap on a player. Kept in memory only.</string>
+    <string name="nav_log_show">Show</string>
+    <string name="nav_log_hide">Hide</string>
+    <string name="nav_log_clear">Clear</string>
+    <string name="nav_log_empty">Nothing yet.</string>
+    <string name="nav_log_page">Page</string>
+    <string name="nav_log_window">Window</string>
+    <string name="nav_log_form">Form</string>
+    <string name="nav_log_opened">opened</string>
+    <string name="nav_log_blocked_player">blocked after a tap on the player</string>
+    <string name="nav_log_blocked_filter">blocked by a filter</string>
+    <string name="nav_log_unknown">Address not known</string>
+    <string name="nav_log_meta">%1$s · %2$s, %3$s</string>
 </resources>

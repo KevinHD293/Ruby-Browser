@@ -1152,4 +1152,20 @@
     <string name="ai_mic_perm_title">Micro</string>
     <string name="ai_mic_perm_on">Đã cấp quyền, nói chuyện được với A Yue</string>
     <string name="ai_mic_perm_off">Chưa cấp quyền, chạm để nói chuyện với A Yue</string>
+    <string name="hijack_blocked">Đã chặn trang tự mở: %1$s</string>
+    <string name="hijack_open">Mở</string>
+    <string name="nav_log_title">Nhật ký chuyển trang</string>
+    <string name="nav_log_desc">Các lần chuyển trang và mở cửa sổ gần đây, gồm cả những lần Yue chặn khi bạn bấm vào trình phát. Chỉ lưu trong bộ nhớ.</string>
+    <string name="nav_log_show">Xem</string>
+    <string name="nav_log_hide">Ẩn</string>
+    <string name="nav_log_clear">Xóa</string>
+    <string name="nav_log_empty">Chưa có gì.</string>
+    <string name="nav_log_page">Trang</string>
+    <string name="nav_log_window">Cửa sổ</string>
+    <string name="nav_log_form">Biểu mẫu</string>
+    <string name="nav_log_opened">đã mở</string>
+    <string name="nav_log_blocked_player">bị chặn khi bấm trình phát</string>
+    <string name="nav_log_blocked_filter">bị bộ lọc chặn</string>
+    <string name="nav_log_unknown">Không rõ địa chỉ</string>
+    <string name="nav_log_meta">%1$s · %2$s, %3$s</string>
 </resources>

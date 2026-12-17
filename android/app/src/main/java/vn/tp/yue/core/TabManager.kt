@@ -41,6 +41,17 @@ class TabManager(
         var findQuery: String = "",
         var loadErrorDesc: String? = null,
         var pendingFoldBackParentId: Int = -1,
+        /** Address of the page that opened this window; only meaningful until its own first page loads. */
+        var openerUrl: String = "",
+        /** When the person last tapped a player in this tab, 0 once they tapped something else. */
+        @Volatile var playerTapMs: Long = 0L,
+        /** The page now in this tab has a player. */
+        var playerSeen: Boolean = false,
+        /** The visible link the person just tapped, and when. */
+        var linkTapUrl: String = "",
+        var linkTapMs: Long = 0L,
+        /** That link opens in this tab rather than in a new one. */
+        var linkTapHere: Boolean = false,
         var needsRendererReload: Boolean = false,
         var inlineVideoBottomCss: Int = 0
     ) {
@@ -49,6 +60,8 @@ class TabManager(
         // so it can queue the next paragraph while the screen is locked.
         fun isMediaProtected(): Boolean = isMediaPlaying || (System.currentTimeMillis() - lastMediaPlayingMs) < 5_000L ||
             vn.tp.yue.userscripts.YueReadingSession.isActiveFor(id)
+        fun justTappedLink(url: String): Boolean = linkTapUrl.isNotEmpty() && linkTapUrl == url &&
+            System.currentTimeMillis() - linkTapMs < YuePlayerGuard.LINK_MS
         fun isVideoProtected(): Boolean = isVideoPlaying || (System.currentTimeMillis() - lastVideoPlayingMs) < 5_000L
     }
 

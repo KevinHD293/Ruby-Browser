@@ -23,6 +23,10 @@ Ra mắt **Trợ lý Agent A Yue AI** thế hệ mới tích hợp sâu vào h�
   - **Điều khiển trọn vẹn Nhạc Quán** (cần bản Nhạc Quán mới): hàng chờ, tạo/sửa/đổi tên playlist, thích/bỏ thích, âm lượng, tốc độ, EQ tùy chỉnh, tai nghe, lời bài hát, hẹn giờ tắt. Xóa playlist luôn hỏi lại. Gõ có dấu hay không dấu đều hiểu và không tốn lượt AI.
   - Nhạc mặc định lấy từ **kho Nhạc Quán**; chỉ dùng Chiếu Âm khi bạn nhắc Chiếu Âm, YouTube, MV hoặc video. Kho không có bài thì A Yue hỏi trước khi tìm bên Chiếu Âm.
   - Trò chuyện nhiều lượt với **Tri Âm Đạo Sĩ**; câu trả lời chỉ báo đang phát khi nhạc thật sự chạy.
+- **Duyệt web:**
+  - **Bấm play không còn bị nhảy trang:** trong 10 giây sau khi bấm trình phát, trang không thể mở cửa sổ, đẩy tab sang trang khác, tự bấm link hay gửi biểu mẫu ra ngoài. Lớp quảng cáo trong suốt bị gỡ ngay dưới ngón tay nên video chạy từ lần bấm đầu. Link bạn thật sự bấm vẫn mở bình thường; chặn nhầm thì có nút **Mở** trên thông báo.
+  - Shields có thêm **Nhật ký chuyển trang** để xem trang nào đã tự mở hoặc bị chặn (chỉ lưu trong bộ nhớ).
+  - **Trang xác minh (Cloudflare, Turnstile, hCaptcha, reCAPTCHA, Arkose, DataDome):** script của Yue và tiện ích không chạy trong các trang này, tránh bị lặp vô hạn. Vào được trang thật thì đủ tính năng như cũ.
 
 ---
 

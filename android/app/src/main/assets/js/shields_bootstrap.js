@@ -272,6 +272,7 @@
     } else if (b.shieldsActive === true) {
       window.__yueShieldsDisabled = false;
     }
+    if (typeof b.popupsOk === 'boolean') window.__yuePopupsOk = b.popupsOk;
     applyCosmeticBundle(b);
   }
 
@@ -286,105 +287,4 @@
       applyBundleAndSyncFlags(JSON.parse(xhr.responseText));
     }
   } catch (_) {}
-
-  // Anti-clickjacking & popup-hijack guard for video players when Shields are active
-  (function installPlayerAdGuard() {
-    var lastPlayerTapMs = 0;
-    var playerSel = 'video, .jwplayer, .artplayer-app, .dplayer, .video-js, .plyr, #player';
-
-    function isOAuthUrl(u) {
-      var s = String(u || '').toLowerCase();
-      return s.indexOf('accounts.google.') >= 0 || s.indexOf('appleid.apple.') >= 0 ||
-        s.indexOf('oauth') >= 0 || s.indexOf('/login') >= 0 || s.indexOf('/auth') >= 0;
-    }
-
-    function overlapsAnyVideo(rect) {
-      if (!rect || rect.width < 20 || rect.height < 20) return false;
-      var vids = document.querySelectorAll('video, iframe');
-      for (var i = 0; i < vids.length; i++) {
-        var vr = vids[i].getBoundingClientRect();
-        if (vr.width < 60 || vr.height < 40) continue;
-        if (rect.left < vr.right && rect.right > vr.left && rect.top < vr.bottom && rect.bottom > vr.top) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    function isTransparentOverlay(el) {
-      if (!el || !el.tagName) return false;
-      var tag = el.tagName;
-      if (tag !== 'A' && tag !== 'DIV' && tag !== 'SPAN') return false;
-      if (el.closest && el.closest('.jw-controls, .jw-controlbar, .dplayer-controller, .art-controls, .vjs-control-bar, .plyr__controls')) {
-        return false;
-      }
-      if (el.querySelector && el.querySelector('video, button, svg, input, [role="button"], [role="slider"]')) {
-        return false;
-      }
-      if (tag === 'A') {
-        var href = el.getAttribute('href') || '';
-        var tgt = (el.getAttribute('target') || '').toLowerCase();
-        var txt = (el.textContent || '').trim();
-        if (txt.length === 0 && (tgt === '_blank' || href.indexOf('http') === 0 || href === '#')) {
-          return overlapsAnyVideo(el.getBoundingClientRect());
-        }
-      }
-      try {
-        var cs = getComputedStyle(el);
-        var pos = cs.position;
-        if (pos !== 'absolute' && pos !== 'fixed') return false;
-        var emptyText = (el.textContent || '').trim().length === 0;
-        var invisible = cs.opacity === '0' || cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent';
-        if (emptyText && invisible && (!cs.backgroundImage || cs.backgroundImage === 'none')) {
-          return overlapsAnyVideo(el.getBoundingClientRect());
-        }
-      } catch (_) {}
-      return false;
-    }
-
-    function onPlayerTap(ev) {
-      if (window.__yueShieldsDisabled) return;
-      var t = ev && ev.target;
-      if (!t || !t.tagName) return;
-      try {
-        if ((t.closest && t.closest(playerSel)) || overlapsAnyVideo(t.getBoundingClientRect ? t.getBoundingClientRect() : null)) {
-          lastPlayerTapMs = Date.now();
-        }
-      } catch (_) {}
-      var cur = t;
-      for (var d = 0; d < 4 && cur && cur !== document.body && cur !== document.documentElement; d++) {
-        if (isTransparentOverlay(cur)) {
-          try {
-            cur.style.setProperty('pointer-events', 'none', 'important');
-            if (cur.tagName === 'A') cur.removeAttribute('href');
-          } catch (_) {}
-          try { ev.preventDefault(); ev.stopImmediatePropagation(); } catch (_) {}
-          lastPlayerTapMs = Date.now();
-          return;
-        }
-        cur = cur.parentElement;
-      }
-    }
-
-    ['touchstart', 'pointerdown', 'mousedown', 'click'].forEach(function (evtName) {
-      window.addEventListener(evtName, onPlayerTap, true);
-    });
-
-    try {
-      var origOpen = window.open;
-      if (typeof origOpen === 'function') {
-        window.open = function (url) {
-          if (!window.__yueShieldsDisabled && (Date.now() - lastPlayerTapMs) < 1200) {
-            var u = String(url || '');
-            var sameOrigin = false;
-            try { sameOrigin = !!(u && new URL(u, location.href).origin === location.origin); } catch (_) {}
-            if (!sameOrigin && !isOAuthUrl(u)) {
-              return { closed: false, focus: function () {}, blur: function () {}, close: function () {}, postMessage: function () {} };
-            }
-          }
-          return origOpen.apply(this, arguments);
-        };
-      }
-    } catch (_) {}
-  })();
 })();

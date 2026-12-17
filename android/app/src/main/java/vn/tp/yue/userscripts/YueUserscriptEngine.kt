@@ -17,6 +17,7 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONArray
 import org.json.JSONObject
 import vn.tp.yue.core.TabManager
+import vn.tp.yue.core.YuePageGuard
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.downloads.DownloadCoordinator
 import vn.tp.yue.nativecore.YueNative
@@ -185,10 +186,10 @@ object YueUserscriptEngine {
         val enabled = ensureLoaded(ctx).filter { it.enabled }
         if (enabled.isNotEmpty()) {
             runCatching {
-                newHandlers += WebViewCompat.addDocumentStartJavaScript(wv, buildRuntimePreambleJs(ctx), setOf("*"))
+                newHandlers += WebViewCompat.addDocumentStartJavaScript(wv, YuePageGuard.wrap(buildRuntimePreambleJs(ctx)), setOf("*"))
             }
             for (script in enabled) {
-                val js = buildScriptRegistrationJs(ctx, script)
+                val js = YuePageGuard.wrap(buildScriptRegistrationJs(ctx, script))
                 // Guard against Android Binder ~1MB TransactionTooLargeException on huge @require/@resource scripts
                 if (js.length > 360_000) {
                     oversizedScriptIds += script.id
@@ -211,9 +212,9 @@ object YueUserscriptEngine {
         val list = matchingScripts(ctx, url, null).filter { legacyNoDocStart || it.id in oversizedScriptIds }
         if (list.isEmpty()) return emptyList()
         val out = ArrayList<String>(list.size + 1)
-        out += buildRuntimePreambleJs(ctx)
+        out += YuePageGuard.wrap(buildRuntimePreambleJs(ctx))
         for (s in list) {
-            out += buildScriptRegistrationJs(ctx, s)
+            out += YuePageGuard.wrap(buildScriptRegistrationJs(ctx, s))
         }
         return out
     }
