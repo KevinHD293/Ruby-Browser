@@ -167,8 +167,8 @@ object YueAgentTools {
         ToolSpec(
             group = ToolGroup.NHAC_QUAN,
             name = "nhacquan_bridge",
-            description = "Full 2-way bridge into Tich Phong Nhac Quan app. STRICT CONTEXT ROUTING: (1) ask_triam: USE THIS whenever user wants to CREATE/BUILD a playlist, mood mix, or Ancient Style curation (set save_playlist=true!). (2) play_song: Play a song from Nhac Quan main catalog. (3) chieu_am_search: ONLY use when user explicitly mentions 'Chieu Am', 'Chieu Anh', 'YouTube', 'MV', or 'video' (NEVER default playlists or general songs to chieu_am_search!). (4) vault_play: Play tracks from Google Drive vault ('drive'), Telegram vault ('telegram'), or device storage ('local'). (5) set_eq: Apply EQ presets (Guqin, Pipa, Erhu, Flute, Zen, BassBoost, NightMode, Dolby, 3D, Bit-Perfect). (6) browse: Read/play Favorites, History, Charts, Playlists, Shows. (7) navigate: Open a specific Nhac Quan screen. (8) control/get_status. (9) toggle_favorite: Heart/unheart current playing track. (10) seek_offset: Seek forward/backward by delta_seconds (+/-). (11) sleep_timer: Set auto-stop timer in minutes (cancel=true to turn off). (12) queue: View queue or jump to 1-based queue index.",
-            paramsJson = """{"action":{"type":"string","description":"ask_triam, play_song, chieu_am_search, vault_play, set_eq, browse, navigate, control, get_status, toggle_favorite, seek_offset, sleep_timer, or queue"},"query":{"type":"string","description":"Prompt, song name, YouTube/vault query, EQ preset, or screen name"},"source":{"type":"string","description":"For vault_play: drive, telegram, or local"},"shuffle":{"type":"boolean","description":"Shuffle tracks for vault_play"},"auto_play":{"type":"boolean","description":"Auto play returned song/tracks (browse: default false)"},"video_mode":{"type":"boolean","description":"Open Chieu Am MV video mode"},"save_playlist":{"type":"boolean","description":"Save Tri Am playlist (set true when creating playlists)"},"delta_seconds":{"type":"integer","description":"For seek_offset: seconds forward (>0) or backward (<0)"},"minutes":{"type":"integer","description":"For sleep_timer: minutes until playback stops"},"cancel":{"type":"boolean","description":"For sleep_timer: true to cancel active timer"},"index":{"type":"integer","description":"For queue: 1-based track index to jump to"}}""",
+            description = "Controls the Tich Phong Nhac Quan music app. SOURCE RULE: songs come from Nhac Quan's own catalog (play_song) by default. Use chieu_am_search ONLY if the user says Chieu Am, YouTube, MV or video; if a song is missing the tool itself asks the user, so do not retry on Chieu Am. Actions: ask_triam (talk to Nhac Quan's AI: create a playlist by mood/theme, recommendations, Ancient Style knowledge; it remembers the conversation; save_playlist=true when creating), play_song, vault_play (source drive|telegram|local), browse (query: favorites|history|charts|shows), control (query: play|pause|next|prev|shuffle|shuffle_on|shuffle_off|repeat_one|repeat_all|repeat_off), get_status (song, position, queue, volume, EQ, timer), favorite_add, favorite_remove, queue (view, or jump with index), queue_add, queue_next, queue_remove, queue_clear, playlist_list, playlist_show, playlist_play, playlist_create, playlist_add, playlist_remove, playlist_rename, playlist_delete (the app asks the user to confirm), volume (query: 0-100, up, down), speed (0.25-3), crossfade (seconds or off), seek_offset, seek_to (query: seconds), sleep_timer, lyrics (of the current song), set_eq (preset name, 'bass 70%', 5 or 10 gains like '3,2,0,-1,4', 432Hz, auto EQ, crossfeed, limiter, headphone model, reset, bypass), navigate (screen or artist name).",
+            paramsJson = """{"action":{"type":"string","description":"One action name from the list"},"query":{"type":"string","description":"Song, prompt, preset, value or screen. Empty or 'bài này' = the current song"},"playlist":{"type":"string","description":"Playlist name for playlist_* actions"},"new_name":{"type":"string","description":"For playlist_rename"},"source":{"type":"string","description":"For vault_play: drive, telegram or local"},"shuffle":{"type":"boolean"},"auto_play":{"type":"boolean","description":"Start playing the result (browse: default false)"},"video_mode":{"type":"boolean","description":"chieu_am_search: open the MV"},"save_playlist":{"type":"boolean","description":"ask_triam: save the created playlist"},"delta_seconds":{"type":"integer","description":"seek_offset: forward > 0, back < 0"},"minutes":{"type":"integer","description":"sleep_timer"},"end_of_track":{"type":"boolean","description":"sleep_timer: stop when this song ends"},"cancel":{"type":"boolean","description":"sleep_timer: turn it off"},"index":{"type":"integer","description":"1-based position for queue, queue_remove"}}""",
             required = listOf("action")
         ),
         ToolSpec(
@@ -316,7 +316,14 @@ object YueAgentTools {
         else -> if (isVi) "Đang xử lý..." else "Working..."
     }
 
-    fun execute(ctx: Context, call: ToolCall, currentSessionId: Long = -1L): ToolExecResult {
+    /** [userText] and [previousUser] let music requests be checked against what the user really said. */
+    fun execute(
+        ctx: Context,
+        call: ToolCall,
+        currentSessionId: Long = -1L,
+        userText: String = "",
+        previousUser: String = ""
+    ): ToolExecResult {
         val args = runCatching { JSONObject(call.argsJson) }.getOrElse { JSONObject() }
         return when (call.name) {
             "web_search" -> webSearch(ctx, args.optString("query"))
@@ -365,7 +372,12 @@ object YueAgentTools {
                 deltaSeconds = args.optInt("delta_seconds", 0),
                 minutes = args.optInt("minutes", 0),
                 cancel = args.optBoolean("cancel", false),
-                index = args.optInt("index", -1)
+                index = args.optInt("index", -1),
+                playlist = args.optString("playlist"),
+                newName = args.optString("new_name"),
+                endOfTrack = args.optBoolean("end_of_track", false),
+                userText = userText,
+                previousUser = previousUser
             )
             "load_skill" -> {
                 val skillName = args.optString("name").trim()
@@ -955,26 +967,48 @@ object YueAgentTools {
         }
     }
 
-    private fun executeNhacQuanBridge(
+    internal fun executeNhacQuanBridge(
         ctx: Context,
         action: String,
         query: String,
-        source: String,
-        shuffle: Boolean,
-        autoPlay: Boolean,
-        videoMode: Boolean,
-        savePlaylist: Boolean,
+        source: String = "",
+        shuffle: Boolean = false,
+        autoPlay: Boolean = true,
+        videoMode: Boolean = false,
+        savePlaylist: Boolean = false,
         deltaSeconds: Int = 0,
         minutes: Int = 0,
         cancel: Boolean = false,
-        index: Int = -1
+        index: Int = -1,
+        playlist: String = "",
+        newName: String = "",
+        endOfTrack: Boolean = false,
+        userText: String = "",
+        previousUser: String = ""
     ): ToolExecResult {
-        val out = when (action.trim().lowercase(Locale.ROOT)) {
+        // A playlist name may arrive in query when the model has nothing else to put there.
+        val plName = playlist.ifBlank { query }
+        val out = when (val act = resolveMusicAction(action, userText, previousUser)) {
             "get_status", "status" -> YueEcosystemBridge.getStatus(ctx)
-            "control" -> YueEcosystemBridge.controlPlayback(ctx, query.ifBlank { "toggle" })
+            "control" -> YueEcosystemBridge.controlPlayback(ctx, query.trim().lowercase(Locale.ROOT).ifBlank { "toggle" })
             "play_song", "play" -> YueEcosystemBridge.playSong(ctx, query)
             "chieu_am_search", "chieu_am", "chieu_anh", "youtube_search" ->
-                YueEcosystemBridge.searchAndPlayChieuAm(ctx, query, autoPlay, videoMode)
+                YueEcosystemBridge.searchAndPlayChieuAm(ctx, query, autoPlay, videoMode || YueMusicRouting.wantsVideo(userText))
+            "favorite_add", "like" -> YueEcosystemBridge.setFavorite(ctx, true, query)
+            "favorite_remove", "unlike" -> YueEcosystemBridge.setFavorite(ctx, false, query)
+            "queue_add" -> YueEcosystemBridge.editQueue(ctx, "add", query)
+            "queue_next" -> YueEcosystemBridge.editQueue(ctx, "play_next", query)
+            "queue_remove" -> YueEcosystemBridge.editQueue(ctx, "remove", query, index)
+            "queue_clear" -> YueEcosystemBridge.editQueue(ctx, "clear")
+            "playlist_list" -> YueEcosystemBridge.playlist(ctx, "list", "")
+            "playlist_show", "playlist_play", "playlist_delete" ->
+                YueEcosystemBridge.playlist(ctx, act.removePrefix("playlist_"), plName)
+            "playlist_create" -> YueEcosystemBridge.playlist(ctx, "create", plName, song = if (playlist.isBlank()) "" else query)
+            "playlist_add" -> YueEcosystemBridge.playlist(ctx, "add", playlist, song = query)
+            "playlist_remove" -> YueEcosystemBridge.playlist(ctx, "remove", playlist, song = query)
+            "playlist_rename" -> YueEcosystemBridge.playlist(ctx, "rename", plName, newName = newName)
+            "volume", "speed", "crossfade", "seek_to" -> YueEcosystemBridge.playerOption(ctx, act, query)
+            "lyrics" -> YueEcosystemBridge.lyrics(ctx)
             "vault_play", "play_vault", "vault" -> {
                 val src = source.ifBlank { query }
                 val q = if (source.isNotBlank()) query else ""
@@ -995,14 +1029,14 @@ object YueAgentTools {
             }
             "navigate", "open_screen", "screen" -> YueEcosystemBridge.openNhacQuanScreen(ctx, query)
             "ask_triam", "triam", "playlist" -> YueEcosystemBridge.askTriAm(ctx, query, autoPlay, savePlaylist)
-            "toggle_favorite", "favorite", "fav" -> YueEcosystemBridge.toggleFavorite(ctx)
+            "toggle_favorite", "favorite", "fav" -> YueEcosystemBridge.setFavorite(ctx, null)
             "seek_offset", "seek" -> {
                 val secs = if (deltaSeconds != 0) deltaSeconds else query.trim().toIntOrNull() ?: 15
                 YueEcosystemBridge.seekPlayback(ctx, secs * 1000L)
             }
             "sleep_timer", "timer" -> {
                 val mins = if (minutes > 0) minutes else query.trim().toIntOrNull() ?: 0
-                YueEcosystemBridge.setSleepTimer(ctx, mins, cancel || mins <= 0)
+                YueEcosystemBridge.setSleepTimer(ctx, mins, cancel || (mins <= 0 && !endOfTrack), endOfTrack)
             }
             "queue" -> {
                 val idx = if (index > 0) index else query.trim().toIntOrNull() ?: -1
@@ -1013,7 +1047,22 @@ object YueAgentTools {
         val payload = JSONObject(out.rawJson.toString())
             .put("ok", out.ok)
             .put("message", out.message)
+            .put("starts_music", out.startsMusic && out.rawJson.has("playState"))
         return ToolExecResult(payload, out.card)
+    }
+
+    private val CHIEU_AM_ACTIONS = setOf("chieu_am_search", "chieu_am", "chieu_anh", "youtube_search")
+
+    /** Overrides the model when it picks YouTube for a plain song request, or the catalog for an MV. */
+    internal fun resolveMusicAction(action: String, userText: String, previousUser: String): String {
+        val act = action.trim().lowercase(Locale.ROOT)
+        if (userText.isBlank()) return act
+        val chieuAm = YueMusicRouting.wantsChieuAm(userText, previousUser)
+        return when {
+            act in CHIEU_AM_ACTIONS && !chieuAm -> "play_song"
+            (act == "play_song" || act == "play") && chieuAm -> "chieu_am_search"
+            else -> act
+        }
     }
 
     private fun getPlaceWeather(place: String): ToolExecResult {

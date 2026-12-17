@@ -129,12 +129,14 @@ object YueLocalActionRouter {
             NQ_VAULT_RE.matches(c) || NQ_CHIEU_AM_RE.matches(c) || NQ_NAV_RE.matches(c) ||
             NQ_CTRL_RE.matches(c) || NQ_FAV_RE.matches(c) || NQ_SEEK_RE.matches(c) ||
             NQ_SLEEP_RE.matches(c) || NQ_QUEUE_RE.matches(c) || NQ_PLAY_RE.matches(c) ||
-            NQ_RITUAL_RE.matches(c) || OPEN_SETTING_PREFIX_RE.matches(c)
+            NQ_RITUAL_RE.matches(c) || YueNhacQuanCommand.parse(c) != null || OPEN_SETTING_PREFIX_RE.matches(c)
     }
 
     fun tryHandle(ctx: Context, rawInput: String, pageUrl: String = "", pageTitle: String = ""): RouteResult {
         val input = rawInput.trim()
         if (input.isEmpty()) return RouteResult.NotHandled
+
+        answerPendingQuestion(ctx, input)?.let { return it }
 
         val single = tryHandleSingle(ctx, input, pageUrl, pageTitle)
         if (single !is RouteResult.NotHandled) return single
@@ -160,6 +162,43 @@ object YueLocalActionRouter {
             }
         }
         return RouteResult.NotHandled
+    }
+
+    /** Handles "ừ" / "thôi" after A Yue asked something. Deleting a playlist can only happen here. */
+    private fun answerPendingQuestion(ctx: Context, input: String): RouteResult? {
+        val pending = YueMusicRouting.takePending() ?: return null
+        val yes = YueMusicRouting.isYes(input)
+        if (!yes && !YueMusicRouting.isNo(input)) return null
+        return when (pending) {
+            is YueMusicRouting.Pending.SearchChieuAm -> {
+                if (!yes) return RouteResult.Handled("Dạ, vậy không tìm bên Chiếu Âm nữa.")
+                val out = YueEcosystemBridge.searchAndPlayChieuAm(ctx, pending.query, autoPlay = true, videoMode = false)
+                RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic)
+            }
+            is YueMusicRouting.Pending.DeletePlaylist -> {
+                if (!yes) return RouteResult.Handled("Dạ, playlist \"${pending.name}\" vẫn giữ nguyên.")
+                val out = YueEcosystemBridge.deletePlaylistConfirmed(ctx, pending.id, pending.name)
+                RouteResult.Handled(out.message, out.card)
+            }
+        }
+    }
+
+    private fun runNhacQuanCommand(ctx: Context, input: String): RouteResult? {
+        val cmd = YueNhacQuanCommand.parse(input) ?: return null
+        if (!YueEcosystemBridge.isNhacQuanBridgeReady(ctx)) return null
+        val res = YueAgentTools.executeNhacQuanBridge(
+            ctx = ctx,
+            action = cmd.action,
+            query = cmd.query,
+            videoMode = cmd.videoMode,
+            playlist = cmd.playlist,
+            newName = cmd.newName,
+            endOfTrack = cmd.endOfTrack
+        )
+        val ok = res.json.optBoolean("ok", false)
+        // "Phát playlist buồn" is a mood, not a saved playlist: let the model ask Tri Âm.
+        if (!ok && cmd.action == "playlist_play") return null
+        return RouteResult.Handled(res.json.optString("message"), res.card, suppressTts = res.json.optBoolean("starts_music", false))
     }
 
     private fun tryHandleSingle(ctx: Context, input: String, pageUrl: String, pageTitle: String): RouteResult {
@@ -262,6 +301,7 @@ object YueLocalActionRouter {
             }
         }
 
+        runNhacQuanCommand(ctx, input)?.let { return it }
         NQ_EQ_RE.matchEntire(input)?.let { m ->
             if (normalize(input).contains("nhac quan") || YueEcosystemBridge.isNhacQuanBridgeReady(ctx)) {
                 val cmd = m.groupValues[1].trim()
@@ -299,7 +339,7 @@ object YueLocalActionRouter {
                     .trim()
                 val promptTriAm = if (cleanTopic.isBlank()) "Tạo playlist nhạc Cổ Phong chọn lọc" else "Tạo playlist $cleanTopic"
                 val out = YueEcosystemBridge.askTriAm(ctx, promptTriAm, autoPlay = true, savePlaylist = true)
-                return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+                return RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic)
             }
         }
         NQ_NAV_RE.matchEntire(input)?.let { m ->
@@ -318,7 +358,7 @@ object YueLocalActionRouter {
                 val normIn = normalize(input)
                 val wantsVideo = normIn.startsWith("xem ") || normIn.contains(" mv") || normIn.contains("video ")
                 val out = YueEcosystemBridge.searchAndPlayChieuAm(ctx, q, autoPlay = true, videoMode = wantsVideo)
-                return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+                return RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic)
             }
         }
         NQ_BROWSE_RE.matchEntire(input)?.let { m ->
@@ -327,7 +367,7 @@ object YueLocalActionRouter {
             val normIn = normalize(input)
             val autoPlay = normIn.startsWith("phat ") || normIn.startsWith("nghe ")
             val out = YueEcosystemBridge.browseNhacQuan(ctx, sec, q, autoPlay = autoPlay)
-            return RouteResult.Handled(out.message, out.card, suppressTts = out.ok && autoPlay)
+            return RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic && autoPlay)
         }
         NQ_CONNECT_RE.matchEntire(input)?.let {
             val out = YueEcosystemBridge.getStatus(ctx)
@@ -350,10 +390,10 @@ object YueLocalActionRouter {
                     norm.contains("tat lap") -> "repeat_off"
                     norm.contains("lap lai 1") || norm.contains("lap lai mot") -> "repeat_one"
                     norm.contains("lap lai") -> "repeat_all"
-                    else -> "toggle"
+                    else -> "play"
                 }
                 val out = YueEcosystemBridge.controlPlayback(ctx, cmd)
-                val resumesMusic = out.ok && cmd in setOf("play", "toggle", "next", "prev", "shuffle")
+                val resumesMusic = out.startsMusic && cmd in setOf("play", "toggle", "next", "prev", "shuffle")
                 return RouteResult.Handled(out.message, out.card, suppressTts = resumesMusic)
             }
         }
@@ -363,10 +403,12 @@ object YueLocalActionRouter {
                 val normQ = normalize(songQuery)
                 val out = if (normQ == "ngau nhien" || normQ == "nhac ngau nhien" || normQ == "1 bai ngau nhien") {
                     YueEcosystemBridge.controlPlayback(ctx, "shuffle")
+                } else if (YueMusicRouting.wantsChieuAm(input)) {
+                    YueEcosystemBridge.searchAndPlayChieuAm(ctx, songQuery, autoPlay = true, videoMode = YueMusicRouting.wantsVideo(input))
                 } else {
                     YueEcosystemBridge.playSong(ctx, songQuery)
                 }
-                return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+                return RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic)
             }
         }
         NQ_TRIAM_RE.matchEntire(input)?.let { m ->
@@ -385,10 +427,10 @@ object YueLocalActionRouter {
             } else {
                 YueEcosystemBridge.askTriAm(ctx, triPrompt, autoPlay = true, savePlaylist = savePl)
             }
-            return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+            return RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic)
         }
         if (NQ_FAV_RE.matches(input)) {
-            val out = YueEcosystemBridge.toggleFavorite(ctx)
+            val out = YueEcosystemBridge.setFavorite(ctx, normalize(input).startsWith("bo ").not())
             val isPlaying = out.rawJson.optBoolean("playing", false)
             return RouteResult.Handled(out.message, out.card, suppressTts = isPlaying)
         }
@@ -400,7 +442,7 @@ object YueLocalActionRouter {
             val isBack = dir.contains("lui") || dir.contains("tro lai") || dir == "back"
             val signedMs = (if (isBack) -secs else secs) * 1000L
             val out = YueEcosystemBridge.seekPlayback(ctx, signedMs)
-            return RouteResult.Handled(out.message, out.card, suppressTts = out.ok)
+            return RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic)
         }
         NQ_SLEEP_RE.matchEntire(input)?.let { m ->
             val isCancel = m.groupValues[1].isNotBlank()
@@ -412,7 +454,7 @@ object YueLocalActionRouter {
         NQ_QUEUE_RE.matchEntire(input)?.let { m ->
             val idx = m.groupValues[1].toIntOrNull() ?: -1
             val out = YueEcosystemBridge.manageQueue(ctx, idx)
-            val isPlaying = idx > 0 || out.rawJson.optBoolean("playing", false)
+            val isPlaying = idx > 0 && out.startsMusic
             return RouteResult.Handled(out.message, out.card, suppressTts = isPlaying)
         }
         NQ_RITUAL_RE.matchEntire(input)?.let { m ->
@@ -446,7 +488,7 @@ object YueLocalActionRouter {
             return RouteResult.Handled(
                 replyText = summary,
                 card = cards.firstOrNull(),
-                suppressTts = musicOut.ok,
+                suppressTts = musicOut.startsMusic,
                 extraCards = if (cards.size > 1) cards.drop(1) else emptyList()
             )
         }
@@ -628,6 +670,10 @@ object YueLocalActionRouter {
             }
             "play_music", "music", "phat nhac" -> {
                 val q = target.ifBlank { "nhạc" }
+                if (target.isNotBlank() && YueEcosystemBridge.isNhacQuanBridgeReady(ctx)) {
+                    val out = YueEcosystemBridge.playSong(ctx, target)
+                    return RouteResult.Handled(out.message, out.card, suppressTts = out.startsMusic)
+                }
                 val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
                     putExtra(SearchManager.QUERY, q)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
