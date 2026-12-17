@@ -329,6 +329,7 @@ open class YueBrowserActivity : Activity() {
         super.onCreate(savedInstanceState)
         tabManager = TabManager(isIncognito)
         installServiceWorkerSniffer()
+        YueNetBypass.sync(this, incognito = isIncognito)
         bgPlayEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_BG_PLAY, true)
         autoPipEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_PIP, true)
         autoHideToolbarCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, true)
@@ -1850,7 +1851,10 @@ open class YueBrowserActivity : Activity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (!request.isForMainFrame) return
+                if (!request.isForMainFrame) {
+                    onPagePartFailed(tab, request.url?.host.orEmpty(), error.errorCode)
+                    return
+                }
                 val failedUrl = request.url?.toString() ?: return
                 val desc = error.description?.toString() ?: ""
                 if (!desc.contains("ERR_ABORTED", ignoreCase = true) && error.errorCode != ERROR_UNSUPPORTED_SCHEME) {
@@ -1858,9 +1862,14 @@ open class YueBrowserActivity : Activity() {
                     if (tab.id == tabManager.activeTab()?.id) refreshUi()
                 }
                 val host = YueNative.nativeExtractHost(failedUrl)
+                if (openIfBlockedByOperator(tab, host, failedUrl, error.errorCode) { offerHttpFallback(view, tab, failedUrl, host, error.errorCode) }) return
+                offerHttpFallback(view, tab, failedUrl, host, error.errorCode)
+            }
+
+            private fun offerHttpFallback(view: WebView, tab: TabManager.BrowserTab, failedUrl: String, host: String, errorCode: Int) {
                 // Explicit warning before HTTPS -> HTTP fallback (never silent MITM downgrade when HTTPS-First is enabled)
                 if (failedUrl.startsWith("https://") && host.isNotEmpty() && host !in httpAllowedHosts &&
-                    error.errorCode != ERROR_HOST_LOOKUP
+                    errorCode != ERROR_HOST_LOOKUP
                 ) {
                     val httpUrl = failedUrl.replaceFirst("https://", "http://")
                     if (YuePrefsClient.getBool(this@YueBrowserActivity, YuePrefsClient.KEY_HTTPS_FIRST, true)) {
@@ -1904,6 +1913,14 @@ open class YueBrowserActivity : Activity() {
                     handler.cancel()
                     return
                 }
+                // The operator's warning server answers with a certificate of its own: no point in asking about that one.
+                val checking = openIfBlockedByOperator(tab, errHost, errUrl, ERROR_FAILED_SSL_HANDSHAKE, onBlocked = { handler.cancel() }) {
+                    if (isFinishing || isDestroyed) handler.cancel() else showSslWarning(handler, error, errHost)
+                }
+                if (!checking) showSslWarning(handler, error, errHost)
+            }
+
+            private fun showSslWarning(handler: SslErrorHandler, error: SslError, errHost: String) {
                 pendingSslHandlers.add(handler)
                 if (activeSslDialogHost == errHost) {
                     return
@@ -2457,6 +2474,112 @@ open class YueBrowserActivity : Activity() {
         }
         wv.loadUrl(finalUrl)
     }
+
+    /**
+     * A page did not open: finds out whether the operator blocks it and, if so, opens it through [YueNetBypass].
+     * Returns false when that cannot be the reason; otherwise [onNotBlocked] runs if the check says so.
+     */
+    private fun openIfBlockedByOperator(
+        tab: TabManager.BrowserTab,
+        host: String,
+        url: String,
+        errorCode: Int,
+        onBlocked: () -> Unit = {},
+        onNotBlocked: () -> Unit
+    ): Boolean {
+        if (YueNetBypass.covers(host) || !YueNetBypass.worthChecking(this, host, errorCode)) return false
+        val original = tab.loadErrorDesc
+        val note = getString(R.string.bypass_checking)
+        val started = YueNetBypass.check(host) { blocked, byDns ->
+            if (isFinishing || isDestroyed) {
+                onBlocked()
+                return@check
+            }
+            // Still on the page that failed, or the answer is no longer wanted.
+            val waiting = tab.loadErrorDesc == note && tabManager.findTabById(tab.id) != null
+            if (!waiting) {
+                onBlocked()
+                return@check
+            }
+            if (!blocked) {
+                tab.loadErrorDesc = original
+                refreshUi()
+                onNotBlocked()
+                return@check
+            }
+            onBlocked()
+            offerBypass(tab, host, url, byDns)
+        }
+        if (!started) return false
+        tab.loadErrorDesc = note
+        if (tab.id == tabManager.activeTab()?.id) refreshUi()
+        return true
+    }
+
+    private fun offerBypass(tab: TabManager.BrowserTab, host: String, url: String, byDns: Boolean) {
+        val shown = YueNative.nativeFormatDisplayHost(url).ifBlank { host }
+        tab.loadErrorDesc = getString(R.string.bypass_blocked_desc)
+        if (tab.id == tabManager.activeTab()?.id) refreshUi()
+        if (!YueNetBypass.isSupported()) {
+            // This WebView cannot route single sites. A wrong address can still be fixed by Secure DNS.
+            if (byDns) {
+                YueToast.show(
+                    this, getString(R.string.bypass_blocked_title, shown), YueToast.Kind.INFO, long = true,
+                    actionLabel = getString(R.string.bypass_use_dns), onAction = { onOpenSecureDns() }
+                )
+            }
+            return
+        }
+        val open = {
+            YueNetBypass.add(this, host, wholeSite = true) {
+                if (!isFinishing && !isDestroyed && tabManager.findTabById(tab.id) != null) {
+                    tab.loadErrorDesc = null
+                    refreshUi()
+                    tab.webView?.loadUrl(url)
+                }
+            }
+        }
+        if (YueNetBypass.state(this) == YueNetBypass.STATE_ON) {
+            open()
+            return
+        }
+        if (tab.id != tabManager.activeTab()?.id) return
+        YueDialogs.showConfirm(
+            ctx = this,
+            title = getString(R.string.bypass_blocked_title, shown),
+            message = getString(R.string.bypass_ask_body),
+            positiveText = getString(R.string.bypass_ask_open),
+            negativeText = getString(R.string.cancel),
+            neutralText = getString(R.string.bypass_ask_never),
+            onNeutral = { YueNetBypass.setState(this, YueNetBypass.STATE_OFF) },
+            iconPath = YueIcons.SHIELD,
+            palette = palette,
+            onPositive = {
+                YueNetBypass.setState(this, YueNetBypass.STATE_ON)
+                open()
+            }
+        )
+    }
+
+    /** Pictures and scripts of a blocked site often sit on another blocked host. */
+    private fun onPagePartFailed(tab: TabManager.BrowserTab, host: String, errorCode: Int) {
+        if (YueNetBypass.state(this) != YueNetBypass.STATE_ON || YueNetBypass.covers(host) ||
+            !YueNetBypass.covers(YueNative.nativeExtractHost(tab.url)) || !checkedPartHosts.add(host) ||
+            !YueNetBypass.worthChecking(this, host, errorCode)
+        ) return
+        val page = tab.url
+        YueNetBypass.check(host) { blocked, _ ->
+            if (!blocked || isFinishing || isDestroyed) return@check
+            YueNetBypass.add(this, host, wholeSite = false) {
+                if (tab.url == page && tab.bypassReloadedUrl != page && !tab.isVideoProtected()) {
+                    tab.bypassReloadedUrl = page
+                    tab.webView?.reload()
+                }
+            }
+        }
+    }
+
+    private val checkedPartHosts = HashSet<String>()
 
     private fun showHttpsFallbackDialog(host: String, httpUrl: String, view: WebView) {
         if (isFinishing || isDestroyed) return
@@ -3351,6 +3474,7 @@ open class YueBrowserActivity : Activity() {
         super.onResume()
         isActivityResumed = true
         launchingInternalActivity = false
+        YueNetBypass.sync(this, incognito = isIncognito)
         val curGen = YuePrefsClient.getLong(this, YuePrefsClient.KEY_SHIELDS_GENERATION, 0L)
         if (seenShieldsGen < 0L) {
         seenShieldsGen = curGen

@@ -40,6 +40,8 @@ class TabManager(
         var findActive: Boolean = false,
         var findQuery: String = "",
         var loadErrorDesc: String? = null,
+        /** Address already reloaded once for a blocked part, so a page never reloads in a loop. */
+        var bypassReloadedUrl: String = "",
         var pendingFoldBackParentId: Int = -1,
         /** Address of the page that opened this window; only meaningful until its own first page loads. */
         var openerUrl: String = "",

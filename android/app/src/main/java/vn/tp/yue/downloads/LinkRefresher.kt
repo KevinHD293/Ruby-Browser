@@ -92,7 +92,7 @@ object LinkRefresher {
         repeat(6) {
             var conn: HttpURLConnection? = null
             try {
-                conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                conn = (vn.tp.yue.core.YueNetBypass.open(URL(current)) as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 8_000
                     readTimeout = 8_000

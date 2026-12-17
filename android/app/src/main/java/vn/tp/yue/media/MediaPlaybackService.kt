@@ -292,7 +292,7 @@ class MediaPlaybackService : Service() {
     private fun downloadScaledBitmap(urlStr: String): Bitmap? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            conn = (vn.tp.yue.core.YueNetBypass.open(URL(urlStr)) as HttpURLConnection).apply {
                 connectTimeout = 4000
                 readTimeout = 4000
                 instanceFollowRedirects = true

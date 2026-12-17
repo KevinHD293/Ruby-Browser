@@ -124,7 +124,7 @@ class YueSameOriginXhrBridge(
             try {
                 val url = URL(reqUrl)
                 val host = (url.host ?: "").lowercase()
-                conn = (url.openConnection() as HttpURLConnection).apply {
+                conn = (vn.tp.yue.core.YueNetBypass.open(url) as HttpURLConnection).apply {
                     // Redirects are followed manually so cookies never travel to another origin.
                     instanceFollowRedirects = false
                     connectTimeout = 12_000

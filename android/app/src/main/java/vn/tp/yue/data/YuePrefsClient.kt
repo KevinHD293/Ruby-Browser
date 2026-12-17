@@ -81,6 +81,8 @@ object YuePrefsClient {
     const val KEY_GLOBAL_DESKTOP_DEFAULT = "site_global_desktop"
     const val KEY_DO_NOT_TRACK = "site_do_not_track"
     const val KEY_HTTPS_FIRST = "site_https_first"
+    const val KEY_ISP_BYPASS = "isp_bypass"              // 0=ask (default), 1=on, 2=off
+    const val KEY_ISP_BYPASS_HOSTS = "isp_bypass_hosts"  // sites found to be blocked, one per line
     const val KEY_CLEAR_ON_EXIT = "clear_on_exit" // 0=off, 1=history, 2=cookies+cache, 3=all
     const val KEY_PULL_TO_REFRESH = "pull_to_refresh"
     const val KEY_RESTORE_TABS_ON_START = "restore_tabs_on_start"
@@ -377,6 +379,8 @@ object YuePrefsClient {
     }
 
     fun clearHistory(ctx: Context) {
+        // Which sites the operator blocked also tells where the person has been.
+        vn.tp.yue.core.YueNetBypass.forgetSites(ctx)
         call(ctx, YueDataProvider.METHOD_CLEAR_HISTORY)
         // Site icons are a trace of visited sites too; keep only those of bookmarks and shortcuts.
         runCatching {
