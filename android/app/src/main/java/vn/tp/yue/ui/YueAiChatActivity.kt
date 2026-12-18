@@ -107,6 +107,7 @@ class YueAiChatActivity : Activity() {
     private lateinit var micBtn: ImageView
     private lateinit var imageBtn: ImageView
     private lateinit var attachPageChip: TextView
+    private lateinit var compareTabsChip: TextView
     private lateinit var searchChip: TextView
     private lateinit var statusLineTv: TextView
     private lateinit var pendingImageChip: TextView
@@ -134,10 +135,12 @@ class YueAiChatActivity : Activity() {
     private var nhacQuanNowPlaying: String = ""
 
     private var streamingBubbleTv: TextView? = null
+    private var thinkingView: YueLunarThinkingView? = null
     private var streamingBubbleBox: LinearLayout? = null
     private var streamingWrapper: LinearLayout? = null
     private val pendingCards = ArrayList<AgentActionCard>()
     private var lastUsedModel: String = ""
+    private var lastSuggestedSkillTopic: String? = null
     private val speakerBtns = ArrayList<ImageView>()
     private var companionHintTv: TextView? = null
     private var companionHintIdx = 0
@@ -190,12 +193,13 @@ class YueAiChatActivity : Activity() {
             },
             onAllDone = {
                 refreshGlowState()
-                if (lastTurnSpoke &&
+                if (inFront &&
+                    lastTurnSpoke &&
                     YueAiKeyStore.isContinuousVoice(this) &&
                     activeJob == null
                 ) {
                     sheetCard.postDelayed({
-                        if (!isFinishing && !isDestroyed && !isDismissing && activeJob == null && speechInput.hasMicPermission()) {
+                        if (inFront && !isFinishing && !isDestroyed && !isDismissing && activeJob == null && speechInput.hasMicPermission()) {
                             speechInput.start(REQ_VOICE_FALLBACK)
                         }
                     }, 160L)
@@ -402,11 +406,15 @@ class YueAiChatActivity : Activity() {
     override fun onPause() {
         inFront = false
         speechInput.stop()
+        voiceEngine.stopSpeaking()
+        thinkingView?.stop()
         super.onPause()
     }
 
     override fun onDestroy() {
         companionHintTv?.removeCallbacks(companionTicker)
+        thinkingView?.stop()
+        thinkingView = null
         sheetAnim?.cancel()
         backReg?.release()
         activeJob?.cancel()
@@ -523,6 +531,15 @@ class YueAiChatActivity : Activity() {
             attachPageEnabled = !attachPageEnabled
             updateModeChips()
         }
+        compareTabsChip = buildPillChip {
+            inputEt.setText("So s\u00E1nh c\u00E1c tab \u0111ang m\u1EDF nh\u00E9 A Yue")
+            sendCurrentMessage()
+        }.apply {
+            text = getString(R.string.ai_compare_tabs_chip)
+            visibility = View.GONE
+            setTextColor(palette.textPrimary)
+            background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 14f, palette.isDark)
+        }
         searchChip = buildPillChip {
             val next = !YueAiKeyStore.isSearchGroundingEnabled(this)
             YueAiKeyStore.setSearchGroundingEnabled(this, next)
@@ -538,6 +555,7 @@ class YueAiChatActivity : Activity() {
         stripRow.addView(translateScreenChip)
         stripRow.addView(screenshotChip)
         stripRow.addView(attachPageChip)
+        stripRow.addView(compareTabsChip)
         stripRow.addView(searchChip)
         stripRow.addView(assistantsChip)
         stripScroll.addView(stripRow)
@@ -1063,13 +1081,13 @@ class YueAiChatActivity : Activity() {
         } else if (autoVoice) {
             lastInputWasVoice = true
             sheetCard.postDelayed({
-                if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening) {
+                if (inFront && !isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening) {
                     onMicClicked()
                 }
             }, OPEN_MS)
         } else if (!deferAutoVoiceForLocPerm && YueAiKeyStore.isContinuousVoice(this) && speechInput.hasMicPermission()) {
             sheetCard.postDelayed({
-                if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening && activeJob == null && inputEt.text.isNullOrBlank()) {
+                if (inFront && !isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening && activeJob == null && inputEt.text.isNullOrBlank()) {
                     speechInput.start(REQ_VOICE_FALLBACK)
                 }
             }, OPEN_MS)
@@ -1140,7 +1158,7 @@ class YueAiChatActivity : Activity() {
                     deferAutoVoiceForLocPerm = false
                     if (YueAiKeyStore.isContinuousVoice(this) && speechInput.hasMicPermission() && messages.isEmpty()) {
                         sheetCard.postDelayed({
-                            if (!isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening && activeJob == null && inputEt.text.isNullOrBlank()) {
+                            if (inFront && !isFinishing && !isDestroyed && !isDismissing && !speechInput.isListening && activeJob == null && inputEt.text.isNullOrBlank()) {
                                 speechInput.start(REQ_VOICE_FALLBACK)
                             }
                         }, 300L)
@@ -1264,8 +1282,7 @@ class YueAiChatActivity : Activity() {
                         actionUrl = uriStr
                     )
                 )
-                cleanUpdateOnFailure(replyText)
-                repo.appendMessage(currentSessionId, "assistant", replyText)
+                saveAssistantTurn(currentSessionId, replyText)
                 if (lastTurnSpoke || YueAiKeyStore.isAlwaysSpeakTextReplies(this@YueAiChatActivity)) {
                     voiceEngine.speakMessage(replyText)
                 }
@@ -1335,6 +1352,8 @@ class YueAiChatActivity : Activity() {
         messages.clear()
         pendingCards.clear()
         streamingBubbleTv = null
+        thinkingView?.stop()
+        thinkingView = null
         streamingBubbleBox = null
         streamingWrapper = null
         renderMessages()
@@ -1350,6 +1369,8 @@ class YueAiChatActivity : Activity() {
         pendingCards.clear()
         messages = repo.getMessages(sessionId).toMutableList()
         streamingBubbleTv = null
+        thinkingView?.stop()
+        thinkingView = null
         streamingBubbleBox = null
         streamingWrapper = null
         renderMessages()
@@ -1416,7 +1437,8 @@ class YueAiChatActivity : Activity() {
         val deviceInfo = YueDeviceAssistants.formatSummaryForPrompt(this)
         val memories = repo.listMemories()
         val matchedSkills = repo.matchSkills(effectivePrompt)
-        val skillIndex = if (matchedSkills.isEmpty()) repo.skillIndexBlock() else ""
+        val skillIndex = repo.skillIndexBlock()
+        lastSuggestedSkillTopic = repo.recordPromptPatternAndSuggestSkill(effectivePrompt, matchedSkills.isNotEmpty())
         val turnSessionId = currentSessionId
         val wxPromptLine = (lastWeatherBrief ?: YueWeatherHelper.getCachedBrief(this))?.promptLine().orEmpty()
         val systemPrompt = YueAiEcosystemKnowledge.buildSystemPrompt(
@@ -1433,8 +1455,12 @@ class YueAiChatActivity : Activity() {
         if (speakStream) voiceEngine.startStreamingSession()
 
         updateSendButton(true)
-        statusLineTv.text = getString(R.string.ai_thinking)
-        statusLineTv.visibility = View.VISIBLE
+        if (thinkingView == null) {
+            statusLineTv.text = getString(R.string.ai_thinking)
+            statusLineTv.visibility = View.VISIBLE
+        } else {
+            statusLineTv.visibility = View.GONE
+        }
         val replyBuf = StringBuilder()
         var lastUiTick = 0L
         lastUsedModel = ""
@@ -1448,9 +1474,8 @@ class YueAiChatActivity : Activity() {
                 if (readAloudRe.matches(effectivePrompt) && ctxPageForRead != null && ctxPageForRead.excerpt.isNotBlank()) {
                     val label = ctxPageForRead.title.ifBlank { ctxPageForRead.url }
                     val reply = getString(R.string.ai_reading_page_prefix, label)
-                    cleanUpdateOnFailure(reply)
-                    repo.appendMessage(currentSessionId, "assistant", reply)
-                    pendingCards.add(AgentActionCard("browser", label, "Trình đọc trang A Yue", actionUrl = ctxPageForRead.url))
+                    pendingCards.add(AgentActionCard("browser", label, "Tr\u00ECnh \u0111\u1ECDc trang A Yue", actionUrl = ctxPageForRead.url))
+                    saveAssistantTurn(currentSessionId, reply)
                     voiceEngine.speakMessage(ctxPageForRead.excerpt.take(2800))
                     statusLineTv.visibility = View.GONE
                     finalizeStreamingBubble(reply, "")
@@ -1463,9 +1488,8 @@ class YueAiChatActivity : Activity() {
                     YueLocalActionRouter.tryHandle(this@YueAiChatActivity, effectivePrompt, pageUrlForTools, pageTitleForTools)
                 }
                 if (local is YueLocalActionRouter.RouteResult.Handled) {
-                    cleanUpdateOnFailure(local.replyText)
-                    repo.appendMessage(currentSessionId, "assistant", local.replyText)
                     pendingCards.addAll(local.allCards())
+                    saveAssistantTurn(currentSessionId, local.replyText)
                     if (speakStream && !local.suppressTts) {
                         voiceEngine.feedStreamingDelta(local.replyText)
                         voiceEngine.finishStreamingSession()
@@ -1481,6 +1505,7 @@ class YueAiChatActivity : Activity() {
                 }
             }
             var suppressTtsThisTurn = false
+            var ttsSentIdx = 0
             try {
                 val finalReply = YueAiClient.streamAgentChat(
                     ctx = this@YueAiChatActivity,
@@ -1491,15 +1516,29 @@ class YueAiChatActivity : Activity() {
                     enableTools = true,
                     currentSessionId = turnSessionId,
                     storedSummary = repo.storedSummary(turnSessionId),
+                    extraToolGroups = YueAgentTools.toolGroupsForSkills(matchedSkills),
                     callbacks = YueAiClient.StreamCallbacks(
                         onDelta = { delta ->
                             replyBuf.append(delta)
-                            if (speakStream && !suppressTtsThisTurn) voiceEngine.feedStreamingDelta(delta)
+                            val speakable = YueMarkdownRenderer.streamingSafeSpeechText(replyBuf.toString())
+                            if (speakStream && !suppressTtsThisTurn && inFront && speakable.length > ttsSentIdx) {
+                                voiceEngine.feedStreamingDelta(speakable.substring(ttsSentIdx))
+                                ttsSentIdx = speakable.length
+                            }
                             val now = System.currentTimeMillis()
                             if (now - lastUiTick >= 45L) {
                                 lastUiTick = now
+                                val preview = YueMarkdownRenderer.hideWidgetCodeForStream(replyBuf.toString())
                                 runOnUiThread {
-                                    streamingBubbleTv?.text = replyBuf.toString()
+                                    val trimmed = preview.trim()
+                                    if (trimmed.isNotEmpty() && trimmed != "\u2026") {
+                                        thinkingView?.let {
+                                            it.stop()
+                                            it.visibility = View.GONE
+                                        }
+                                        streamingBubbleTv?.visibility = View.VISIBLE
+                                        streamingBubbleTv?.text = preview
+                                    }
                                     scrollToBottom()
                                 }
                             }
@@ -1512,8 +1551,14 @@ class YueAiChatActivity : Activity() {
                                 if (status.isBlank()) {
                                     if (!speechInput.isListening) statusLineTv.visibility = View.GONE
                                 } else {
-                                    statusLineTv.text = status
-                                    statusLineTv.visibility = View.VISIBLE
+                                    val think = thinkingView
+                                    if (think != null && think.visibility == View.VISIBLE) {
+                                        think.setStatus(status)
+                                        statusLineTv.visibility = View.GONE
+                                    } else {
+                                        statusLineTv.text = status
+                                        statusLineTv.visibility = View.VISIBLE
+                                    }
                                 }
                             }
                         },
@@ -1529,10 +1574,13 @@ class YueAiChatActivity : Activity() {
                     )
                 )
                 val cleanFinal = finalReply.ifBlank { replyBuf.toString() }
-                if (messages.isNotEmpty() && messages.last().role == "assistant") {
-                    messages[messages.lastIndex] = messages.last().copy(content = cleanFinal)
+                ensureFallbackContextCards(effectivePrompt)
+                saveAssistantTurn(turnSessionId, cleanFinal)
+                val finalSpeakable = YueMarkdownRenderer.streamingSafeSpeechText("$cleanFinal ")
+                if (speakStream && !suppressTtsThisTurn && inFront && finalSpeakable.length > ttsSentIdx) {
+                    voiceEngine.feedStreamingDelta(finalSpeakable.substring(ttsSentIdx))
+                    ttsSentIdx = finalSpeakable.length
                 }
-                repo.appendMessage(turnSessionId, "assistant", cleanFinal)
                 if (speakStream && !suppressTtsThisTurn) voiceEngine.finishStreamingSession()
                 statusLineTv.visibility = View.GONE
                 finalizeStreamingBubble(cleanFinal, lastUsedModel)
@@ -1579,6 +1627,63 @@ class YueAiChatActivity : Activity() {
         thisJob.start()
     }
 
+    private fun saveAssistantTurn(sessionId: Long, text: String) {
+        val serialized = AgentActionCard.toJsonArray(pendingCards)
+        val msgId = repo.appendMessage(sessionId, "assistant", text, cardsJson = serialized)
+        if (messages.isNotEmpty() && messages.last().role == "assistant") {
+            messages[messages.lastIndex] = messages.last().copy(id = msgId, content = text, cardsJson = serialized)
+        }
+    }
+
+    private fun handleWidgetQuickAction(action: String) {
+        if (action == "__REFRESH_WEATHER__") {
+            YueToast.show(this, getString(R.string.ai_weather_relocating))
+            uiScope.launch(Dispatchers.IO) {
+                val fresh = YueWeatherHelper.refreshIfStale(this@YueAiChatActivity, true)
+                runOnUiThread {
+                    if (fresh != null) {
+                        lastWeatherBrief = fresh
+                        YueToast.show(this@YueAiChatActivity, "${fresh.city}: ${fresh.tempC}\u00B0C \u2022 ${fresh.conditionText(true)}")
+                    }
+                }
+            }
+            return
+        }
+        inputEt.setText(action)
+        sendCurrentMessage()
+    }
+
+    private fun ensureFallbackContextCards(prompt: String) {
+        if (pendingCards.size >= 4) return
+        val lunarCue = Regex("(?i)(âm\\s*lịch|am\\s*lich|lịch\\s*âm|lich\\s*am|tiết\\s*khí|tiet\\s*khi|giờ\\s*hoàng\\s*đạo|gio\\s*hoang\\s*dao)")
+        val otherDayCue = Regex("(?i)(\\d{1,2}[/-]\\d{1,2}|rằm|ram|mùng|mung|giỗ|gio|tết|tet|ngày\\s*mai|ngay\\s*mai|hôm\\s*qua|hom\\s*qua|tuần\\s*sau|tuan\\s*sau|tháng|thang|năm\\s*sau|nam\\s*sau)")
+        if (pendingCards.none { it.kind == "lunar" } && lunarCue.containsMatchIn(prompt) && !otherDayCue.containsMatchIn(prompt)) {
+            val cal = java.util.Calendar.getInstance()
+            val d = java.text.SimpleDateFormat("EEEE, dd/MM/yyyy", java.util.Locale("vi")).format(cal.time)
+            val lunar = vn.tp.yue.ai.YueLunar.describe(
+                cal.get(java.util.Calendar.DAY_OF_MONTH),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.YEAR)
+            )
+            pendingCards.add(AgentActionCard("lunar", lunar.optString("lunar"), d, metaJson = lunar.toString()))
+        }
+        val wxCue = Regex("(?i)(thời\\s*tiết|thoi\\s*tiet|nhiệt\\s*độ|nhiet\\s*do|mưa\\s*không|mua\\s*khong|nắng\\s*không|nang\\s*khong)")
+        val localCue = Regex("(?i)(hôm\\s*nay|hom\\s*nay|bây\\s*giờ|bay\\s*gio|hiện\\s*tại|hien\\s*tai|ở\\s*đây|o\\s*day|chỗ|cho)")
+        val brief = lastWeatherBrief ?: YueWeatherHelper.getCachedBrief(this)
+        if (pendingCards.size < 4 && pendingCards.none { it.kind == "weather" } && brief != null && wxCue.containsMatchIn(prompt) && localCue.containsMatchIn(prompt)) {
+            val cond = brief.conditionText(true)
+            val src = if (brief.usedDeviceLocation) "GPS/Thiết bị" else "Ước lượng IP"
+            pendingCards.add(
+                AgentActionCard(
+                    kind = "weather",
+                    title = brief.city.ifBlank { "Khu vực hiện tại" },
+                    subtitle = "${brief.tempC}\u00B0C \u2022 $cond \u2022 $src",
+                    metaJson = YueAgentTools.weatherCardMeta(brief, cond, src, null)
+                )
+            )
+        }
+    }
+
     private fun buildOfflineGracefulReply(query: String, reason: String): String {
         val ctxPage = availablePageContext
         val wantsSummary = Regex("(?i)(tóm tắt|tom tat|summarize|ý chính|y chinh|đọc|doc)").containsMatchIn(query)
@@ -1617,6 +1722,8 @@ class YueAiChatActivity : Activity() {
 
     private fun renderEmptyStateCard() {
         companionHintTv?.removeCallbacks(companionTicker)
+        thinkingView?.stop()
+        thinkingView = null
         companionHintTv = null
         emptyStateBox.removeAllViews()
         if (messages.isNotEmpty()) {
@@ -1903,6 +2010,8 @@ class YueAiChatActivity : Activity() {
         messagesCol.removeAllViews()
         speakerBtns.clear()
         streamingBubbleTv = null
+        thinkingView?.stop()
+        thinkingView = null
         streamingBubbleBox = null
         streamingWrapper = null
 
@@ -1938,11 +2047,14 @@ class YueAiChatActivity : Activity() {
             val maxBubbleW = (resources.displayMetrics.widthPixels * 0.84f).toInt()
             if (!isUser && m.content.isNotBlank()) {
                 val mdBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                YueMarkdownRenderer.renderInto(this, mdBox, m.content, palette, maxBubbleW)
-                bubble.addView(mdBox)
-                if (idx == messages.lastIndex) {
-                    for (c in pendingCards) bubble.addView(YueAiActionCardView.build(this, c, palette))
+                YueMarkdownRenderer.renderInto(this, mdBox, m.content, palette, maxBubbleW) { updatedMd ->
+                    messages[idx] = messages[idx].copy(content = updatedMd)
+                    uiScope.launch(Dispatchers.IO) { repo.updateMessageContent(m.id, updatedMd) }
                 }
+                bubble.addView(mdBox)
+                val rowCards = AgentActionCard.fromJsonArray(m.cardsJson)
+                    .ifEmpty { if (idx == messages.lastIndex) pendingCards else emptyList() }
+                for (c in rowCards) bubble.addView(YueAiActionCardView.build(this, c, palette, ::handleWidgetQuickAction))
             } else {
                 val msgTv = TextView(this).apply {
                     text = m.content
@@ -1953,6 +2065,10 @@ class YueAiChatActivity : Activity() {
                 }
                 bubble.addView(msgTv)
                 if (!isUser && idx == messages.lastIndex && m.content.isEmpty()) {
+                    val tvThink = YueLunarThinkingView(this, palette)
+                    bubble.addView(tvThink, 0)
+                    msgTv.visibility = View.GONE
+                    thinkingView = tvThink
                     streamingBubbleTv = msgTv
                     streamingBubbleBox = bubble
                     streamingWrapper = wrapper
@@ -1962,7 +2078,10 @@ class YueAiChatActivity : Activity() {
 
             if (!isUser && m.content.isNotBlank()) {
                 wrapper.addView(buildAssistantActionsRow(m.content, if (idx == messages.lastIndex) lastUsedModel else ""))
-                if (idx == messages.lastIndex) wrapper.addView(buildFollowUpRow())
+                if (idx == messages.lastIndex) {
+                    val rowCards = AgentActionCard.fromJsonArray(m.cardsJson).ifEmpty { pendingCards }
+                    wrapper.addView(buildFollowUpRow(m, rowCards))
+                }
             }
             messagesCol.addView(wrapper)
         }
@@ -1977,36 +2096,86 @@ class YueAiChatActivity : Activity() {
             return
         }
         val maxBubbleW = (resources.displayMetrics.widthPixels * 0.84f).toInt()
+        thinkingView?.stop()
+        thinkingView = null
         box.removeAllViews()
+        val lastIdx = messages.lastIndex
+        val lastMsg = messages.getOrNull(lastIdx)
         val mdBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        YueMarkdownRenderer.renderInto(this, mdBox, finalText, palette, maxBubbleW)
+        YueMarkdownRenderer.renderInto(this, mdBox, finalText, palette, maxBubbleW) { updatedMd ->
+            if (lastMsg != null && lastIdx in messages.indices) {
+                messages[lastIdx] = messages[lastIdx].copy(content = updatedMd)
+                uiScope.launch(Dispatchers.IO) { repo.updateMessageContent(lastMsg.id, updatedMd) }
+            }
+        }
         box.addView(mdBox)
         for (c in pendingCards) {
-            box.addView(YueAiActionCardView.build(this, c, palette))
+            box.addView(YueAiActionCardView.build(this, c, palette, ::handleWidgetQuickAction))
         }
         if (pendingCards.any { it.kind == "reminder" || it.kind == "watch" }) askNotificationsOnce()
         if (finalText.isNotBlank()) {
             wrap.addView(buildAssistantActionsRow(finalText, modelName))
-            wrap.addView(buildFollowUpRow())
+            wrap.addView(buildFollowUpRow(lastMsg, pendingCards))
         }
         streamingBubbleTv = null
+        thinkingView?.stop()
+        thinkingView = null
         streamingBubbleBox = null
         streamingWrapper = null
         scrollToBottom()
     }
 
-    private fun buildFollowUpRow(): LinearLayout {
+    private fun buildFollowUpRow(msg: AiMessage? = null, cards: List<AgentActionCard> = emptyList()): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(4f), dp(6f), 0, 0)
+            setPadding(dp(4f), dp(6f), dp(4f), 0)
         }
-        val followUps = listOf(
-            getString(R.string.ai_followup_more),
-            getString(R.string.ai_followup_shorter)
-        )
-        for (q in followUps) {
+        val leadKind = cards.firstOrNull()?.kind.orEmpty()
+        val txt = msg?.content.orEmpty()
+        val followUps = ArrayList<Pair<String, String>>(4)
+        when {
+            leadKind == "weather" -> {
+                followUps.add("D\u1EF1 b\u00E1o 7 ng\u00E0y" to "D\u1EF1 b\u00E1o th\u1EDDi ti\u1EBFt 7 ng\u00E0y t\u1EDBi")
+                followUps.add("C\u1EA7n mang \u00E1o m\u01B0a kh\u00F4ng?" to "H\u00F4m nay ra ngo\u00E0i c\u00F3 c\u1EA7n mang \u00E1o m\u01B0a kh\u00F4ng?")
+            }
+            leadKind == "lunar" -> {
+                followUps.add("\u00C2m l\u1ECBch ng\u00E0y mai" to "\u00C2m l\u1ECBch ng\u00E0y mai")
+                followUps.add("Gi\u1EDD ho\u00E0ng \u0111\u1EA1o tu\u1EA7n n\u00E0y" to "Xem ng\u00E0y t\u1ED1t v\u00E0 gi\u1EDD ho\u00E0ng \u0111\u1EA1o tu\u1EA7n n\u00E0y")
+            }
+            leadKind == "tuvi" -> {
+                followUps.add("Quan L\u1ED9c & T\u00E0i B\u1EA1ch" to "Lu\u1EADn chi ti\u1EBFt cung Quan L\u1ED9c v\u00E0 T\u00E0i B\u1EA1ch")
+                followUps.add("T\u00ECnh duy\u00EAn & Gia \u0111\u1EA1o" to "Lu\u1EADn cung Phu Th\u00EA v\u00E0 Ph\u00FAc \u0110\u1EE9c trong l\u00E1 s\u1ED1 tr\u00EAn")
+            }
+            leadKind == "music" -> {
+                followUps.add("Qua b\u00E0i ti\u1EBFp" to "Qua b\u00E0i ti\u1EBFp tr\u00EAn Nh\u1EA1c Qu\u00E1n")
+                followUps.add("H\u1EB9n gi\u1EDD t\u1EAFt nh\u1EA1c 30p" to "H\u1EB9n gi\u1EDD t\u1EAFt nh\u1EA1c sau 30 ph\u00FAt")
+            }
+            txt.contains("\"type\":\"quote\"") || txt.contains("\"style\":\"copy\"") -> {
+                followUps.add("Vi\u1EBFt ng\u1EAFn h\u01A1n" to "Vi\u1EBFt ng\u1EAFn g\u1ECDn v\u00E0 t\u1EF1 nhi\u00EAn h\u01A1n")
+                followUps.add("Trang tr\u1ECDng h\u01A1n" to "Ch\u1EC9nh l\u1EA1i gi\u1ECDng v\u0103n trang tr\u1ECDng h\u01A1n")
+            }
+            txt.contains("\"type\":\"timeline\"") -> {
+                followUps.add("T\u1EA1o checklist chu\u1EA9n b\u1ECB" to "T\u1EA1o checklist nh\u1EEFng th\u1EE9 c\u1EA7n chu\u1EA9n b\u1ECB")
+                followUps.add("\u01AF\u1EDBc t\u00EDnh chi ph\u00ED" to "\u01AF\u1EDBc t\u00EDnh chi ph\u00ED chi ti\u1EBFt")
+            }
+            leadKind == "web" || leadKind == "browser" -> {
+                followUps.add("T\u00F3m t\u1EAFt ng\u1EAFn g\u1ECDn" to "T\u00F3m t\u1EAFt th\u00E0nh 4 \u00FD ch\u00EDnh ng\u1EAFn g\u1ECDn")
+                followUps.add("L\u1EADp b\u1EA3ng so s\u00E1nh" to "L\u1EADp b\u1EA3ng so s\u00E1nh chi ti\u1EBFt")
+            }
+            else -> {
+                val m = getString(R.string.ai_followup_more)
+                val s = getString(R.string.ai_followup_shorter)
+                followUps.add(m to m)
+                followUps.add(s to s)
+            }
+        }
+        val skillTopic = lastSuggestedSkillTopic
+        if (!skillTopic.isNullOrBlank()) {
+            followUps.add("L\u01B0u k\u1EF9 n\u0103ng ri\u00EAng" to "L\u01B0u quy tr\u00ECnh n\u00E0y th\u00E0nh k\u1EF9 n\u0103ng ri\u00EAng gi\u00FAp anh: $skillTopic")
+        }
+        for ((label, promptText) in followUps) {
             row.addView(TextView(this).apply {
-                text = q
+                text = label
                 setTextColor(palette.accent)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
@@ -2015,12 +2184,16 @@ class YueAiChatActivity : Activity() {
                     marginEnd = dp(6f)
                 }
                 setOnClickListener {
-                    inputEt.setText(q)
+                    if (label == "L\u01B0u k\u1EF9 n\u0103ng ri\u00EAng") lastSuggestedSkillTopic = null
+                    inputEt.setText(promptText)
                     sendCurrentMessage()
                 }
             })
         }
-        return row
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
     }
 
     private fun buildAssistantActionsRow(content: String, modelName: String): LinearLayout {
@@ -2038,7 +2211,7 @@ class YueAiChatActivity : Activity() {
             if (isSpeaking) YueIcons.STOP else YueIcons.VOLUME,
             getString(if (isSpeaking) R.string.ai_stop_speak else R.string.ai_speak)
         ) {
-            if (isSpeaking) voiceEngine.stopSpeaking() else voiceEngine.speakMessage(content)
+            if (isSpeaking) voiceEngine.stopSpeaking() else voiceEngine.speakMessage(YueMarkdownRenderer.stripWidgetsForSpeech(content))
         }
         speakerBtns.add(speakBtn)
         actions.addView(speakBtn)
@@ -2082,6 +2255,13 @@ class YueAiChatActivity : Activity() {
         searchChip.visibility = View.VISIBLE
         searchChip.text = getString(R.string.ai_search_web)
         styleChip(searchChip, YueAiKeyStore.isSearchGroundingEnabled(this))
+
+        uiScope.launch(Dispatchers.IO) {
+            val openCount = YueAgentTools.countOpenHttpTabs(this@YueAiChatActivity)
+            runOnUiThread {
+                compareTabsChip.visibility = if (openCount >= 2) View.VISIBLE else View.GONE
+            }
+        }
     }
 
     private fun updateMicVisual(listening: Boolean) {

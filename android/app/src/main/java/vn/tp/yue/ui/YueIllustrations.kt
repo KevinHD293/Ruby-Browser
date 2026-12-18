@@ -542,6 +542,33 @@ object YueIllustrations {
         return android.graphics.drawable.RippleDrawable(rippleColor, gd, mask)
     }
 
+    /** Subtle frosted-tint gradient card with hairline border, optionally wrapped in ripple. */
+    fun tintedCardBackground(
+        ctx: Context,
+        tintColor: Int,
+        palette: YueTheme.Palette,
+        radiusDp: Float = 18f,
+        ripple: Boolean = true
+    ): Drawable {
+        val base = palette.pillBg
+        val startTint = YueTheme.withAlpha(tintColor, if (palette.isDark) 40 else 24)
+        val endTint = YueTheme.withAlpha(base, if (palette.isDark) 240 else 248)
+        val gd = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            intArrayOf(blendOver(base, startTint), endTint)
+        ).apply {
+            cornerRadius = YueTheme.dpF(ctx, radiusDp)
+            setStroke(
+                YueTheme.dp(ctx, 1f).coerceAtLeast(1),
+                YueTheme.withAlpha(tintColor, if (palette.isDark) 82 else 54)
+            )
+        }
+        if (!ripple) return gd
+        val mask = YueTheme.rounded(Color.WHITE, radiusDp, ctx)
+        val rippleColor = android.content.res.ColorStateList.valueOf(if (palette.isDark) 0x22FFFFFF else 0x14000000)
+        return android.graphics.drawable.RippleDrawable(rippleColor, gd, mask)
+    }
+
     /**
      * Pure hardware-accelerated vector weather illustration (sun, lunar crescent + stars,
      * layered clouds, mist, rain streaks, snow, and thunderstorm bolt — 0 KB bitmap bloat).

@@ -184,6 +184,7 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 content TEXT NOT NULL,
                 attached_url TEXT NOT NULL DEFAULT '',
                 attached_title TEXT NOT NULL DEFAULT '',
+                cards_json TEXT NOT NULL DEFAULT '',
                 created_ms INTEGER NOT NULL
             )
             """.trimIndent()
@@ -223,7 +224,9 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 text TEXT NOT NULL,
                 due_ms INTEGER NOT NULL,
                 created_ms INTEGER NOT NULL,
-                done INTEGER NOT NULL DEFAULT 0
+                done INTEGER NOT NULL DEFAULT 0,
+                repeat_rule TEXT NOT NULL DEFAULT '',
+                ai_prompt TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
@@ -392,6 +395,25 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
             if ("enabled" !in cols) db.execSQL("ALTER TABLE ai_skills ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
             createAgentTables(db)
         }
+        if (oldVersion < 15) {
+            val msgCols = db.rawQuery("PRAGMA table_info(ai_messages)", null).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            }
+            if (msgCols.isNotEmpty() && "cards_json" !in msgCols) {
+                db.execSQL("ALTER TABLE ai_messages ADD COLUMN cards_json TEXT NOT NULL DEFAULT ''")
+            }
+            val remCols = db.rawQuery("PRAGMA table_info(ai_reminders)", null).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            }
+            if (remCols.isNotEmpty()) {
+                if ("repeat_rule" !in remCols) {
+                    db.execSQL("ALTER TABLE ai_reminders ADD COLUMN repeat_rule TEXT NOT NULL DEFAULT ''")
+                }
+                if ("ai_prompt" !in remCols) {
+                    db.execSQL("ALTER TABLE ai_reminders ADD COLUMN ai_prompt TEXT NOT NULL DEFAULT ''")
+                }
+            }
+        }
     }
 
     private fun seedDefaultShortcuts(db: SQLiteDatabase) {
@@ -448,7 +470,7 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "yue_browser.db"
-        private const val DB_VERSION = 14
+        private const val DB_VERSION = 15
 
         private val YUE_HOTFIX = "Yue Hotfix" to "${YueHub.BASE_URL}/shields/hotfix.txt"
 

@@ -204,7 +204,7 @@ class YueAiClientTest {
             Reply(200, if (none) gem("Kết luận") else gemCall("recall_past_chats", """{"keyword":"x${requests.size}"}"""))
         }
         assertEquals("Kết luận", ask("tra giúp anh"))
-        assertEquals(5, requests.size)
+        assertEquals(7, requests.size)
     }
 
     @Test fun slowStrongModelIsSkippedThenRested() {

@@ -1,5 +1,35 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.6`
+
+Bản nâng cấp toàn diện cho **Trợ lý A Yue** từ trí tuệ suy luận, kho kỹ năng, giao diện hiển thị Rich Widget cho tới giọng nói diễn cảm — vẫn giữ **~6.5 MB siêu nhẹ**, zero telemetry và tối ưu không hao token.
+
+- **Trí tuệ A Yue chuẩn Hermes & Văn phong 3-trong-1 Tịch Phong Thiên Sơn:**
+  - Nâng cấp vòng lặp suy luận `Reason -> Plan -> Act -> Observe -> Recover`: tự chia nhỏ tác vụ nhiều bước, tự sửa lỗi công cụ theo `recovery_hint`, mở khóa nhóm công cụ thông minh theo kỹ năng khớp ngữ cảnh, và tích hợp văn phong Tịch Phong Thiên Sơn (*thanh nhã, ấm áp, trực diện, không máy móc*).
+  - Bổ sung bộ nhớ thụ động **0 token** (`extractAndSavePassiveMemories` tự ghi nhận tên gọi/sở thích tự nhiên), tự gợi ý cố định quy trình lặp lại thành kỹ năng riêng (**0 token**), cùng hiệu ứng suy luận **Mặt Trăng Lơ Lửng** (`YueLunarThinkingView`) chuyển động nhịp nhàng theo từng trạng thái suy nghĩ/tìm kiếm/thực thi.
+  - Đồng bộ bộ **22 kỹ năng ký số** trên Yue Hub (`revision: 8`), tự làm mới cache kỹ năng & manifest ngay lập tức mỗi khi cài bản cập nhật mới (gỡ sạch 2 link blog cũ đã ngưng và đồng bộ link trang chủ `yue.tichphongthienson.info.vn`).
+- **Widget Studio v2 — 4 nhóm thẻ Tier-1 Pro & 12 dạng Widget động (`yue-widget`):**
+  - **Thẻ Tier-1 trực tiếp từ Tool (nền chuyển sắc Kính mờ × Cổ Phong):**
+    - *Thời tiết Pro:* 3 ô chỉ số riêng (*Cảm giác / Độ ẩm / Mưa*) + dải dự báo 4 ngày kèm icon thời tiết vector mini và thanh dải nhiệt độ min–max.
+    - *Lịch Âm & Ngày Lành Pro:* Bố cục tờ lịch Á Đông (số ngày Âm lớn, Can Chi, Nạp Âm Ngũ Hành, Trực, Tiết Khí, pill Hoàng Đạo/Hắc Đạo, lưới chip Giờ Hoàng Đạo) + thẻ Top ngày đẹp 1 chạm nút **Nhắc**.
+    - *Tử Vi Đẩu Số Pro:* Bảng 4 cột **Tứ Trụ**, hộp **Cung Mệnh / Cung Thân + Chính Tinh**, 4 pill trạng thái **Hạn năm**, và nút **Xem đủ 12 Cung** mở popup bảng lá số đầy đủ.
+    - *Nhạc Quán / Nhắc việc / Theo dõi trang:* Nền chuyển sắc & icon badge màu riêng từng loại.
+  - **12 dạng Widget nội dung động & Markdown Pro:** Đánh bóng `metrics` (trend pill xanh/đỏ), `timeline`, `checklist` (thanh tiến độ `x/y` + lưu DB ngay khi tick), `compare`, `bars` (bảng 6 màu), `quote` (*Tịch Phong* / *Mẫu soạn sẵn*); bổ sung 6 dạng mới `steps` (hướng dẫn từng bước), `alert` (`info|tip|warn|danger`), `vocab` (từ vựng/phiên âm/ví dụ song ngữ), `profile` (thông số nhanh), `recipe` (công thức + nguyên liệu 2 cột) và biểu đồ vòng tròn `donut` vẽ bằng Canvas thuần.
+  - **Lưu thẻ bền vững (DB v15):** Toàn bộ thẻ thời tiết, lịch âm, tử vi, ảnh chụp màn hình và trạng thái tick checklist được lưu nguyên vẹn vào lịch sử chat.
+- **Nâng cấp 3 Nấc Đa năng & Lõi tính trên máy (0 Token):**
+  - **Đọc & So sánh đa Tab (`get_open_tabs` / `compare_open_tabs`):** Hỏi hoặc so sánh nhanh các trang đang mở trong trình duyệt.
+  - **Bản tin đầu ngày 0 token (`YueDailyBrief`):** Tự tổng hợp Thời tiết + Âm lịch + Nhắc việc + Theo dõi trang, song ngữ EN/VI.
+  - **Nhắc việc lặp lại:** Hỗ trợ lịch lặp *Hàng ngày / Hàng tuần / Hàng tháng* + lịch AI tự động (giới hạn an toàn tối đa 3 lịch Fast-tier); bấm *Xong* vẫn giữ kỳ kế tiếp.
+  - **Xem Ngày Lành & Tử Vi Đẩu Số Mức 2 tính trực tiếp trên máy:** Mở rộng `YueLunar` (Nạp Âm 60 Hoa Giáp, 12 Trực, Hoàng Đạo/Hắc Đạo, Tam Nương/Nguyệt Kỵ/Lục Xung tuổi, `findGoodDays`) và bổ sung `YueTuVi` an đủ **14 Chính Tinh vào 12 Cung**, Tứ Trụ, Bản Mệnh, Ngũ Hành Cục và Hạn năm (*Thái Tuế, Tam Tai, Kim Lâu, Hoang Ốc*) cục bộ 100%.
+- **Expressive Voice Studio — Giọng đọc diễn cảm & Lồng tiếng AI:**
+  - **Miễn phí (0 token):** Chọn giọng đọc Google/Android TTS trên máy hoặc Edge Neural (`Hoài My` / `Nam Minh`); **5 sắc thái giọng điệu & nhấn nhá** (*Tịch Phong dịu ấm, Tự nhiên, Tươi vui, Kể chuyện lồng tiếng, Nhanh gọn*) tự biến điệu theo dấu câu (`?`, `!`, `...`); tinh chỉnh tốc độ/cao độ kèm nút **Nghe thử giọng ngay**.
+  - **Giọng AI lồng tiếng Gemini (`gemini-2.5-flash-preview-tts`):** Dùng chung pool API key Gemini sẵn có, **7 chất giọng diễn viên** (`Aoede`, `Kore`, `Leda`, `Zephyr`, `Puck`, `Charon`, `Fenrir`), hỗ trợ chỉ đạo lồng tiếng tùy chỉnh, tự động hạ về Edge / Cloud / Giọng máy khi mất mạng hoặc hết lượt.
+- **Tối ưu nhận mic tiếng Việt & Bản quyền:**
+  - Cải thiện độ nhạy ngắt mic và tốc độ chốt câu tiếng Việt mượt mà hơn.
+  - Áp dụng chính thức giấy phép **GNU GPL-3.0** kèm Chính sách Thương hiệu riêng (`TRADEMARK.md`).
+
+---
+
 ## `v1.1.5`
 
 Nâng cấp **Dịch màn hình phủ trực tiếp & Dịch cuộn nhiều trang** theo phong cách Google Lens / YOYO mà vẫn giữ an toàn tuyệt đối cho app ngân hàng, cùng loạt tối ưu lớn cho **giọng nói tiếng Việt** và **máy nội địa (Honor / CN ROM)**.

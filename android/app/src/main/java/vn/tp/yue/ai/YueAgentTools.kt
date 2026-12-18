@@ -123,6 +123,20 @@ object YueAgentTools {
             required = listOf("action")
         ),
         ToolSpec(
+            group = ToolGroup.BROWSER_DATA,
+            name = "get_open_tabs",
+            description = "List currently open HTTP/HTTPS web tabs in Yue Browser (title, url, active).",
+            paramsJson = """{}""",
+            required = emptyList()
+        ),
+        ToolSpec(
+            group = ToolGroup.BROWSER_DATA,
+            name = "compare_open_tabs",
+            description = "Read and extract key passages (<=950 chars/tab) from up to 4 open HTTP/HTTPS browser tabs to compare products, prices, or articles.",
+            paramsJson = """{"question":{"type":"string","description":"Focus criteria or comparison question"},"max_tabs":{"type":"integer","description":"Max tabs to read (2-4, default 4)"}}""",
+            required = emptyList()
+        ),
+        ToolSpec(
             group = ToolGroup.DEVICE,
             name = "set_timer",
             description = "Open the Clock app to set a countdown timer.",
@@ -139,8 +153,8 @@ object YueAgentTools {
         ToolSpec(
             group = ToolGroup.DEVICE,
             name = "reminder",
-            description = "A Yue's own reminders, shown as a notification at a date and time: action add (text + at or in_minutes), list, or cancel (id from list). Resolve relative dates ('chiều mai', 'thứ 7 này') from the current time in the prompt; if the time is unclear, ask instead of guessing.",
-            paramsJson = """{"action":{"type":"string","description":"add, list or cancel"},"text":{"type":"string","description":"What to remind, in the user's words"},"at":{"type":"string","description":"Local time YYYY-MM-DD HH:mm"},"in_minutes":{"type":"integer","description":"Alternative to at: minutes from now"},"id":{"type":"integer","description":"Reminder id for cancel"}}""",
+            description = "A Yue's own reminders/routines, shown as a notification at a date and time: action add (text + at or in_minutes, optional repeat once|daily|weekly|monthly, optional ai_prompt for scheduled web/news/price check), list, or cancel (id from list). Resolve relative dates from current time.",
+            paramsJson = """{"action":{"type":"string","description":"add, list or cancel"},"text":{"type":"string","description":"What to remind, in the user's words"},"at":{"type":"string","description":"Local time YYYY-MM-DD HH:mm"},"in_minutes":{"type":"integer","description":"Alternative to at: minutes from now"},"repeat":{"type":"string","description":"once (default), daily, weekly, monthly"},"ai_prompt":{"type":"string","description":"Optional concise lookup prompt when scheduled routine fires"},"id":{"type":"integer","description":"Reminder id for cancel"}}""",
             required = listOf("action")
         ),
         ToolSpec(
@@ -167,9 +181,16 @@ object YueAgentTools {
         ToolSpec(
             group = ToolGroup.CORE,
             name = "lunar_calendar",
-            description = "Exact Vietnamese lunar calendar computed on the phone: solar <-> lunar date, can chi of year/month/day, solar term (tiết khí) and auspicious hours (giờ hoàng đạo). Use it for every lunar date, rằm, mùng 1, Tết, giỗ, can chi or giờ hoàng đạo question; never compute these yourself. Omit date for today.",
-            paramsJson = """{"date":{"type":"string","description":"YYYY-MM-DD or DD/MM/YYYY; omit for today"},"calendar":{"type":"string","description":"solar (default) if date is a solar date, lunar if it is a lunar date to convert"},"leap":{"type":"boolean","description":"With calendar lunar: the date is in the leap month"}}""",
+            description = "Exact Vietnamese lunar calendar & Xem Ngay Lanh computed on the phone: mode 'day' (default: solar<->lunar, can chi, nap am, truc, hoang dao, solar term, auspicious hours) or mode 'find_good_days' (scans next 7-30 days and ranks top 5 auspicious dates by purpose & birth_year). Use it for every lunar date, good day, rằm, mùng 1, Tết, giỗ question.",
+            paramsJson = """{"mode":{"type":"string","description":"day (default) or find_good_days"},"date":{"type":"string","description":"YYYY-MM-DD or DD/MM/YYYY; omit for today"},"calendar":{"type":"string","description":"solar (default) or lunar"},"leap":{"type":"boolean","description":"With calendar lunar: leap month"},"days":{"type":"integer","description":"For find_good_days: days ahead (7-30, default 14)"},"purpose":{"type":"string","description":"For find_good_days: khai truong, cuoi hoi, dong tho, xuat hanh, nhap trach"},"birth_year":{"type":"integer","description":"Optional birth year e.g. 1995 to check xung tuoi"}}""",
             required = emptyList()
+        ),
+        ToolSpec(
+            group = ToolGroup.CORE,
+            name = "tu_vi_chart",
+            description = "Compute exact Eastern Tu Vi Dau So chart (14 Chinh Tinh across 12 Cung), Tu Tru (Year/Month/Day/Hour Can Chi), Ban Menh Nap Am, Ngu Hanh Cuc, and annual Han Nam (Tam Tai, Kim Lau, Hoang Oc, Thai Tue) locally on the phone.",
+            paramsJson = """{"date":{"type":"string","description":"Birth date YYYY-MM-DD or DD/MM/YYYY"},"calendar":{"type":"string","description":"solar (default) or lunar"},"leap":{"type":"boolean","description":"Birth month is lunar leap month"},"hour":{"type":"integer","description":"Birth hour 0-23 (default 12)"},"gender":{"type":"string","description":"nam or nu"},"view_year":{"type":"integer","description":"Target year for annual fortune check (omit for current year)"}}""",
+            required = listOf("date")
         ),
         ToolSpec(
             group = ToolGroup.DEVICE,
@@ -222,8 +243,8 @@ object YueAgentTools {
         )
     )
 
-    private val BROWSER_RE = Regex("(?i)(?<![\\p{L}])(lịch sử|lich su|dấu trang|dau trang|lưu trang|luu trang|bookmarks?|history|đã xem|da xem|hôm qua|hom qua|tab|ẩn danh|an danh|incognito|chặn quảng cáo|chan quang cao|shields|theo dõi|theo doi|watch|chương mới|chuong moi|giảm giá|giam gia|còn hàng|con hang|khiên|mở trang|mo trang|mở web|mo web|vào trang|vao trang|trang web|website|link)(?![\\p{L}])")
-    private val DEVICE_RE = Regex("(?i)(?<![\\p{L}])(mở|mo|open|bật|bat|tắt|tat|hẹn giờ|hen gio|đồng hồ|dong ho|timer|alarm|báo thức|bao thuc|nhắc|lời nhắc|loi nhac|nhắc việc|remind|reminders?|đánh thức|gọi|goi|call|nhắn|sms|nhờ|trợ lý|tro ly|yoyo|bixby|siri|google assistant|chatgpt|wifi|wi-fi|bluetooth|pin|âm lượng|am luong|màn hình|man hinh|độ sáng|do sang|cài đặt|cai dat|camera|máy ảnh|may anh|chụp|chup|bản đồ|ban do|chỉ đường|chi duong|đường đi|đường đến|duong den|maps|lịch hẹn|lich hen|tạo lịch|tao lich|đặt lịch|dat lich|thêm lịch|lịch họp|email|mail|4g|5g|hotspot|gps|định vị|dinh vi|ứng dụng|ung dung|app)(?![\\p{L}])")
+    private val BROWSER_RE = Regex("(?i)(?<![\\p{L}])(lịch sử|lich su|dấu trang|dau trang|lưu trang|luu trang|bookmarks?|history|đã xem|da xem|hôm qua|hom qua|tab|các tab|cac tab|tab đang mở|tab dang mo|so sánh tab|so sanh tab|nhiều tab|nhieu tab|open tabs|ẩn danh|an danh|incognito|chặn quảng cáo|chan quang cao|shields|theo dõi|theo doi|watch|chương mới|chuong moi|giảm giá|giam gia|còn hàng|con hang|khiên|mở trang|mo trang|mở web|mo web|vào trang|vao trang|trang web|website|link)(?![\\p{L}])")
+    private val DEVICE_RE = Regex("(?i)(?<![\\p{L}])(mở|mo|open|bật|bat|tắt|tat|hẹn giờ|hen gio|đồng hồ|dong ho|timer|alarm|báo thức|bao thuc|nhắc|lời nhắc|loi nhac|nhắc việc|remind|reminders?|đánh thức|gọi|goi|call|nhắn|sms|nhờ|trợ lý|tro ly|yoyo|bixby|siri|google assistant|chatgpt|wifi|wi-fi|bluetooth|pin|âm lượng|am luong|màn hình|man hinh|độ sáng|do sang|cài đặt|cai dat|camera|máy ảnh|may anh|chụp|chup|bản đồ|ban do|chỉ đường|chi duong|đường đi|đường đến|duong den|maps|lịch hẹn|lich hen|tạo lịch|tao lich|đặt lịch|dat lich|thêm lịch|lịch họp|email|mail|4g|5g|hotspot|gps|định vị|dinh vi|ứng dụng|ung dung|app|thông báo|thong bao|tiết kiệm pin|tiet kiem pin|chạy nền|chay nen|chụp màn hình|chup man hinh|dịch màn hình|dich man hinh)(?![\\p{L}])")
     private val NHAC_QUAN_RE = Regex("(?i)(?<![\\p{L}])(nhạc|nhac|playlist|bài hát|bai hat|ca khúc|ca khuc|ca sĩ|nghe|phát|phat|eq|equalizer|bass|dolby|bit-perfect|tri âm|tri am|chiếu âm|chieu am|chiếu ảnh|chieu anh|tọa thiền|toa thien|tiết khí|tiet khi|vạn thanh lưu|van thanh luu|tàng thư|tang thu|cổ cầm|sáo trúc|lặp lại|repeat|bảng xếp hạng|bang xep hang|gieo quẻ|gieo que|youtube|mv|cổ phong|co phong|tua|thả tim|tha tim|yêu thích|yeu thich|hàng đợi|hang doi|queue|thư giãn|thu gian|đi ngủ|di ngu|ngủ ngon|ngu ngon|music|songs?|play)(?![\\p{L}])")
 
     private const val WEB_CACHE_TTL_MS = 15 * 60 * 1000L
@@ -250,6 +271,28 @@ object YueAgentTools {
         if (DEVICE_RE.containsMatchIn(prompt)) groups.add(ToolGroup.DEVICE)
         if (NHAC_QUAN_RE.containsMatchIn(prompt)) groups.add(ToolGroup.NHAC_QUAN)
         return groups
+    }
+
+    private val SKILL_DEVICE_IDS = setOf(
+        "honor_notifications", "honor_china_rom", "honor_battery_heat",
+        "device_troubleshooter_pro", "daily_planner_assistant", "reminder_keeper",
+        "hermes_workflow_orchestrator", "yoyo_screen_translator"
+    )
+    private val SKILL_BROWSER_IDS = setOf(
+        "page_watcher", "story_companion", "smart_shopping",
+        "hermes_workflow_orchestrator", "hermes_self_learner",
+        "tich_phong_ecosystem", "yue_browser_expert"
+    )
+
+    fun toolGroupsForSkills(skills: List<YueAiRepository.AiSkill>): Set<ToolGroup> {
+        if (skills.isEmpty()) return emptySet()
+        val out = linkedSetOf<ToolGroup>()
+        for (sk in skills) {
+            if (sk.name in SKILL_DEVICE_IDS) out.add(ToolGroup.DEVICE)
+            if (sk.name in SKILL_BROWSER_IDS) out.add(ToolGroup.BROWSER_DATA)
+            if (sk.name == "tich_phong_ecosystem") out.add(ToolGroup.NHAC_QUAN)
+        }
+        return out
     }
 
     private val REMEMBER_RE = Regex("(?i)(?<![\\p{L}])(nhớ|ghi nhớ|remember)\\s+(giúp|giùm|dùm|hộ|cho|là|rằng|that)(?![\\p{L}])")
@@ -303,21 +346,25 @@ object YueAgentTools {
         return arr
     }
 
+    private fun parseYmd(raw: String): Triple<Int, Int, Int>? {
+        val t = raw.trim()
+        if (t.isEmpty()) {
+            val c = java.util.Calendar.getInstance()
+            return Triple(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH))
+        }
+        val iso = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(t)
+        val dmy = Regex("^(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4})").find(t)
+        return when {
+            iso != null -> Triple(iso.groupValues[1].toInt(), iso.groupValues[2].toInt(), iso.groupValues[3].toInt())
+            dmy != null -> Triple(dmy.groupValues[3].toInt(), dmy.groupValues[2].toInt(), dmy.groupValues[1].toInt())
+            else -> null
+        }
+    }
+
     /** Compact Hermes-style XML tool instructions for Gemma 4 / models without native JSON tool calling. */
     internal fun lunarCalendar(args: JSONObject): ToolExecResult {
-        val raw = args.optString("date").trim()
-        val ymd: Triple<Int, Int, Int> = if (raw.isEmpty()) {
-            val c = java.util.Calendar.getInstance()
-            Triple(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH))
-        } else {
-            val iso = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(raw)
-            val dmy = Regex("^(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4})").find(raw)
-            when {
-                iso != null -> Triple(iso.groupValues[1].toInt(), iso.groupValues[2].toInt(), iso.groupValues[3].toInt())
-                dmy != null -> Triple(dmy.groupValues[3].toInt(), dmy.groupValues[2].toInt(), dmy.groupValues[1].toInt())
-                else -> return ToolExecResult(JSONObject().put("ok", false).put("error", "Date must be YYYY-MM-DD or DD/MM/YYYY"))
-            }
-        }
+        val ymd = parseYmd(args.optString("date"))
+            ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Date must be YYYY-MM-DD or DD/MM/YYYY"))
         val (y, m, d) = ymd
         if (y !in 1800..2199 || m !in 1..12 || d !in 1..31) {
             return ToolExecResult(JSONObject().put("ok", false).put("error", "Date out of range (years 1800-2199)"))
@@ -328,13 +375,60 @@ object YueAgentTools {
             YueLunar.lunarToSolar(d, m, y, args.optBoolean("leap", false))
                 ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "That lunar date does not exist (check the leap month or day 30)"))
         } else {
+            if (YueLunar.jdToDate(YueLunar.jdFromDate(d, m, y)) != Triple(d, m, y)) {
+                return ToolExecResult(JSONObject().put("ok", false).put("error", "Invalid solar date"))
+            }
             Triple(d, m, y)
         }
-        if (!lunarInput && YueLunar.jdToDate(YueLunar.jdFromDate(d, m, y)) != Triple(d, m, y)) {
-            return ToolExecResult(JSONObject().put("ok", false).put("error", "Invalid solar date"))
+        if (args.optString("mode").trim().equals("find_good_days", ignoreCase = true)) {
+            val purpose = args.optString("purpose").trim()
+            val birthYear = args.optInt("birth_year", 0)
+            val days = YueLunar.findGoodDays(solar.first, solar.second, solar.third, args.optInt("days", 14), purpose, birthYear)
+            val first = days.optJSONObject(0)
+            val payload = JSONObject().put("ok", true).put("mode", "find_good_days").put("purpose", purpose).put("good_days", days)
+            val card = first?.let {
+                AgentActionCard("lunar", "Ng\u00E0y t\u1ED1t: ${it.optString("lunar")}", "${it.optString("weekday")}, ${it.optString("solar")}", metaJson = payload.toString())
+            }
+            return ToolExecResult(payload, card)
         }
         val out = YueLunar.describe(solar.first, solar.second, solar.third).put("ok", true)
-        return ToolExecResult(out)
+        return ToolExecResult(
+            out,
+            AgentActionCard(
+                kind = "lunar",
+                title = out.optString("lunar"),
+                subtitle = "${out.optString("weekday")}, ${out.optString("solar")}",
+                metaJson = out.toString()
+            )
+        )
+    }
+
+    internal fun tuViChart(args: JSONObject): ToolExecResult {
+        val ymd = parseYmd(args.optString("date"))
+            ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Birth date must be YYYY-MM-DD or DD/MM/YYYY"))
+        val (y, m, d) = ymd
+        if (y !in 1900..2100 || m !in 1..12 || d !in 1..31) {
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "Birth date out of range (1900-2100)"))
+        }
+        val calRaw = args.optString("calendar").trim().lowercase(Locale.ROOT)
+        val isLunar = calRaw.startsWith("lunar") || calRaw.startsWith("am")
+        val viewYear = args.optInt("view_year", 0).let { if (it in 1900..2100) it else java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
+        val chart = YueTuVi.buildChart(
+            dd = d, mm = m, yy = y, isLunar = isLunar, leap = args.optBoolean("leap", false),
+            hour = args.optInt("hour", 12), gender = args.optString("gender").trim(), viewYear = viewYear
+        )
+        if (!chart.optBoolean("ok", false)) return ToolExecResult(chart)
+        val starsArr = chart.optJSONArray("menh_stars")
+        val starsText = if (starsArr != null && starsArr.length() > 0) {
+            (0 until starsArr.length()).joinToString(", ") { starsArr.optString(it) }
+        } else "V\u00F4 ch\u00EDnh di\u1EC7u"
+        val card = AgentActionCard(
+            kind = "tuvi",
+            title = "${chart.optString("ban_menh")} \u2022 ${chart.optString("cuc")}",
+            subtitle = "M\u1EC7nh ${chart.optString("menh_chi")}: $starsText",
+            metaJson = chart.toString()
+        )
+        return ToolExecResult(chart, card)
     }
 
     fun xmlToolInstructions(groups: Set<ToolGroup>): String {
@@ -352,13 +446,16 @@ object YueAgentTools {
         "search_history" -> if (isVi) "Đang tìm trong lịch sử Yue..." else "Searching Yue history..."
         "search_bookmarks" -> if (isVi) "Đang tìm trong dấu trang..." else "Searching bookmarks..."
         "browser_control" -> if (isVi) "Đang điều khiển trình duyệt Yue..." else "Controlling Yue Browser..."
+        "get_open_tabs" -> if (isVi) "Đang xem các tab đang mở..." else "Checking open tabs..."
+        "compare_open_tabs" -> if (isVi) "Đang đọc và đối chiếu các tab đang mở..." else "Reading & comparing open tabs..."
         "research" -> if (isVi) "Đang đọc và đối chiếu nhiều nguồn..." else "Reading several sources..."
         "fetch_page_text" -> if (isVi) "Đang đọc nội dung trang web..." else "Reading web page..."
         "open_in_yue" -> if (isVi) "Đang mở trên trình duyệt Yue..." else "Opening in Yue Browser..."
         "set_timer" -> if (isVi) "Đang mở hẹn giờ..." else "Opening timer..."
         "set_alarm" -> if (isVi) "Đang mở báo thức..." else "Opening alarm..."
         "reminder" -> if (isVi) "Đang sắp xếp lời nhắc..." else "Setting up reminders..."
-        "lunar_calendar" -> if (isVi) "Đang xem lịch âm..." else "Checking the lunar calendar..."
+        "lunar_calendar" -> if (isVi) "Đang xem lịch âm & ngày lành..." else "Checking lunar calendar..."
+        "tu_vi_chart" -> if (isVi) "Đang an lá số Tử Vi & Tứ Trụ..." else "Computing Tu Vi chart..."
         "watch_page" -> if (isVi) "Đang đặt theo dõi trang..." else "Setting up page watch..."
         "open_app" -> if (isVi) "Đang mở ứng dụng..." else "Opening app..."
         "device_action" -> if (isVi) "Đang mở thiết lập thiết bị..." else "Opening device action..."
@@ -399,6 +496,8 @@ object YueAgentTools {
                 limit = args.optInt("limit", 5).coerceIn(1, 10)
             )
             "browser_control" -> executeBrowserControl(ctx, args.optString("action"), args.optString("url"))
+            "get_open_tabs" -> getOpenTabs(ctx)
+            "compare_open_tabs" -> compareOpenTabs(ctx, args.optString("question").ifBlank { userText }, args.optInt("max_tabs", 4))
             "fetch_page_text" -> fetchPageText(ctx, args.optString("url"), args.optString("question"))
             "research" -> research(ctx, args.optString("question"), args.optString("alt_query"))
             "open_in_yue" -> openInYue(ctx, args.optString("url_or_query"))
@@ -406,6 +505,7 @@ object YueAgentTools {
             "set_alarm" -> setAlarm(ctx, args.optInt("hour", 7), args.optInt("minute", 0), args.optString("label"))
             "reminder" -> YueAgentScheduling.reminder(ctx, args)
             "lunar_calendar" -> lunarCalendar(args)
+            "tu_vi_chart" -> tuViChart(args)
             "watch_page" -> YueAgentScheduling.watchPage(ctx, args)
             "open_app" -> openApp(ctx, args.optString("app_name"))
             "device_action" -> deviceAction(ctx, args.optString("action"), args.optString("target"))
@@ -709,6 +809,88 @@ object YueAgentTools {
         return queryDbList(ctx, table, orderCol, cleaned.ifBlank { query }, 5)
     }
 
+    internal data class OpenTabRow(val url: String, val title: String, val isActive: Boolean)
+
+    private fun readOpenHttpTabRows(ctx: Context, limit: Int = 12): List<OpenTabRow> {
+        val out = ArrayList<OpenTabRow>()
+        YueDbHelper(ctx).use { dbHelper ->
+            runCatching {
+                dbHelper.readableDatabase.rawQuery(
+                    "SELECT url, title, is_active FROM tabs WHERE url LIKE 'http%' ORDER BY is_active DESC, id DESC LIMIT ?",
+                    arrayOf(limit.toString())
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val u = c.getString(0).orEmpty().trim()
+                        if (u.startsWith("http://") || u.startsWith("https://")) {
+                            out.add(OpenTabRow(u, c.getString(1).orEmpty().trim(), c.getInt(2) == 1))
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    fun countOpenHttpTabs(ctx: Context): Int = readOpenHttpTabRows(ctx, 12).size
+
+    internal fun getOpenTabs(ctx: Context): ToolExecResult {
+        val rows = readOpenHttpTabRows(ctx, 12)
+        val arr = JSONArray()
+        for (r in rows) {
+            arr.put(JSONObject().put("title", r.title).put("url", r.url).put("active", r.isActive))
+        }
+        return ToolExecResult(JSONObject().put("ok", true).put("count", arr.length()).put("tabs", arr))
+    }
+
+    private fun compareOpenTabs(ctx: Context, question: String, maxTabs: Int): ToolExecResult {
+        val cap = maxTabs.coerceIn(2, 4)
+        val rows = readOpenHttpTabRows(ctx, cap)
+        if (rows.isEmpty()) {
+            return ToolExecResult(
+                JSONObject()
+                    .put("ok", false)
+                    .put("error", "No open web tabs found")
+                    .put("recovery_hint", "Ask the user to open pages or use web_search / research instead.")
+            )
+        }
+        val pool = Executors.newFixedThreadPool(minOf(3, rows.size))
+        val pages = try {
+            YueReaderClient(ctx).use { reader ->
+                val jobs = rows.map { r ->
+                    pool.submit(Callable {
+                        if (YueNative.nativeIsLoopbackOrPrivate(r.url)) null
+                        else readPage(r.url, reader, 12_000L)
+                    })
+                }
+                jobs.map { j -> runCatching { j.get(12_500L, TimeUnit.MILLISECONDS) }.getOrNull() }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+        val q = question.trim()
+        val arr = JSONArray()
+        var okCount = 0
+        for ((i, r) in rows.withIndex()) {
+            val page = pages.getOrNull(i)
+            val o = JSONObject()
+                .put("title", page?.title?.ifBlank { r.title } ?: r.title)
+                .put("url", r.url)
+                .put("active", r.isActive)
+            if (page != null) {
+                okCount++
+                o.put("excerpt", YuePageText.select(page.text, q, 950))
+            } else {
+                o.put("unreadable", true)
+            }
+            arr.put(o)
+        }
+        val summary = rows.joinToString(" \u2022 ") { it.title.ifBlank { Uri.parse(it.url).host.orEmpty() } }
+        return ToolExecResult(
+            JSONObject().put("ok", true).put("count", rows.size).put("read", okCount).put("tabs", arr),
+            AgentActionCard("browser", "\u0110\u00E3 \u0111\u1ECDc $okCount/${rows.size} tab \u0111ang m\u1EDF", summary.take(90))
+        )
+    }
+
     /** Plain HTTP first (fast, cheap); the hidden reader only for pages that need JavaScript or refuse plain clients. */
     /** Page text the way A Yue reads it; for background page watching. */
     fun readPageText(url: String, reader: YueReaderClient, timeoutMs: Long): String? {
@@ -762,7 +944,12 @@ object YueAgentTools {
         val cacheKey = "page:$url|${question.lowercase(Locale.ROOT)}"
         getCachedWeb(cacheKey)?.let { return it }
         val page = YueReaderClient(ctx).use { readPage(url, it, 16_000L) }
-            ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Could not read this page"))
+            ?: return ToolExecResult(
+                JSONObject()
+                    .put("ok", false)
+                    .put("error", "Could not read this page")
+                    .put("recovery_hint", "Try web_search or open_in_yue with this URL instead.")
+            )
         val budget = if (YuePageText.isRoomy(ctx)) 9_000 else 2_200
         val host = runCatching { Uri.parse(page.url).host.orEmpty() }.getOrDefault("")
         val res = ToolExecResult(
@@ -897,7 +1084,12 @@ object YueAgentTools {
         return if (res is YueLocalActionRouter.RouteResult.Handled) {
             ToolExecResult(JSONObject().put("ok", true).put("message", res.replyText), res.card)
         } else {
-            ToolExecResult(JSONObject().put("ok", false).put("error", "App not found: $appName"))
+            ToolExecResult(
+                JSONObject()
+                    .put("ok", false)
+                    .put("error", "App not found: $appName")
+                    .put("recovery_hint", "Try common English/Vietnamese app name aliases or guide the user clearly.")
+            )
         }
     }
 
@@ -906,7 +1098,12 @@ object YueAgentTools {
         return if (res is YueLocalActionRouter.RouteResult.Handled) {
             ToolExecResult(JSONObject().put("ok", true).put("message", res.replyText), res.card)
         } else {
-            ToolExecResult(JSONObject().put("ok", false).put("error", "Unsupported or unavailable action: $action"))
+            ToolExecResult(
+                JSONObject()
+                    .put("ok", false)
+                    .put("error", "Unsupported or unavailable action: $action")
+                    .put("recovery_hint", "Fall back to open_settings or give clear 2-3 step instructions on Honor/Android.")
+            )
         }
     }
 
@@ -942,7 +1139,12 @@ object YueAgentTools {
             val l = it.label.lowercase(Locale.ROOT)
             val p = it.packageName.lowercase(Locale.ROOT)
             l.contains(targetNorm) || p.contains(targetNorm) || (targetNorm == "yoyo" && p.contains("magicvoice"))
-        } ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Assistant not found: $assistantName"))
+        } ?: return ToolExecResult(
+            JSONObject()
+                .put("ok", false)
+                .put("error", "Assistant not found: $assistantName")
+                .put("recovery_hint", "Handle the request directly with A Yue's own tools or inform the user cleanly.")
+        )
 
         val ok = YueDeviceAssistants.handoffToAssistant(ctx, match, query)
         return ToolExecResult(
@@ -1141,14 +1343,43 @@ object YueAgentTools {
         }
     }
 
+    internal fun weatherCardMeta(
+        w: YueWeatherHelper.WeatherBrief,
+        condition: String,
+        source: String,
+        daily: org.json.JSONArray?
+    ): String {
+        val meta = JSONObject()
+            .put("wmo", w.wmoCode)
+            .put("temp_c", w.tempC)
+            .put("feels_c", w.feelsC)
+            .put("humidity", w.humidity)
+            .put("min_c", w.minC)
+            .put("max_c", w.maxC)
+            .put("rain_pct", w.rainChancePct)
+            .put("condition", condition)
+            .put("source", source)
+        if (daily != null && daily.length() > 0) meta.put("daily", daily)
+        return meta.toString()
+    }
+
     private fun getPlaceWeather(place: String): ToolExecResult {
         val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
         val w = YueWeatherHelper.weatherForPlace(place)
             ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "Place not found or weather service unreachable: $place. Try the parent city name."))
+        val cond = w.conditionText(isVi)
         val payload = JSONObject().put("ok", true).put("place", w.city).put("temp_c", w.tempC).put("feels_c", w.feelsC)
-            .put("humidity", w.humidity).put("condition", w.conditionText(isVi))
-        YueWeatherHelper.dailyForecast(w.latitude, w.longitude, isVi)?.let { payload.put("daily", it) }
-        return ToolExecResult(payload, AgentActionCard("device", w.city, "${w.tempC}\u00B0C \u2022 ${w.conditionText(isVi)}"))
+            .put("humidity", w.humidity).put("condition", cond)
+        val daily = YueWeatherHelper.dailyForecast(w.latitude, w.longitude, isVi)?.also { payload.put("daily", it) }
+        return ToolExecResult(
+            payload,
+            AgentActionCard(
+                kind = "weather",
+                title = w.city,
+                subtitle = "${w.tempC}\u00B0C \u2022 $cond",
+                metaJson = weatherCardMeta(w, cond, "", daily)
+            )
+        )
     }
 
     private fun getCurrentLocationWeather(ctx: Context, forceRefresh: Boolean): ToolExecResult {
@@ -1172,8 +1403,10 @@ object YueAgentTools {
             .put("rain_chance_pct", brief?.rainChancePct ?: 0)
             .put("condition", brief?.conditionText(isVi).orEmpty())
             .put("summary", brief?.promptLine().orEmpty())
-        if (brief != null && !brief.latitude.isNaN()) {
-            YueWeatherHelper.dailyForecast(brief.latitude, brief.longitude, isVi)?.let { payload.put("daily", it) }
+        val daily = if (brief != null && !brief.latitude.isNaN()) {
+            YueWeatherHelper.dailyForecast(brief.latitude, brief.longitude, isVi)?.also { payload.put("daily", it) }
+        } else {
+            null
         }
 
         if (brief == null) {
@@ -1194,7 +1427,16 @@ object YueAgentTools {
             !svcEnabled -> if (isVi) "IP (GPS máy đang tắt)" else "IP (GPS OFF)"
             else -> if (isVi) "Ước lượng IP" else "IP estimate"
         }
-        val subtitle = "${brief.tempC}\u00B0C \u2022 ${brief.conditionText(isVi)} \u2022 $sourceTag"
-        return ToolExecResult(payload, AgentActionCard("device", locLabel, subtitle))
+        val cond = brief.conditionText(isVi)
+        val subtitle = "${brief.tempC}\u00B0C \u2022 $cond \u2022 $sourceTag"
+        return ToolExecResult(
+            payload,
+            AgentActionCard(
+                kind = "weather",
+                title = locLabel,
+                subtitle = subtitle,
+                metaJson = weatherCardMeta(brief, cond, sourceTag, daily)
+            )
+        )
     }
 }

@@ -31,6 +31,26 @@ object YueLunar {
         "101100110100", "001011001101", "010010110011"
     )
     private val THU = arrayOf("Chủ nhật", "Thứ hai", "Thứ ba", "Thứ tư", "Thứ năm", "Thứ sáu", "Thứ bảy")
+    private val NAP_AM = arrayOf(
+        "Hải Trung Kim" to "Kim", "Lư Trung Hỏa" to "Hỏa", "Đại Lâm Mộc" to "Mộc",
+        "Lộ Bàng Thổ" to "Thổ", "Kiếm Phong Kim" to "Kim", "Sơn Đầu Hỏa" to "Hỏa",
+        "Giản Hạ Thủy" to "Thủy", "Thành Đầu Thổ" to "Thổ", "Bạch Lạp Kim" to "Kim",
+        "Dương Liễu Mộc" to "Mộc", "Tuyền Trung Thủy" to "Thủy", "Ốc Thượng Thổ" to "Thổ",
+        "Tích Lịch Hỏa" to "Hỏa", "Tùng Bách Mộc" to "Mộc", "Trường Lưu Thủy" to "Thủy",
+        "Sa Trung Kim" to "Kim", "Sơn Hạ Hỏa" to "Hỏa", "Bình Địa Mộc" to "Mộc",
+        "Bích Thượng Thổ" to "Thổ", "Kim Bạch Kim" to "Kim", "Phú Đăng Hỏa" to "Hỏa",
+        "Thiên Hà Thủy" to "Thủy", "Đại Trạch Thổ" to "Thổ", "Thoa Xuyến Kim" to "Kim",
+        "Tang Đố Mộc" to "Mộc", "Đại Khê Thủy" to "Thủy", "Sa Trung Thổ" to "Thổ",
+        "Thiên Thượng Hỏa" to "Hỏa", "Thạch Lựu Mộc" to "Mộc", "Đại Hải Thủy" to "Thủy"
+    )
+    private val TRUC = arrayOf("Kiến", "Trừ", "Mãn", "Bình", "Định", "Chấp", "Phá", "Nguy", "Thành", "Thu", "Khai", "Bế")
+    private val HOANG_DAO_STARS = arrayOf(
+        "Thanh Long", "Minh Đường", "Thiên Hình", "Chu Tước", "Kim Quỹ", "Thiên Đức",
+        "Bạch Hổ", "Ngọc Đường", "Thiên Lao", "Huyền Vũ", "Tư Mệnh", "Câu Trần"
+    )
+    private val HOANG_DAO_GOOD = setOf(0, 1, 4, 5, 7, 10)
+    private val TAM_NUONG = setOf(3, 7, 13, 18, 22, 27)
+    private val NGUYET_KY = setOf(5, 14, 23)
 
     fun jdFromDate(dd: Int, mm: Int, yy: Int): Int {
         val a = (14 - mm) / 12
@@ -189,12 +209,47 @@ object YueLunar {
         return result
     }
 
-    fun yearCanChi(lunarYear: Int): String = CAN[(lunarYear + 6) % 10] + " " + CHI[(lunarYear + 8) % 12]
+    fun yearCanChiIdx(lunarYear: Int): Pair<Int, Int> = ((lunarYear + 6) % 10 + 10) % 10 to ((lunarYear + 8) % 12 + 12) % 12
+
+    fun monthCanChiIdx(lunarMonth: Int, lunarYear: Int): Pair<Int, Int> =
+        ((lunarYear * 12 + lunarMonth + 3) % 10 + 10) % 10 to ((lunarMonth + 1) % 12 + 12) % 12
+
+    fun dayCanChiIdx(jd: Int): Pair<Int, Int> = ((jd + 9) % 10 + 10) % 10 to ((jd + 1) % 12 + 12) % 12
+
+    fun canName(idx: Int): String = CAN[(idx % 10 + 10) % 10]
+
+    fun chiName(idx: Int): String = CHI[(idx % 12 + 12) % 12]
+
+    fun yearCanChi(lunarYear: Int): String = yearCanChiIdx(lunarYear).let { "${CAN[it.first]} ${CHI[it.second]}" }
 
     fun monthCanChi(lunarMonth: Int, lunarYear: Int): String =
-        CAN[(lunarYear * 12 + lunarMonth + 3) % 10] + " " + CHI[(lunarMonth + 1) % 12]
+        monthCanChiIdx(lunarMonth, lunarYear).let { "${CAN[it.first]} ${CHI[it.second]}" }
 
-    fun dayCanChi(jd: Int): String = CAN[(jd + 9) % 10] + " " + CHI[(jd + 1) % 12]
+    fun dayCanChi(jd: Int): String = dayCanChiIdx(jd).let { "${CAN[it.first]} ${CHI[it.second]}" }
+
+    fun napAm(canIdx: Int, chiIdx: Int): Pair<String, String> {
+        val c = (canIdx % 10 + 10) % 10
+        val z = (chiIdx % 12 + 12) % 12
+        val n = ((c * 6 - z * 5) % 60 + 60) % 60
+        return NAP_AM[n / 2]
+    }
+
+    fun trucOf(lunarMonth: Int, dayChi: Int): String {
+        val monthChi = (lunarMonth + 1) % 12
+        return TRUC[(dayChi - monthChi + 12) % 12]
+    }
+
+    fun hoangDaoInfo(lunarMonth: Int, dayChi: Int): Pair<Boolean, String> {
+        val startChi = ((lunarMonth - 1) % 6) * 2
+        val k = (dayChi - startChi + 12) % 12
+        return (k in HOANG_DAO_GOOD) to HOANG_DAO_STARS[k]
+    }
+
+    fun isBirthClash(dayChi: Int, birthYear: Int): Boolean {
+        if (birthYear !in 1900..2100) return false
+        val birthChi = yearCanChiIdx(birthYear).second
+        return (dayChi - birthChi + 12) % 12 == 6
+    }
 
     /** Solar term in effect on this day. */
     fun solarTerm(jd: Int): String {
@@ -235,6 +290,10 @@ object YueLunar {
         val jd = jdFromDate(dd, mm, yy)
         val l = solarToLunar(dd, mm, yy)
         val weekday = THU[(jd + 1) % 7]
+        val (dCan, dChi) = dayCanChiIdx(jd)
+        val (napName, napElem) = napAm(dCan, dChi)
+        val truc = trucOf(l.month, dChi)
+        val (isHd, hdStar) = hoangDaoInfo(l.month, dChi)
         return JSONObject()
             .put("solar", String.format("%02d/%02d/%04d", dd, mm, yy))
             .put("weekday", weekday)
@@ -245,8 +304,80 @@ object YueLunar {
             .put("lunar_year", l.year)
             .put("year_can_chi", yearCanChi(l.year))
             .put("month_can_chi", monthCanChi(l.month, l.year))
-            .put("day_can_chi", dayCanChi(jd))
+            .put("day_can_chi", "${CAN[dCan]} ${CHI[dChi]}")
+            .put("nap_am", napName)
+            .put("nap_am_element", napElem)
+            .put("truc", truc)
+            .put("hoang_dao", isHd)
+            .put("hoang_dao_star", hdStar)
+            .put("tam_nuong", l.day in TAM_NUONG)
+            .put("nguyet_ky", l.day in NGUYET_KY)
             .put("solar_term", solarTerm(jd))
             .put("auspicious_hours", JSONArray(auspiciousHours(jd)))
+    }
+
+    /** Scans the next [spanDays] (7..30) days and ranks the top 5 auspicious dates. */
+    fun findGoodDays(
+        startDd: Int,
+        startMm: Int,
+        startYy: Int,
+        spanDays: Int = 14,
+        purpose: String = "",
+        birthYear: Int = 0
+    ): JSONArray {
+        val startJd = jdFromDate(startDd, startMm, startYy)
+        val total = spanDays.coerceIn(7, 30)
+        val normPurpose = purpose.lowercase()
+        val goodTrucs = when {
+            normPurpose.contains("khai") || normPurpose.contains("mo") || normPurpose.contains("kinh") -> setOf("Khai", "Thành", "Mãn", "Định", "Kiến")
+            normPurpose.contains("cuoi") || normPurpose.contains("hoi") -> setOf("Thành", "Định", "Mãn", "Khai", "Bình")
+            normPurpose.contains("dong tho") || normPurpose.contains("xay") || normPurpose.contains("nhap") -> setOf("Thành", "Định", "Khai", "Trừ", "Bình")
+            normPurpose.contains("xuat") || normPurpose.contains("ky") -> setOf("Khai", "Thành", "Kiến", "Mãn", "Trừ")
+            else -> setOf("Khai", "Thành", "Mãn", "Định")
+        }
+        val badTrucs = setOf("Phá", "Nguy", "Bế")
+        data class Candidate(val score: Int, val obj: JSONObject)
+        val list = ArrayList<Candidate>(total)
+        for (i in 0 until total) {
+            val (dd, mm, yy) = jdToDate(startJd + i)
+            val info = describe(dd, mm, yy)
+            val dChi = dayCanChiIdx(startJd + i).second
+            val truc = info.optString("truc")
+            val isHd = info.optBoolean("hoang_dao", false)
+            val tamNuong = info.optBoolean("tam_nuong", false)
+            val nguyetKy = info.optBoolean("nguyet_ky", false)
+            val clash = isBirthClash(dChi, birthYear)
+            var score = 0
+            val notes = ArrayList<String>(4)
+            if (isHd) {
+                score += 3
+                notes.add("Hoàng đạo (${info.optString("hoang_dao_star")})")
+            } else {
+                notes.add("Hắc đạo (${info.optString("hoang_dao_star")})")
+            }
+            if (truc in goodTrucs) {
+                score += 2
+                notes.add("Trực $truc hợp việc")
+            } else if (truc in badTrucs) {
+                score -= 2
+                notes.add("Trực $truc nên thận trọng")
+            }
+            if (tamNuong) {
+                score -= 4
+                notes.add("Trùng Tam Nương")
+            }
+            if (nguyetKy) {
+                score -= 4
+                notes.add("Trùng Nguyệt Kỵ")
+            }
+            if (clash) {
+                score -= 4
+                notes.add("Xung tuổi $birthYear")
+            }
+            info.put("score", score).put("notes", notes.joinToString("; "))
+            list.add(Candidate(score, info))
+        }
+        val top = list.sortedByDescending { it.score }.take(5)
+        return JSONArray().apply { for (c in top) put(c.obj) }
     }
 }

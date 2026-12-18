@@ -82,6 +82,12 @@ object YueLocalActionRouter {
 
     private val TIME_RE = Regex("(?i)^(mấy giờ|may gio|bây giờ là mấy giờ|what time is it)\\??$")
     private val DATE_RE = Regex("(?i)^(hôm nay ngày mấy|hom nay ngay may|ngày mấy|what date is it|today's date)\\??$")
+    private val LUNAR_TODAY_RE = Regex(
+        "(?i)^(?:(?:xem|cho\\s+(?:anh|em|tôi|toi|mình|minh)\\s+xem|hỏi|hoi|tra|coi)\\s+)?(?:(?:hôm\\s+nay|hom\\s+nay|ngày\\s+hôm\\s+nay|ngay\\s+hom\\s+nay)\\s+)?(?:(?:là\\s+|la\\s+)?(?:ngày\\s+mấy|ngay\\s+may|mấy|may)\\s+)?(?:âm\\s+lịch|am\\s+lich|lịch\\s+âm|lich\\s+am|tiết\\s+khí|tiet\\s+khi|giờ\\s+hoàng\\s+đạo|gio\\s+hoang\\s+dao|ngày\\s+âm|ngay\\s+am|âm|am)(?:\\s+(?:hôm\\s+nay|hom\\s+nay|là\\s+ngày\\s+mấy|la\\s+ngay\\s+may|là\\s+mùng\\s+mấy|la\\s+mung\\s+may|ngày\\s+mấy|ngay\\s+may|là\\s+gì|la\\s+gi|thế\\s+nào|the\\s+nao|gì|gi|nào|nao))*\\s*\\??$"
+    )
+    private val LUNAR_TOMORROW_RE = Regex(
+        "(?i)^(?:(?:xem|tra|coi)\\s+)?(?:(?:ngày\\s+mai|ngay\\s+mai)\\s+(?:là\\s+|la\\s+)?(?:ngày\\s+mấy|ngay\\s+may\\s+)?(?:âm\\s+lịch|am\\s+lich|lịch\\s+âm|lich\\s+am|ngày\\s+âm|ngay\\s+am|âm|am)|(?:âm\\s+lịch|am\\s+lich|lịch\\s+âm|lich\\s+am)\\s+(?:ngày\\s+mai|ngay\\s+mai)(?:\\s+là\\s+ngày\\s+mấy)?)\\s*\\??$"
+    )
     private val BOOKMARKS_RE = Regex("(?i)^(?:mở|mo|xem|open)\\s+(?:dấu trang|dau trang|bookmarks?)\\s*$")
     private val HISTORY_RE = Regex("(?i)^(?:mở|mo|xem|open)\\s+(?:lịch sử|lich su|history)\\s*$")
     private val TIMER_RE = Regex("(?i)^(?:đặt\\s+)?hẹn\\s+giờ\\s+(\\d+)\\s*(giây|giay|phút|phut|giờ|gio|s|m|min|h)\\b.*")
@@ -117,6 +123,36 @@ object YueLocalActionRouter {
     private val BROWSER_TAB_RE = Regex("(?i)^(?:mở|mo|tạo|tao|open)\\s+(?:1\\s+|một\\s+)?tab\\s+(ẩn danh|an danh|riêng tư|rieng tu|incognito|mới|moi|new)(?:\\s+mới)?\\s*$")
     private val BROWSER_SHIELDS_RE = Regex("(?i)^(?:(bật|bat|tắt|tat|đổi|doi)\\s+(?:yue\\s+)?(?:chặn quảng cáo|chan quang cao|shields|khiên bảo vệ|khien bao ve))\\s*$")
 
+    private val QUESTION_CUE_RE = Regex(
+        "(?i)(\\?|(?<![\\p{L}])(tại sao|tai sao|vì sao|vi sao|có nên|co nen|có làm|co lam|có bị|co bi|có được|co duoc|như thế nào|nhu the nao|là gì|la gi|bao nhiêu|bao nhieu|nào tốt|nao tot|khác gì|khac gi|làm sao|lam sao|nên dùng|nen dung|app gì|app nao|ứng dụng gì|ung dung gi|why|how does|should i|what is)(?![\\p{L}]))"
+    )
+    private val APP_ALIASES = arrayOf(
+        "zalo|com.zing.zalo",
+        "facebook|com.facebook.katana",
+        "fb|com.facebook.katana,facebook",
+        "messenger|com.facebook.orca",
+        "mess|com.facebook.orca,messenger",
+        "youtube|com.google.android.youtube",
+        "yt|com.google.android.youtube,youtube",
+        "wechat|com.tencent.mm,weixin",
+        "alipay|com.eg.android.AlipayGphone",
+        "momo|com.mservice.momotransfer",
+        "vneid|com.vnid",
+        "chrome|com.android.chrome",
+        "cai dat|com.android.settings,settings",
+        "ban do|com.google.android.apps.maps,com.autonavi.minimap,maps,amap",
+        "dong ho|com.hihonor.deskclock,com.android.deskclock,clock",
+        "lich|com.hihonor.calendar,com.android.calendar,calendar",
+        "may anh|com.hihonor.camera,com.android.camera,camera",
+        "thu vien|com.hihonor.photos,com.android.gallery3d,gallery,photos",
+        "anh|com.hihonor.photos,com.google.android.apps.photos,gallery,photos",
+        "tin nhan|com.android.mms,com.google.android.apps.messaging,messages",
+        "nhac quan|vn.tp.nhacquan,nhac quan",
+        "shopee|com.shopee.vn",
+        "tiktok|com.ss.android.ugc.trill,com.ss.android.ugc.aweme,douyin",
+        "douyin|com.ss.android.ugc.aweme"
+    )
+
     private val COMPOUND_SPLIT_RE = Regex("(?i)(?:\\s*,\\s*(?:rồi|roi|sau đó|sau do|và|va|tiếp theo)?\\s*|\\s+(?:rồi|roi|sau đó|sau do)\\s+)")
 
     private fun looksLocalClause(clause: String): Boolean {
@@ -129,7 +165,7 @@ object YueLocalActionRouter {
             NQ_VAULT_RE.matches(c) || NQ_CHIEU_AM_RE.matches(c) || NQ_NAV_RE.matches(c) ||
             NQ_CTRL_RE.matches(c) || NQ_FAV_RE.matches(c) || NQ_SEEK_RE.matches(c) ||
             NQ_SLEEP_RE.matches(c) || NQ_QUEUE_RE.matches(c) || NQ_PLAY_RE.matches(c) ||
-            NQ_RITUAL_RE.matches(c) || YueNhacQuanCommand.parse(c) != null || OPEN_SETTING_PREFIX_RE.matches(c)
+            NQ_RITUAL_RE.matches(c) || YueNhacQuanCommand.parse(c) != null || (!QUESTION_CUE_RE.containsMatchIn(c) && OPEN_SETTING_PREFIX_RE.matches(c))
     }
 
     fun tryHandle(ctx: Context, rawInput: String, pageUrl: String = "", pageTitle: String = ""): RouteResult {
@@ -204,12 +240,27 @@ object YueLocalActionRouter {
     private fun tryHandleSingle(ctx: Context, input: String, pageUrl: String, pageTitle: String): RouteResult {
 
         if (TIME_RE.matches(input)) {
-            val t = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-            return RouteResult.Handled("Bây giờ là $t.")
+            val now = Date()
+            val t = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+            val d = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("vi")).format(now)
+            return RouteResult.Handled("Bây giờ là $t.", AgentActionCard("clock", t, d))
         }
-        if (DATE_RE.matches(input)) {
-            val d = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale.getDefault()).format(Date())
-            return RouteResult.Handled("Hôm nay là $d.")
+        if (DATE_RE.matches(input) || LUNAR_TODAY_RE.matches(input) || LUNAR_TOMORROW_RE.matches(input)) {
+            val isTomorrow = LUNAR_TOMORROW_RE.matches(input)
+            val cal = java.util.Calendar.getInstance().apply {
+                if (isTomorrow) add(java.util.Calendar.DAY_OF_MONTH, 1)
+            }
+            val prefix = if (isTomorrow) "Ngày mai" else "Hôm nay"
+            val d = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("vi")).format(cal.time)
+            val lunar = YueLunar.describe(
+                cal.get(java.util.Calendar.DAY_OF_MONTH),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.YEAR)
+            )
+            return RouteResult.Handled(
+                "$prefix là $d, tức ngày ${lunar.optString("lunar")} (ngày ${lunar.optString("day_can_chi")}, tiết ${lunar.optString("solar_term")}).",
+                AgentActionCard("lunar", lunar.optString("lunar"), d, metaJson = lunar.toString())
+            )
         }
 
         if (BOOKMARKS_RE.matches(input)) {
@@ -253,7 +304,9 @@ object YueLocalActionRouter {
 
         if (YueNative.ensureLoaded()) {
             val nativeRes = YueNative.nativeAiEvalMath(input)
-            if (nativeRes.isNotEmpty()) return RouteResult.Handled("Kết quả: $nativeRes")
+            if (nativeRes.isNotEmpty()) {
+                return RouteResult.Handled("Kết quả: $nativeRes", AgentActionCard("calc", nativeRes, input))
+            }
         }
 
         TIMER_RE.matchEntire(input)?.let { m ->
@@ -585,32 +638,35 @@ object YueLocalActionRouter {
             }
         }
 
-        OPEN_SETTING_PREFIX_RE.matchEntire(input)?.let { m ->
-            val normTarget = normalize(m.groupValues[1])
-            val settingMatch = findSystemSetting(normTarget)
-            if (settingMatch != null) {
-                return launchSystemSetting(ctx, settingMatch)
+        val isQuestion = QUESTION_CUE_RE.containsMatchIn(input)
+        if (!isQuestion) {
+            OPEN_SETTING_PREFIX_RE.matchEntire(input)?.let { m ->
+                val normTarget = normalize(m.groupValues[1])
+                val settingMatch = findSystemSetting(normTarget)
+                if (settingMatch != null) {
+                    return launchSystemSetting(ctx, settingMatch)
+                }
             }
-        }
 
-        OPEN_APP_RE.matchEntire(input)?.let { m ->
-            val targetRaw = m.groupValues[1].trim()
-            val targetNorm = normalize(targetRaw)
-            if (targetNorm == "yue" || targetNorm == "trinh duyet" || targetNorm == "trinh duyet yue") {
-                val intent = Intent(ctx, YueBrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ctx.startActivity(intent)
-                return RouteResult.Handled("Đã mở trình duyệt Yue.", AgentActionCard("app", "Yue Browser", "Trình duyệt web"))
-            }
-            val matched = findLauncherApp(ctx, targetNorm)
-            if (matched != null) {
-                val launch = ctx.packageManager.getLaunchIntentForPackage(matched.first)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    ctx.startActivity(launch)
-                    return RouteResult.Handled(
-                        "Đã mở ${matched.second}.",
-                        AgentActionCard("app", matched.second, matched.first, actionPackage = matched.first)
-                    )
+            OPEN_APP_RE.matchEntire(input)?.let { m ->
+                val targetRaw = m.groupValues[1].trim()
+                val targetNorm = normalize(targetRaw)
+                if (targetNorm == "yue" || targetNorm == "trinh duyet" || targetNorm == "trinh duyet yue") {
+                    val intent = Intent(ctx, YueBrowserActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(intent)
+                    return RouteResult.Handled("Đã mở trình duyệt Yue.", AgentActionCard("app", "Yue Browser", "Trình duyệt web"))
+                }
+                val matched = findLauncherApp(ctx, targetNorm)
+                if (matched != null) {
+                    val launch = ctx.packageManager.getLaunchIntentForPackage(matched.first)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        ctx.startActivity(launch)
+                        return RouteResult.Handled(
+                            "Đã mở ${matched.second}.",
+                            AgentActionCard("app", matched.second, matched.first, actionPackage = matched.first)
+                        )
+                    }
                 }
             }
         }
@@ -749,17 +805,25 @@ object YueLocalActionRouter {
             @Suppress("DEPRECATION")
             pm.queryIntentActivities(mainIntent, 0)
         }
+        val aliasKeys = APP_ALIASES.firstOrNull { it.startsWith("$targetNorm|") }?.substringAfter('|')?.split(',').orEmpty()
+        var bestAlias: Pair<String, String>? = null
         var bestContains: Pair<String, String>? = null
         for (ri in apps) {
             val pkg = ri.activityInfo?.packageName ?: continue
             val label = ri.loadLabel(pm).toString()
             val norm = normalize(label)
             if (norm == targetNorm) return pkg to label
+            if (bestAlias == null && aliasKeys.isNotEmpty()) {
+                val pkgLower = pkg.lowercase(Locale.ROOT)
+                if (aliasKeys.any { a -> pkgLower == a.lowercase(Locale.ROOT) || norm == a || (a.length >= 4 && norm.contains(a)) }) {
+                    bestAlias = pkg to label
+                }
+            }
             if (bestContains == null && targetNorm.length >= 3 && norm.contains(targetNorm)) {
                 bestContains = pkg to label
             }
         }
-        return bestContains
+        return bestAlias ?: bestContains
     }
 
     private fun normalize(s: String): String {

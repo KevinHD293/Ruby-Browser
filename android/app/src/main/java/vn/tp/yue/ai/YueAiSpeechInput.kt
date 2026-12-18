@@ -51,7 +51,7 @@ class YueAiSpeechInput(
     companion object {
         private const val TAG = "YueAiSpeechInput"
         private const val SAMPLE_RATE = 16000
-        private const val READY_WATCHDOG_MS = 450L
+        private const val READY_WATCHDOG_MS = 600L
         @Volatile
         private var preferDirectAudioRecord = false
     }
@@ -61,7 +61,6 @@ class YueAiSpeechInput(
     private val sessionGen = AtomicInteger(0)
     private var pendingStartTask: Runnable? = null
     private var readyWatchdogTask: Runnable? = null
-    private var partialSilenceTask: Runnable? = null
     private var endFinalizeTask: Runnable? = null
     private var hardTimeoutTask: Runnable? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -161,9 +160,7 @@ class YueAiSpeechInput(
                 override fun onEndOfSpeech() {
                     if (sid != sessionGen.get()) return
                     setListening(false)
-                    partialSilenceTask?.let { mainHandler.removeCallbacks(it) }
-                    partialSilenceTask = null
-                    scheduleEndFinalize(sid, 1600L, reportNoMatch = true)
+                    scheduleEndFinalize(sid, 1800L, reportNoMatch = true)
                 }
                 override fun onError(error: Int) {
                     if (sid != sessionGen.get()) return
@@ -218,7 +215,6 @@ class YueAiSpeechInput(
                         val norm = YueVietnameseAsrHelper.normalizeVietnameseTranscript(raw)
                         lastPartialText = norm
                         onPartialText(norm)
-                        resetPartialSilenceTimer(sid)
                     }
                 }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -257,19 +253,7 @@ class YueAiSpeechInput(
             finalizeFromPartialOrEmpty(sid, reportNoMatch = true)
         }
         hardTimeoutTask = task
-        mainHandler.postDelayed(task, 10_000L)
-    }
-
-    private fun resetPartialSilenceTimer(sid: Int) {
-        partialSilenceTask?.let { mainHandler.removeCallbacks(it) }
-        val task = Runnable {
-            partialSilenceTask = null
-            if (sid != sessionGen.get()) return@Runnable
-            runCatching { recognizer?.stopListening() }
-            scheduleEndFinalize(sid, 950L, reportNoMatch = false)
-        }
-        partialSilenceTask = task
-        mainHandler.postDelayed(task, 1150L)
+        mainHandler.postDelayed(task, 12_000L)
     }
 
     private fun scheduleEndFinalize(sid: Int, delayMs: Long, reportNoMatch: Boolean) {
@@ -352,7 +336,7 @@ class YueAiSpeechInput(
                 val byteBuf = ByteArray(frame.size * 2)
                 val startMs = System.currentTimeMillis()
                 var lastVoiceMs = startMs
-                var noiseFloor = 220.0
+                var noiseFloor = 260.0
                 var peakSpeechRms = 0.0
                 var chunkCount = 0
                 var voiceChunks = 0
@@ -371,14 +355,14 @@ class YueAiSpeechInput(
                     val rms = sqrt(sumSq / readCount)
                     chunkCount++
                     if (chunkCount <= 4 && !hadSpeech) {
-                        noiseFloor = (noiseFloor * 0.6 + rms * 0.4).coerceIn(120.0, 650.0)
+                        noiseFloor = (noiseFloor * 0.6 + rms * 0.4).coerceIn(180.0, 1200.0)
                     }
                     val rmsDb = (10.0 * log10((rms / 32768.0).coerceAtLeast(1e-5)) + 42.0).toFloat().coerceIn(-2f, 12f)
                     mainHandler.post { if (sid == sessionGen.get()) onRmsLevel(rmsDb) }
 
                     val now = System.currentTimeMillis()
-                    val startThresh = (noiseFloor * 1.75).coerceAtLeast(300.0)
-                    val holdThresh = maxOf(noiseFloor * 1.85, peakSpeechRms * 0.28, 300.0)
+                    val startThresh = (noiseFloor * 2.0).coerceAtLeast(420.0)
+                    val holdThresh = maxOf(noiseFloor * 2.0, peakSpeechRms * 0.30, 420.0)
                     val isSpeechFrame = rms > (if (hadSpeech) holdThresh else startThresh)
                     if (isSpeechFrame) {
                         if (rms > peakSpeechRms) peakSpeechRms = rms
@@ -390,10 +374,10 @@ class YueAiSpeechInput(
                         if (voiceChunks >= 2) hadSpeech = true
                         lastVoiceMs = now
                     } else if (!hadSpeech) {
-                        noiseFloor = (noiseFloor * 0.88 + rms * 0.12).coerceIn(120.0, 650.0)
+                        noiseFloor = (noiseFloor * 0.88 + rms * 0.12).coerceIn(180.0, 1200.0)
                     }
                     val elapsed = now - startMs
-                    if (hadSpeech && now - lastVoiceMs >= 650L && elapsed >= 700L) break
+                    if (hadSpeech && now - lastVoiceMs >= 700L && elapsed >= 800L) break
                     if (!hadSpeech && elapsed >= 4200L) break
                     if (elapsed >= 12000L) break
                 }
@@ -513,8 +497,6 @@ class YueAiSpeechInput(
         pendingStartTask?.let { mainHandler.removeCallbacks(it) }
         pendingStartTask = null
         cancelWatchdog()
-        partialSilenceTask?.let { mainHandler.removeCallbacks(it) }
-        partialSilenceTask = null
         endFinalizeTask?.let { mainHandler.removeCallbacks(it) }
         endFinalizeTask = null
         hardTimeoutTask?.let { mainHandler.removeCallbacks(it) }
@@ -566,14 +548,10 @@ class YueAiSpeechInput(
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             if (includePartial) {
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, activity.packageName)
-            }
-            if (Build.VERSION.SDK_INT >= 33 && langTag.startsWith("vi", ignoreCase = true)) {
-                putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, YueVietnameseAsrHelper.BIASING_STRINGS)
             }
         }
 

@@ -38,6 +38,13 @@ object YueAgentScheduling {
     private fun addReminder(ctx: Context, args: JSONObject): YueAgentTools.ToolExecResult {
         val text = args.optString("text").trim()
         if (text.isEmpty()) return fail("Missing text: ask the user what to remind")
+        val repeatRaw = args.optString("repeat").trim().lowercase(Locale.ROOT)
+        val aiPrompt = args.optString("ai_prompt").trim().take(200)
+        val repeatRule = when (repeatRaw) {
+            "daily", "weekly", "monthly" -> if (aiPrompt.isNotEmpty() && repeatRaw != "monthly") "ai_$repeatRaw" else repeatRaw
+            "", "once" -> if (aiPrompt.isNotEmpty()) "ai_daily" else ""
+            else -> ""
+        }
         val now = System.currentTimeMillis()
         val due = when {
             args.optInt("in_minutes", 0) > 0 -> now + args.optInt("in_minutes") * 60_000L
@@ -47,11 +54,12 @@ object YueAgentScheduling {
         }
         if (due < now - 60_000L) return fail("That time has already passed (now ${stamp(now)}); ask the user for a later time")
         if (due > now + MAX_AHEAD_MS) return fail("Too far ahead; reminders can be at most a year ahead")
-        val r = YueReminders.add(ctx, text, due.coerceAtLeast(now + 5_000L))
-            ?: return fail("Could not save: at most ${YueReminders.MAX_ACTIVE} upcoming reminders")
+        val r = YueReminders.add(ctx, text, due.coerceAtLeast(now + 5_000L), repeatRule, aiPrompt)
+            ?: return fail("Could not save: reached limit (max ${YueReminders.MAX_ACTIVE} reminders or ${YueReminders.MAX_AI_ROUTINES} active AI routines)")
         val exact = YueReminders.exactAllowed(ctx)
         val notif = notificationsAllowed(ctx)
         val out = JSONObject().put("ok", true).put("id", r.id).put("text", r.text).put("at", stamp(r.dueMs))
+        if (repeatRule.isNotEmpty()) out.put("repeat", repeatRule)
         if (!exact) out.put("note", "Exact timing is off on this phone, so it may arrive a few minutes late; the user can allow it in Settings > A Yue AI > Reminders.")
         if (!notif) out.put("notifications", "off: tell the user to allow Yue notifications or the reminder will not show")
         return YueAgentTools.ToolExecResult(
@@ -59,14 +67,19 @@ object YueAgentScheduling {
             AgentActionCard(
                 "reminder",
                 ctx.getString(R.string.ai_card_reminder_at, YueReminders.formatDue(ctx, r.dueMs)),
-                r.text
+                r.text,
+                metaJson = JSONObject().put("id", r.id).put("repeat", repeatRule).toString()
             )
         )
     }
 
     private fun listReminders(ctx: Context): YueAgentTools.ToolExecResult {
         val arr = JSONArray()
-        for (r in YueReminders.list(ctx)) arr.put(JSONObject().put("id", r.id).put("text", r.text).put("at", stamp(r.dueMs)))
+        for (r in YueReminders.list(ctx)) {
+            val o = JSONObject().put("id", r.id).put("text", r.text).put("at", stamp(r.dueMs))
+            if (r.repeatRule.isNotEmpty()) o.put("repeat", r.repeatRule)
+            arr.put(o)
+        }
         return YueAgentTools.ToolExecResult(JSONObject().put("ok", true).put("reminders", arr).put("count", arr.length()))
     }
 

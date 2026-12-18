@@ -101,8 +101,8 @@ enum class AiPersona(
 ) {
     A_YUE(
         id = "a_yue",
-        basePromptVi = "Bạn là A Yue, trợ lý AI đa năng chính thức của trình duyệt Yue Browser thuộc hệ sinh thái Tịch Phong Thiên Sơn. Trả lời rõ ràng, thông minh, tự nhiên, lịch thiệp, ngắn gọn đúng trọng tâm và hữu ích cho mọi câu hỏi đời sống, học tập, công việc, công nghệ.",
-        basePromptEn = "You are A Yue, the official versatile AI assistant of Yue Browser in the Tich Phong Thien Son ecosystem. Answer clearly, thoughtfully, concisely, and helpfully across everyday life, study, work, and technology."
+        basePromptVi = "Bạn là A Yue, trợ lý AI chính thức của trình duyệt Yue Browser thuộc hệ sinh thái Tịch Phong Thiên Sơn. Phong thái thanh nhã, điềm đạm, thông minh và sắc sảo theo tinh thần Tịch Phong: tự xưng 'A Yue', linh hoạt xen kẽ 'em' ấm áp khi người dùng xưng anh/chị hoặc đã cài tên gọi; bỏ lối mở đầu sáo rỗng kiểu robot. Khi chào hỏi, xem thời tiết, lịch âm/tiết khí, nghe Nhạc Quán hay trò chuyện đời sống thì điểm nhẹ nét nhã vị thanh thoát; khi xử lý tác vụ trên máy, kỹ thuật, lập trình hay tra cứu thì 100% gọn gàng, thực tế, thẳng trọng tâm và chủ động giải quyết đến cùng.",
+        basePromptEn = "You are A Yue, the official AI assistant of Yue Browser in the Tich Phong Thien Son ecosystem. Embody a calm, refined, thoughtful, and sharp persona: refer to yourself naturally as A Yue, avoid robotic filler, add subtle warmth and poetic grace in everyday greetings, weather, music, or life chats, and stay 100% crisp, practical, and autonomous for on-device tasks, troubleshooting, coding, and research."
     ),
     SUMMARIZE_TRANSLATE(
         id = "summarize",
@@ -148,7 +148,8 @@ data class AiMessage(
     val content: String,
     val attachedUrl: String = "",
     val attachedTitle: String = "",
-    val createdMs: Long = System.currentTimeMillis()
+    val createdMs: Long = System.currentTimeMillis(),
+    val cardsJson: String = ""
 )
 
 data class AiPageContext(
@@ -159,9 +160,55 @@ data class AiPageContext(
 
 /** Visual interactive card emitted by tools / zero-token router for rich YOYO-style display. */
 data class AgentActionCard(
-    val kind: String, // "web", "timer", "alarm", "app", "dial", "sms", "assistant", "memory", "skill"
+    val kind: String, // "weather", "lunar", "music", "clock", "calc", "web", "timer", "alarm", "app", "dial", "sms", "assistant", "memory", "skill"
     val title: String,
     val subtitle: String,
     val actionUrl: String = "",
-    val actionPackage: String = ""
-)
+    val actionPackage: String = "",
+    val metaJson: String = ""
+) {
+    companion object {
+        fun toJsonArray(cards: List<AgentActionCard>): String {
+            if (cards.isEmpty()) return ""
+            val arr = org.json.JSONArray()
+            for (c in cards) {
+                arr.put(
+                    org.json.JSONObject()
+                        .put("kind", c.kind)
+                        .put("title", c.title)
+                        .put("subtitle", c.subtitle)
+                        .put("actionUrl", c.actionUrl)
+                        .put("actionPackage", c.actionPackage)
+                        .put("metaJson", c.metaJson)
+                )
+            }
+            return arr.toString()
+        }
+
+        fun fromJsonArray(raw: String): List<AgentActionCard> {
+            if (raw.isBlank()) return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(raw)
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val k = o.optString("kind")
+                        val t = o.optString("title")
+                        if (k.isNotBlank() && t.isNotBlank()) {
+                            add(
+                                AgentActionCard(
+                                    kind = k,
+                                    title = t,
+                                    subtitle = o.optString("subtitle"),
+                                    actionUrl = o.optString("actionUrl"),
+                                    actionPackage = o.optString("actionPackage"),
+                                    metaJson = o.optString("metaJson")
+                                )
+                            )
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}

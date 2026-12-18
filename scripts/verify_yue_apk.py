@@ -3,7 +3,7 @@
 Strict 10-Gate Verification Suite for Yue Browser (vn.tp.yue):
 1. APK Signature Scheme v2/v3 verified
 2. Package identity, VERSION sync, minSdk=24, targetSdk=35
-3. Strict APK Size Ceiling: arm64-v8a <= 6.50 MB
+3. Strict APK Size Ceiling: arm64-v8a <= 7.00 MB
 4. 16 KB ELF Page Alignment on libyue_core.so (readelf -W -l >= 0x4000)
 5. Hardened AndroidManifest (allowBackup=false, mediaPlayback FGS, :incognito, NO REQUEST_INSTALL_PACKAGES, 0 Firebase/AD_ID)
 6. Unified Tich Phong launcher icons across 5 densities + roundIcon + adaptive v26 + <monochrome>
@@ -66,10 +66,10 @@ def main():
     assert "application-label:'Yue'" in badging, badging[:400]
     print(f"[Gate 2/10 PASS] Identity synced: vn.tp.yue v{version} (code={expected_vcode}, minSdk=24, targetSdk=35)")
 
-    # Gate 3: Strict <= 6.50 MB APK size ceiling (raised for full A Yue Agent + Rust hybrid ranker + device tools)
+    # Gate 3: Strict <= 7.00 MB APK size ceiling (supports full A Yue Hermes agent, 3-tier Rich Widgets & floating moon UI)
     size_mb = os.path.getsize(apk) / (1024 * 1024)
-    assert 0.50 < size_mb <= 6.50, f"APK exceeded 6.50 MB ceiling: {size_mb:.2f} MB"
-    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 6.50 MB)")
+    assert 0.50 < size_mb <= 7.00, f"APK exceeded 7.00 MB ceiling: {size_mb:.2f} MB"
+    print(f"[Gate 3/10 PASS] Ultra-lightweight Kotlin+Rust APK size: {size_mb:.2f} MB (ceiling <= 7.00 MB)")
 
     # Gate 4: 16 KB ELF alignment check on libyue_core.so
     so_path = os.path.join(ROOT, "android", "app", "src", "main", "jniLibs", "arm64-v8a", "libyue_core.so")
