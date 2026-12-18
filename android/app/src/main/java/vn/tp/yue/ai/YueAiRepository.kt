@@ -252,7 +252,7 @@ class YueAiRepository(context: Context) {
         val normQ = " " + normalizeText(query).replace(NON_WORD_RE, " ").trim() + " "
         if (normQ.isBlank()) return emptyList()
         val scored = ArrayList<Pair<Int, AiSkill>>()
-        for (sk in listSkills(32)) {
+        for (sk in listSkills(64)) {
             val triggers = sk.triggerKeywords.split(',', ';').map { normalizeText(it) }.filter { it.length >= 2 }
             var score = 0
             for (t in triggers) {
@@ -284,12 +284,12 @@ class YueAiRepository(context: Context) {
 
     fun getSkillByName(name: String): AiSkill? {
         val norm = normalizeText(name)
-        return listSkills(32).firstOrNull { normalizeText(it.name) == norm || normalizeText(it.name).contains(norm) }
+        return listSkills(64).firstOrNull { normalizeText(it.name) == norm || normalizeText(it.name).contains(norm) }
     }
 
-    /** Level-0 Progressive Disclosure index (~90 tokens) so the model knows what skills can be lazy-loaded via `load_skill`. */
+    /** Level-0 Progressive Disclosure index (~150 tokens) so the model knows what skills can be lazy-loaded via `load_skill`. */
     fun skillIndexBlock(): String {
-        val skills = listSkills(16)
+        val skills = listSkills(32)
         if (skills.isEmpty()) return ""
         return skills.joinToString(", ") { it.name }
     }

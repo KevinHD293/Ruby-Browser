@@ -9,6 +9,9 @@ A Yue tự làm thêm việc cho bạn: **nhắc việc**, **theo dõi trang** v
 - **Kho kỹ năng:** kỹ năng của Yue tự cập nhật từ Yue Hub mỗi 12 giờ, không cần ra bản app mới. Danh sách được ký số, app chỉ nhận đúng chữ ký của Yue và không bao giờ quay về bản cũ hơn. Kỹ năng bạn dạy không bị thay đổi, kỹ năng bạn đã xóa không tự quay lại.
 - **Cài đặt → A Yue AI** có thêm trang **Kỹ năng** (bật/tắt từng kỹ năng, thêm kỹ năng tùy chọn: Học tiếng Trung, Phụ bếp, Bạn đọc truyện), **Nhắc việc** và **Theo dõi trang**.
 - A Yue biết thứ trong tuần để hiểu đúng "thứ 7 này", "tuần sau".
+- **Lịch âm chính xác:** A Yue tự tính ngày âm, can chi, tiết khí và giờ hoàng đạo ngay trên máy (theo múi giờ Việt Nam), đổi ngày giỗ âm lịch sang dương lịch và nhắc trước.
+- **Kỹ năng mới trong kho:** hỏi đáp máy Honor (thông báo trễ, chạy nền; máy nội địa: CH Play, tiếng Việt, app rác, VoLTE, Wi-Fi; pin, sạc, nóng máy), lịch âm và ngày lành, mua sắm thông minh (so giá, đọc đánh giá, báo khi giảm giá), và hệ sinh thái Tịch Phong với trang chủ chính thức của từng app.
+- Trang **Hệ sinh thái** mở đúng trang chủ chính thức của Yue, TP Power Intelligence, TP Honor Toolkit và TichPhong Share.
 - Quyền mới: báo đúng giờ (`USE_EXACT_ALARM`) và chạy lại sau khi khởi động máy (`RECEIVE_BOOT_COMPLETED`), chỉ dùng cho nhắc việc và theo dõi trang.
 
 ---
