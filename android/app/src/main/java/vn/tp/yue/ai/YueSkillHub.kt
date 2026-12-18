@@ -40,6 +40,7 @@ object YueSkillHub {
     private const val K_REVISION = "revision"
     private const val K_CHECKED = "checked_ms"
     private const val K_OK = "last_ok"
+    private const val K_APP_UPDATE_MS = "app_update_ms"
     private const val FRESH_MS = 12 * 60 * 60 * 1000L
     private const val RETRY_MS = 60 * 60 * 1000L
 
@@ -113,11 +114,21 @@ object YueSkillHub {
 
     fun lastCheckOk(ctx: Context): Boolean = prefs(ctx).getBoolean(K_OK, false)
 
+    private fun appUpdateTime(ctx: Context): Long = runCatching {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+    }.getOrDefault(0L)
+
+    private fun hasRetiredLinks(payload: String?): Boolean = payload != null && (
+        payload.contains("thienluan.tichphongthienson.info.vn", ignoreCase = true) ||
+            payload.contains("thienmenh.tichphongthienson.info.vn", ignoreCase = true)
+        )
+
     /** Network; call off the main thread. */
     fun refreshIfStale(ctx: Context) {
         val p = prefs(ctx)
+        val force = appUpdateTime(ctx) != p.getLong(K_APP_UPDATE_MS, 0L) || hasRetiredLinks(p.getString(K_PAYLOAD, null))
         val wait = if (p.getBoolean(K_OK, false)) FRESH_MS else RETRY_MS
-        if (System.currentTimeMillis() - p.getLong(K_CHECKED, 0L) < wait) return
+        if (!force && System.currentTimeMillis() - p.getLong(K_CHECKED, 0L) < wait) return
         refresh(ctx)
     }
 
@@ -126,14 +137,19 @@ object YueSkillHub {
         val p = prefs(ctx)
         val raw = YueHub.fetchText(PATH, maxBytes = MAX_PAYLOAD * 2)
         val catalog = raw?.let { verify(it) }
+        val updateMs = appUpdateTime(ctx)
         p.edit().putLong(K_CHECKED, System.currentTimeMillis()).putBoolean(K_OK, catalog != null).apply()
         if (catalog == null) return -1
         // Never step back to an older catalog, whoever serves it.
-        if (catalog.revision < p.getInt(K_REVISION, 0)) return 0
+        if (catalog.revision < p.getInt(K_REVISION, 0)) {
+            p.edit().putLong(K_APP_UPDATE_MS, updateMs).apply()
+            return 0
+        }
         val changed = apply(ctx, catalog)
         p.edit()
             .putString(K_PAYLOAD, JSONObject(raw).getString("payload"))
             .putInt(K_REVISION, catalog.revision)
+            .putLong(K_APP_UPDATE_MS, updateMs)
             .apply()
         return changed
     }

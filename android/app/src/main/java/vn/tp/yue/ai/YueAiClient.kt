@@ -37,7 +37,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object YueAiClient {
     private const val TAG = "YueAiClient"
     private const val CONNECT_TIMEOUT_MS = 6_000
-    private const val MAX_AGENT_STEPS = 5
+    private const val MAX_AGENT_STEPS = 7
     private const val MAX_CONTINUATIONS = 2
     private const val SHORT_WAIT_MS = 10_000L
     private const val IMAGE_UPLOAD_GRACE_MS = 8_000L
@@ -110,6 +110,7 @@ object YueAiClient {
         "prepare_call_or_sms", "handoff_assistant", "nhacquan_bridge"
     )
     private val MULTI_REQUEST_RE = Regex("(?i)(,|;|\\n|(?<![\\p{L}])(rồi|roi|và|va|sau đó|sau do|xong|đồng thời|and|then)(?![\\p{L}]))")
+    private val QUESTION_OR_MEMORY_RE = Regex("(?i)(\\?|(?<![\\p{L}])(tại sao|tai sao|vì sao|vi sao|có nên|co nen|như thế nào|nhu the nao|giải thích|giai thich|so sánh|so sanh|phân tích|phan tich|ghi nhớ|ghi nho|nhớ giúp|nho giup)(?![\\p{L}]))")
     private val NHACQUAN_RE = Regex("(?i)(nhạc quán|nhac quan|tri âm|tri am|chiếu âm|chieu am|chiếu ảnh|chieu anh)")
 
     suspend fun streamAgentChat(
@@ -122,6 +123,7 @@ object YueAiClient {
         currentSessionId: Long = -1L,
         storedSummary: String = "",
         forcedEffort: AiEffort? = null,
+        extraToolGroups: Set<YueAgentTools.ToolGroup> = emptySet(),
         callbacks: StreamCallbacks
     ): String = withContext(Dispatchers.IO) {
         if (!YueNative.ensureLoaded()) throw AiException(500, "NATIVE_CORE_MISSING")
@@ -140,7 +142,11 @@ object YueAiClient {
         if (enableTools && NHACQUAN_RE.containsMatchIn(prompt)) {
             CoroutineScope(Dispatchers.IO).launch { YueEcosystemBridge.warmup(ctx) }
         }
-        val tools = if (enableTools) YueAgentTools.selectRelevantGroups(toolIntentQuery(prompt, previousUser)) else emptySet()
+        val tools = if (enableTools) {
+            YueAgentTools.selectRelevantGroups(toolIntentQuery(prompt, previousUser)) + extraToolGroups
+        } else {
+            emptySet()
+        }
         val executed = HashMap<String, YueAgentTools.ToolExecResult>()
         var continuations = 0
         var step = 0
@@ -746,9 +752,9 @@ object YueAiClient {
             val action = runCatching { JSONObject(call.argsJson).optString("action") }.getOrDefault("")
             val asks = res.json.optBoolean("needs_user_answer", false)
             // Lyrics are raw material for an answer; a two-part request still has work left.
-            if (action == "lyrics" || (!asks && isMultiMusicRequest(prompt))) return null
+            if (action == "lyrics" || (!asks && (isMultiMusicRequest(prompt) || QUESTION_OR_MEMORY_RE.containsMatchIn(prompt)))) return null
             if (!asks && shouldSuppressTtsForNhacQuan(action, res.json)) callbacks.onSuppressTts()
-        } else if (prompt.length > 80 || MULTI_REQUEST_RE.containsMatchIn(prompt)) {
+        } else if (prompt.length > 80 || MULTI_REQUEST_RE.containsMatchIn(prompt) || QUESTION_OR_MEMORY_RE.containsMatchIn(prompt) || YueAgentTools.mustSaveMemory(prompt)) {
             return null
         }
         return res.json.optString("message").trim().ifEmpty {

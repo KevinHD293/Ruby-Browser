@@ -1,6 +1,7 @@
 package vn.tp.yue.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -28,6 +29,7 @@ import vn.tp.yue.ai.YueAiClient
 import vn.tp.yue.ai.YueAiKeyStore
 import vn.tp.yue.ai.YueAiRepository
 import vn.tp.yue.ai.YueAiVoiceEngine
+import vn.tp.yue.ai.YueDailyBrief
 import vn.tp.yue.ai.YuePageWatch
 import vn.tp.yue.ai.YueReminders
 import vn.tp.yue.ai.YueSkillHub
@@ -53,6 +55,14 @@ internal class YueAiSettingsPage(
         internal var viTtsChecked: Boolean = false
         internal var viTtsHasVi: Boolean = true
         internal var viTtsHasGoogle: Boolean = true
+        internal var deviceViVoicesLoaded: Boolean = false
+        internal var deviceViVoices: List<Pair<String, String>> = emptyList()
+        internal var previewEngine: YueAiVoiceEngine? = null
+
+        internal fun releasePreview() {
+            runCatching { previewEngine?.release() }
+            previewEngine = null
+        }
     }
 
     sealed class Target {
@@ -187,10 +197,27 @@ internal class YueAiSettingsPage(
                 if (!hasVi) refresh()
             }
         }
+        if (!state.deviceViVoicesLoaded) {
+            YueAiVoiceEngine.listVietnameseDeviceVoices(act) { voices ->
+                if (act.isFinishing || act.isDestroyed) return@listVietnameseDeviceVoices
+                state.deviceViVoicesLoaded = true
+                state.deviceViVoices = voices
+                refresh()
+            }
+        }
         section(R.string.ai_voice_engine_label)
         val engine = YueAiKeyStore.getVoiceEngine(act)
+        val geminiDescRes = if (YueAiKeyStore.hasAnyKey(act, AiProvider.GEMINI)) {
+            R.string.ai_voice_engine_gemini_desc
+        } else {
+            R.string.ai_voice_engine_gemini_no_key
+        }
         card {
-            for ((id, desc) in listOf("device" to R.string.ai_voice_engine_device_desc, "edge" to R.string.ai_voice_engine_edge_desc)) {
+            for ((id, desc) in listOf(
+                "device" to R.string.ai_voice_engine_device_desc,
+                "edge" to R.string.ai_voice_engine_edge_desc,
+                "gemini" to geminiDescRes
+            )) {
                 row(act.buildRadioRow(voiceName(id), str(desc), id == engine) {
                     YueAiKeyStore.setVoiceEngine(act, id)
                     refresh()
@@ -205,6 +232,129 @@ internal class YueAiSettingsPage(
                     openGoogleTtsHelper(state.viTtsHasGoogle)
                 })
             }
+        }
+
+        section(R.string.ai_voice_style_label)
+        val curStyle = YueAiKeyStore.getVoiceStyle(act)
+        card {
+            for ((id, titleRes, descRes) in listOf(
+                Triple("tich_phong", R.string.ai_voice_style_tich_phong, R.string.ai_voice_style_tich_phong_desc),
+                Triple("natural", R.string.ai_voice_style_natural, R.string.ai_voice_style_natural_desc),
+                Triple("cheerful", R.string.ai_voice_style_cheerful, R.string.ai_voice_style_cheerful_desc),
+                Triple("storyteller", R.string.ai_voice_style_storyteller, R.string.ai_voice_style_storyteller_desc),
+                Triple("brisk", R.string.ai_voice_style_brisk, R.string.ai_voice_style_brisk_desc)
+            )) {
+                row(act.buildRadioRow(str(titleRes), str(descRes), id == curStyle) {
+                    YueAiKeyStore.setVoiceStyle(act, id)
+                    refresh()
+                })
+            }
+            if (engine == "gemini") {
+                val customStyle = YueAiKeyStore.getVoiceCustomStyle(act)
+                row(act.buildNavRow(
+                    YueIcons.AI_SPARK,
+                    str(R.string.ai_voice_custom_style_title),
+                    customStyle.ifBlank { str(R.string.ai_voice_custom_style_empty) }
+                ) {
+                    showCustomVoiceStyleDialog()
+                })
+            }
+        }
+
+        section(R.string.ai_voice_speaker_label)
+        card {
+            when (engine) {
+                "gemini" -> {
+                    val curGem = YueAiKeyStore.getGeminiVoiceName(act)
+                    row(act.buildNavRow(YueIcons.VOLUME, str(R.string.ai_voice_speaker_gemini_title), geminiVoiceLabel(curGem)) {
+                        val names = YueAiVoiceEngine.GEMINI_VOICES
+                        val labels = names.map { geminiVoiceLabel(it) }.toTypedArray()
+                        val checked = names.indexOf(curGem).coerceAtLeast(0)
+                        AlertDialog.Builder(act)
+                            .setTitle(R.string.ai_voice_speaker_gemini_title)
+                            .setSingleChoiceItems(labels, checked) { dlg, which ->
+                                YueAiKeyStore.setGeminiVoiceName(act, names[which])
+                                dlg.dismiss()
+                                refresh()
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    })
+                }
+                "edge" -> {
+                    val curEdge = YueAiKeyStore.getEdgeVoiceId(act)
+                    for ((id, titleRes, descRes) in listOf(
+                        Triple("vi-VN-HoaiMyNeural", R.string.ai_voice_speaker_edge_hoaimy, R.string.ai_voice_speaker_edge_hoaimy_desc),
+                        Triple("vi-VN-NamMinhNeural", R.string.ai_voice_speaker_edge_namminh, R.string.ai_voice_speaker_edge_namminh_desc)
+                    )) {
+                        row(act.buildRadioRow(str(titleRes), str(descRes), id == curEdge) {
+                            YueAiKeyStore.setEdgeVoiceId(act, id)
+                            refresh()
+                        })
+                    }
+                }
+                else -> {
+                    val curDev = YueAiKeyStore.getDeviceVoiceName(act)
+                    val curLabel = state.deviceViVoices.firstOrNull { it.first == curDev }?.second
+                        ?: str(R.string.ai_voice_speaker_device_auto)
+                    row(act.buildNavRow(YueIcons.VOLUME, str(R.string.ai_voice_speaker_device_title), curLabel) {
+                        val items = listOf("" to str(R.string.ai_voice_speaker_device_auto)) + state.deviceViVoices
+                        val labels = items.map { it.second }.toTypedArray()
+                        val checked = items.indexOfFirst { it.first == curDev }.coerceAtLeast(0)
+                        AlertDialog.Builder(act)
+                            .setTitle(R.string.ai_voice_speaker_device_title)
+                            .setSingleChoiceItems(labels, checked) { dlg, which ->
+                                YueAiKeyStore.setDeviceVoiceName(act, items[which].first)
+                                dlg.dismiss()
+                                refresh()
+                            }
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show()
+                    })
+                }
+            }
+        }
+
+        section(R.string.ai_voice_tuning_label)
+        val curRate = YueAiKeyStore.getVoiceRateOffset(act)
+        val curPitch = YueAiKeyStore.getVoicePitchOffset(act)
+        card {
+            row(act.buildNavRow(YueIcons.SLIDERS, str(R.string.ai_voice_speed_title), String.format("%.2fx", curRate)) {
+                val rates = listOf(0.85f, 0.95f, 1.00f, 1.10f, 1.25f)
+                val labels = rates.map { String.format("%.2fx", it) }.toTypedArray()
+                val checked = rates.indices.minByOrNull { kotlin.math.abs(rates[it] - curRate) } ?: 2
+                AlertDialog.Builder(act)
+                    .setTitle(R.string.ai_voice_speed_title)
+                    .setSingleChoiceItems(labels, checked) { dlg, which ->
+                        YueAiKeyStore.setVoiceRateOffset(act, rates[which])
+                        dlg.dismiss()
+                        refresh()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            })
+            if (engine != "gemini") {
+                row(act.buildNavRow(YueIcons.SLIDERS, str(R.string.ai_voice_pitch_title), String.format("%.2fx", curPitch)) {
+                    val pitches = listOf(0.90f, 1.00f, 1.10f)
+                    val labels = pitches.map { String.format("%.2fx", it) }.toTypedArray()
+                    val checked = pitches.indices.minByOrNull { kotlin.math.abs(pitches[it] - curPitch) } ?: 1
+                    AlertDialog.Builder(act)
+                        .setTitle(R.string.ai_voice_pitch_title)
+                        .setSingleChoiceItems(labels, checked) { dlg, which ->
+                            YueAiKeyStore.setVoicePitchOffset(act, pitches[which])
+                            dlg.dismiss()
+                            refresh()
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                })
+            }
+            row(act.buildNavRow(YueIcons.PLAY, str(R.string.ai_voice_preview_title), str(R.string.ai_voice_preview_sub)) {
+                state.releasePreview()
+                val player = YueAiVoiceEngine(act)
+                state.previewEngine = player
+                player.speakMessage(str(R.string.ai_voice_preview_sample))
+            })
         }
         section(R.string.ai_stt_mode_label)
         val sttMode = YueAiKeyStore.getSttMode(act)
@@ -644,6 +794,27 @@ internal class YueAiSettingsPage(
         }
 
     fun reminders() {
+        val briefOn = YueDailyBrief.isEnabled(act)
+        val (bh, bm) = YueDailyBrief.getTime(act)
+        val timeLabel = String.format("%02d:%02d", bh, bm)
+        card {
+            row(act.buildSwitchRow(YueIcons.YUE_MOON, str(R.string.ai_brief_title), act.getString(R.string.ai_brief_sub, timeLabel), briefOn) { on ->
+                YueDailyBrief.setSchedule(act, on)
+                refresh()
+            })
+            if (briefOn) {
+                row(act.buildActionRow(YueIcons.CLOCK, str(R.string.ai_brief_time_title), act.getString(R.string.ai_brief_time_sub, timeLabel), danger = false) {
+                    val slots = listOf(6 to 30, 7 to 0, 8 to 0, 12 to 0, 20 to 0)
+                    val labels = slots.map { (h, m) -> String.format("%02d:%02d", h, m) }
+                    val curIdx = slots.indexOfFirst { it.first == bh && it.second == bm }.coerceAtLeast(1)
+                    YueDialogs.showSingleChoice(act, str(R.string.ai_brief_time_title), labels, curIdx, YueIcons.CLOCK, palette) { idx ->
+                        val (nh, nm) = slots[idx]
+                        YueDailyBrief.setSchedule(act, true, nh, nm)
+                        refresh()
+                    }
+                })
+            }
+        }
         if (!YueReminders.exactAllowed(act) && Build.VERSION.SDK_INT >= 31) {
             card {
                 row(act.buildActionRow(YueIcons.CLOCK, str(R.string.ai_reminders_exact), str(R.string.ai_reminders_exact_sub), danger = false) {
@@ -662,7 +833,15 @@ internal class YueAiSettingsPage(
         section(R.string.ai_reminders_upcoming)
         card {
             for (r in list) {
-                row(itemRow(YueIcons.BELL, r.text, YueReminders.formatDue(act, r.dueMs), null) {
+                val repTag = when (r.repeatRule) {
+                    "daily" -> str(R.string.ai_repeat_daily)
+                    "weekly" -> str(R.string.ai_repeat_weekly)
+                    "monthly" -> str(R.string.ai_repeat_monthly)
+                    "ai_daily", "ai_weekly" -> str(R.string.ai_repeat_ai)
+                    else -> ""
+                }
+                val sub = if (repTag.isNotEmpty()) "${YueReminders.formatDue(act, r.dueMs)} \u2022 $repTag" else YueReminders.formatDue(act, r.dueMs)
+                row(itemRow(YueIcons.BELL, r.text, sub, null) {
                     confirmDelete(r.text) { YueReminders.cancel(act, r.id); refresh() }
                 })
             }
@@ -863,8 +1042,50 @@ internal class YueAiSettingsPage(
         }
     )
 
-    private fun voiceName(id: String): String =
-        str(if (id == "edge") R.string.ai_voice_engine_edge else R.string.ai_voice_engine_device)
+    private fun voiceName(id: String): String = str(
+        when (id) {
+            "gemini" -> R.string.ai_voice_engine_gemini
+            "edge" -> R.string.ai_voice_engine_edge
+            else -> R.string.ai_voice_engine_device
+        }
+    )
+
+    private fun geminiVoiceLabel(name: String): String = str(
+        when (name) {
+            "Kore" -> R.string.ai_voice_gemini_kore
+            "Leda" -> R.string.ai_voice_gemini_leda
+            "Zephyr" -> R.string.ai_voice_gemini_zephyr
+            "Puck" -> R.string.ai_voice_gemini_puck
+            "Charon" -> R.string.ai_voice_gemini_charon
+            "Fenrir" -> R.string.ai_voice_gemini_fenrir
+            else -> R.string.ai_voice_gemini_aoede
+        }
+    )
+
+    private fun showCustomVoiceStyleDialog() {
+        val input = field(str(R.string.ai_voice_custom_style_hint), minLines = 2).apply {
+            setText(YueAiKeyStore.getVoiceCustomStyle(act))
+        }
+        val wrap = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = YueTheme.dp(act, 18f)
+            setPadding(pad, YueTheme.dp(act, 8f), pad, YueTheme.dp(act, 4f))
+            addView(input)
+        }
+        AlertDialog.Builder(act)
+            .setTitle(R.string.ai_voice_custom_style_title)
+            .setView(wrap)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                YueAiKeyStore.setVoiceCustomStyle(act, input.text?.toString().orEmpty())
+                refresh()
+            }
+            .setNeutralButton(R.string.ai_voice_custom_style_reset) { _, _ ->
+                YueAiKeyStore.setVoiceCustomStyle(act, "")
+                refresh()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
 
     // endregion
     // region system

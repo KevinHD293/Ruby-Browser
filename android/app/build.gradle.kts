@@ -120,10 +120,12 @@ android {
         resources {
             excludes += setOf(
                 "META-INF/*.kotlin_module",
+                "META-INF/*.version",
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE*",
                 "META-INF/NOTICE*",
                 "DebugProbesKt.bin",
+                "kotlin/*.kotlin_builtins",
                 "kotlin/**/*.kotlin_builtins"
             )
         }

@@ -24,6 +24,13 @@ object YueAiKeyStore {
     private const val K_ALWAYS_SPEAK_TEXT = "ai_always_speak_text"
     private const val K_CONTINUOUS_VOICE = "ai_continuous_voice_v2"
     private const val K_VOICE_ENGINE = "ai_voice_engine"
+    private const val K_VOICE_STYLE = "ai_voice_style"
+    private const val K_VOICE_EDGE_ID = "ai_voice_edge_id"
+    private const val K_VOICE_GEMINI_NAME = "ai_voice_gemini_name"
+    private const val K_VOICE_DEVICE_NAME = "ai_voice_device_name"
+    private const val K_VOICE_RATE_OFFSET = "ai_voice_rate_offset"
+    private const val K_VOICE_PITCH_OFFSET = "ai_voice_pitch_offset"
+    private const val K_VOICE_CUSTOM_STYLE = "ai_voice_custom_style"
     private const val K_STT_MODE = "ai_stt_mode"
     private const val K_FLOATING_OVERLAY = "ai_floating_overlay"
     private const val K_BROWSER_FAB = "ai_browser_fab"
@@ -33,6 +40,7 @@ object YueAiKeyStore {
     private const val K_MANIFEST_JSON = "ai_manifest_json_v4"
     private const val K_MANIFEST_TS = "ai_manifest_ts_v4"
     private const val K_MANIFEST_VCODE = "ai_manifest_vcode"
+    private const val K_MANIFEST_UPDATE_MS = "ai_manifest_update_ms"
 
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -188,12 +196,74 @@ object YueAiKeyStore {
         prefs(ctx).edit().putBoolean(K_CONTINUOUS_VOICE, enabled).apply()
     }
 
-    fun getVoiceEngine(ctx: Context): String =
-        prefs(ctx).getString(K_VOICE_ENGINE, "device") ?: "device"
+    fun getVoiceEngine(ctx: Context): String {
+        val raw = prefs(ctx).getString(K_VOICE_ENGINE, "device") ?: "device"
+        return if (raw == "edge" || raw == "gemini") raw else "device"
+    }
 
     fun setVoiceEngine(ctx: Context, engine: String) {
-        prefs(ctx).edit().putString(K_VOICE_ENGINE, if (engine == "edge") "edge" else "device").apply()
+        val clean = when (engine) {
+            "edge", "gemini" -> engine
+            else -> "device"
+        }
+        prefs(ctx).edit().putString(K_VOICE_ENGINE, clean).apply()
     }
+
+    fun getVoiceStyle(ctx: Context): String {
+        val raw = prefs(ctx).getString(K_VOICE_STYLE, "tich_phong") ?: "tich_phong"
+        return if (raw in ALLOWED_VOICE_STYLES) raw else "tich_phong"
+    }
+
+    fun setVoiceStyle(ctx: Context, styleId: String) {
+        val clean = if (styleId in ALLOWED_VOICE_STYLES) styleId else "tich_phong"
+        prefs(ctx).edit().putString(K_VOICE_STYLE, clean).apply()
+    }
+
+    fun getEdgeVoiceId(ctx: Context): String =
+        prefs(ctx).getString(K_VOICE_EDGE_ID, "vi-VN-HoaiMyNeural")?.takeIf { it.isNotBlank() } ?: "vi-VN-HoaiMyNeural"
+
+    fun setEdgeVoiceId(ctx: Context, voiceId: String) {
+        val clean = voiceId.trim().ifBlank { "vi-VN-HoaiMyNeural" }
+        prefs(ctx).edit().putString(K_VOICE_EDGE_ID, clean).apply()
+    }
+
+    fun getGeminiVoiceName(ctx: Context): String =
+        prefs(ctx).getString(K_VOICE_GEMINI_NAME, "Aoede")?.takeIf { it.isNotBlank() } ?: "Aoede"
+
+    fun setGeminiVoiceName(ctx: Context, voiceName: String) {
+        val clean = voiceName.trim().ifBlank { "Aoede" }
+        prefs(ctx).edit().putString(K_VOICE_GEMINI_NAME, clean).apply()
+    }
+
+    fun getDeviceVoiceName(ctx: Context): String =
+        prefs(ctx).getString(K_VOICE_DEVICE_NAME, "")?.trim().orEmpty()
+
+    fun setDeviceVoiceName(ctx: Context, voiceName: String) {
+        prefs(ctx).edit().putString(K_VOICE_DEVICE_NAME, voiceName.trim()).apply()
+    }
+
+    fun getVoiceRateOffset(ctx: Context): Float =
+        prefs(ctx).getFloat(K_VOICE_RATE_OFFSET, 1.0f).coerceIn(0.75f, 1.40f)
+
+    fun setVoiceRateOffset(ctx: Context, offset: Float) {
+        prefs(ctx).edit().putFloat(K_VOICE_RATE_OFFSET, offset.coerceIn(0.75f, 1.40f)).apply()
+    }
+
+    fun getVoicePitchOffset(ctx: Context): Float =
+        prefs(ctx).getFloat(K_VOICE_PITCH_OFFSET, 1.0f).coerceIn(0.80f, 1.25f)
+
+    fun setVoicePitchOffset(ctx: Context, offset: Float) {
+        prefs(ctx).edit().putFloat(K_VOICE_PITCH_OFFSET, offset.coerceIn(0.80f, 1.25f)).apply()
+    }
+
+    fun getVoiceCustomStyle(ctx: Context): String =
+        prefs(ctx).getString(K_VOICE_CUSTOM_STYLE, "")?.trim().orEmpty()
+
+    fun setVoiceCustomStyle(ctx: Context, stylePrompt: String) {
+        prefs(ctx).edit().putString(K_VOICE_CUSTOM_STYLE, stylePrompt.trim().take(160)).apply()
+    }
+
+    private val ALLOWED_VOICE_STYLES = setOf("tich_phong", "natural", "cheerful", "storyteller", "brisk")
 
     const val STT_MODE_DEVICE = "device"
     const val STT_MODE_AI = "ai"
@@ -241,14 +311,15 @@ object YueAiKeyStore {
 
     fun getCachedManifest(ctx: Context): String {
         val savedVcode = prefs(ctx).getLong(K_MANIFEST_VCODE, -1L)
-        val curVcode = currentAppVersionCode(ctx)
-        if (savedVcode != curVcode) return ""
+        val savedUpdateMs = prefs(ctx).getLong(K_MANIFEST_UPDATE_MS, -1L)
+        if (savedVcode != currentAppVersionCode(ctx) || savedUpdateMs != currentAppUpdateTime(ctx)) return ""
         return prefs(ctx).getString(K_MANIFEST_JSON, "") ?: ""
     }
 
     fun getManifestTimestamp(ctx: Context): Long {
         val savedVcode = prefs(ctx).getLong(K_MANIFEST_VCODE, -1L)
-        if (savedVcode != currentAppVersionCode(ctx)) return 0L
+        val savedUpdateMs = prefs(ctx).getLong(K_MANIFEST_UPDATE_MS, -1L)
+        if (savedVcode != currentAppVersionCode(ctx) || savedUpdateMs != currentAppUpdateTime(ctx)) return 0L
         return prefs(ctx).getLong(K_MANIFEST_TS, 0L)
     }
 
@@ -257,8 +328,13 @@ object YueAiKeyStore {
             .putString(K_MANIFEST_JSON, json)
             .putLong(K_MANIFEST_TS, System.currentTimeMillis())
             .putLong(K_MANIFEST_VCODE, currentAppVersionCode(ctx))
+            .putLong(K_MANIFEST_UPDATE_MS, currentAppUpdateTime(ctx))
             .apply()
     }
+
+    private fun currentAppUpdateTime(ctx: Context): Long = runCatching {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+    }.getOrDefault(0L)
 
     @Suppress("DEPRECATION")
     private fun currentAppVersionCode(ctx: Context): Long = runCatching {

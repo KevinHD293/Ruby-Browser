@@ -76,7 +76,8 @@ class YueAiRepository(context: Context) {
         role: String,
         content: String,
         attachedUrl: String = "",
-        attachedTitle: String = ""
+        attachedTitle: String = "",
+        cardsJson: String = ""
     ): Long {
         val now = System.currentTimeMillis()
         val db = dbHelper.writableDatabase
@@ -86,6 +87,7 @@ class YueAiRepository(context: Context) {
             put("content", content)
             put("attached_url", attachedUrl)
             put("attached_title", attachedTitle)
+            put("cards_json", cardsJson)
             put("created_ms", now)
         }
         val msgId = db.insert("ai_messages", null, cv)
@@ -94,10 +96,20 @@ class YueAiRepository(context: Context) {
         return msgId
     }
 
+    fun updateMessageContent(msgId: Long, newContent: String) {
+        if (msgId <= 0L) return
+        dbHelper.writableDatabase.update(
+            "ai_messages",
+            ContentValues().apply { put("content", newContent) },
+            "id = ?",
+            arrayOf(msgId.toString())
+        )
+    }
+
     fun getMessages(sessionId: Long): List<AiMessage> {
         val out = ArrayList<AiMessage>()
         dbHelper.readableDatabase.rawQuery(
-            "SELECT id, session_id, role, content, attached_url, attached_title, created_ms FROM ai_messages WHERE session_id = ? ORDER BY id ASC",
+            "SELECT id, session_id, role, content, attached_url, attached_title, created_ms, cards_json FROM ai_messages WHERE session_id = ? ORDER BY id ASC",
             arrayOf(sessionId.toString())
         ).use { c ->
             while (c.moveToNext()) {
@@ -109,7 +121,8 @@ class YueAiRepository(context: Context) {
                         content = c.getString(3),
                         attachedUrl = c.getString(4),
                         attachedTitle = c.getString(5),
-                        createdMs = c.getLong(6)
+                        createdMs = c.getLong(6),
+                        cardsJson = c.getString(7)
                     )
                 )
             }
@@ -312,7 +325,7 @@ class YueAiRepository(context: Context) {
             AiSkill(
                 "yue_browser_expert",
                 "yue browser, trinh duyet yue, yue, a yue, tich phong, yueui, yue eq, yue voice, theme yth, kinh mo, frosted glass, shields, tinh nang yue, nang cap yue, changelog, nhat ky thay doi, bo cuc yue, kho giao dien, kho tien ich, trinh duyet nay",
-                "QUY TAC CUNG: TUYET DOI KHONG goi `web_search` cho cau hoi ve Yue Browser, A Yue hay He sinh thai Tich Phong Thien Son (tranh nham voi thu vien GUI 'yue' hay du an trung ten tren mang). Chi tra loi dua tren tri thuc noi bo chinh thuc: Yue Browser la trinh duyet Android sieu nhe (~6 MB) loi Kotlin + Rust (libyue_core), zero telemetry, phat trien boi Tich Phong (doccosau) tai https://doccosau.github.io/Yue-Browser/. Giao dien & Theme: 6 bo cuc thanh cong cu tu an (Yue UI Thanh noi, Thanh day gon, Thanh tren chuan, Hai tang doi xung, Cum kep duoi day, Thanh tab ngang), Kinh mo Frosted Glass (RenderNode/AGSL), he thong Theme .yth (JSON/ZIP + WebP) & Kho giao dien Cloudflare Worker, mac dinh YueUI Theme + 8 theme Tich Phong Co Phong (Xanh Co Phong, Thuy Mac Son Thuy, Cung Dinh Hoang Kim, Do Tram, Tim Mong Mo, Zen, Tet Nguyen Dan, Tich Phong Dark), ho tro Tablet/May gap >= 600dp. Media & Tien ich (.user.js): Tai YouTube 360p-1080p MP4 & gop DASH 1 cham, trinh phat video native (vuot tua co thumbnail, phong tran GPU, nghe nen + hen gio tat, PiP); Yue Voice (Microsoft Edge Neural TTS mien phi >300 giong, tu doi giong theo ngon ngu, to sang tung tu, dao dong Magic Capsule/HyperIsland/Now Bar); Yue EQ (10 bang tan, Psycho Bass, LUFS, 14 kieu am vom 3D, tu nhan loa ngoai vs tai nghe/DAC). Bao mat & Tro ly: Yue Shields (AdGuard Base + EasyList, CNAME uncloak, chan nhay trang khi bam play, khong chen script vao trang xac minh Cloudflare/captcha), mo trang bi nha mang chan (hoi nguoi dung truoc), DNS DoH/DoT (nhat ky 300 truy van), tai da luong 4-8 luong + HLS/DASH, Dau trang thu muc & Doc offline, Kho mat khau AES-256-GCM, tuy chon giu/dong tab dang mo khi xoa du lieu, tai lieu SDK developers.html, va Tro ly A Yue (nghien cuu nhieu nguon co dan nguon, nhac viec, theo doi trang va bao khi trang thay doi, kho ky nang tu cap nhat tu Yue Hub, tu dinh vi thoi tiet, cau noi 2 chieu Tich Phong Nhac Quan, cau noi dich YOYO Honor, pool nhieu nha cung cap AI)."
+                "QUY TAC CUNG: TUYET DOI KHONG goi `web_search` cho cau hoi ve Yue Browser, A Yue hay He sinh thai Tich Phong Thien Son (tranh nham voi thu vien GUI 'yue' hay du an trung ten tren mang). Chi tra loi dua tren tri thuc noi bo chinh thuc: Yue Browser la trinh duyet Android sieu nhe (~6 MB) loi Kotlin + Rust (libyue_core), zero telemetry, phat trien boi Tich Phong (doccosau) tai https://yue.tichphongthienson.info.vn. Giao dien & Theme: 6 bo cuc thanh cong cu tu an (Yue UI Thanh noi, Thanh day gon, Thanh tren chuan, Hai tang doi xung, Cum kep duoi day, Thanh tab ngang), Kinh mo Frosted Glass (RenderNode/AGSL), he thong Theme .yth (JSON/ZIP + WebP) & Kho giao dien Cloudflare Worker, mac dinh YueUI Theme + 8 theme Tich Phong Co Phong (Xanh Co Phong, Thuy Mac Son Thuy, Cung Dinh Hoang Kim, Do Tram, Tim Mong Mo, Zen, Tet Nguyen Dan, Tich Phong Dark), ho tro Tablet/May gap >= 600dp. Media & Tien ich (.user.js): Tai YouTube 360p-1080p MP4 & gop DASH 1 cham, trinh phat video native (vuot tua co thumbnail, phong tran GPU, nghe nen + hen gio tat, PiP); Yue Voice (Microsoft Edge Neural TTS mien phi >300 giong, tu doi giong theo ngon ngu, to sang tung tu, dao dong Magic Capsule/HyperIsland/Now Bar); Yue EQ (10 bang tan, Psycho Bass, LUFS, 14 kieu am vom 3D, tu nhan loa ngoai vs tai nghe/DAC). Bao mat & Tro ly: Yue Shields (AdGuard Base + EasyList, CNAME uncloak, chan nhay trang khi bam play, khong chen script vao trang xac minh Cloudflare/captcha), mo trang bi nha mang chan (hoi nguoi dung truoc), DNS DoH/DoT (nhat ky 300 truy van), tai da luong 4-8 luong + HLS/DASH, Dau trang thu muc & Doc offline, Kho mat khau AES-256-GCM, tuy chon giu/dong tab dang mo khi xoa du lieu, tai lieu SDK developers.html, va Tro ly A Yue (nghien cuu nhieu nguon co dan nguon, nhac viec, theo doi trang va bao khi trang thay doi, kho ky nang tu cap nhat tu Yue Hub, tu dinh vi thoi tiet, cau noi 2 chieu Tich Phong Nhac Quan, cau noi dich YOYO Honor, pool nhieu nha cung cap AI)."
             ),
             AiSkill(
                 "morning_briefing",
@@ -367,6 +380,12 @@ class YueAiRepository(context: Context) {
         )
         val upgradeNames = setOf("yue_browser_expert", "morning_briefing", "yoyo_screen_translator")
         val db = dbHelper.writableDatabase
+        if (count > 0 && savedVer < BUILTIN_SKILLS_VERSION) {
+            db.execSQL(
+                "DELETE FROM ai_skills WHERE source != ? AND (LOWER(instructions) LIKE '%thienluan.tichphongthienson.info.vn%' OR LOWER(instructions) LIKE '%thienmenh.tichphongthienson.info.vn%')",
+                arrayOf(SOURCE_USER)
+            )
+        }
         if (count > 0 && savedVer < 4) {
             // Rows seeded before v4 have no source; built-in names go back to the catalog so it can update them.
             val names = defaults.map { it.name }
@@ -510,14 +529,37 @@ class YueAiRepository(context: Context) {
         return out
     }
 
+    /** Zero-token local pattern counter: suggests saving a personal skill on the 3rd similar request. */
+    fun recordPromptPatternAndSuggestSkill(prompt: String, alreadyMatched: Boolean): String? {
+        val clean = prompt.trim()
+        if (alreadyMatched || clean.length < 20 || clean.length > 180) return null
+        val norm = Normalizer.normalize(clean.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("[\\u0111\\u0110]"), "d")
+        val stop = setOf("anh", "em", "toi", "minh", "ban", "cho", "giup", "voi", "cua", "nay", "nhe", "nha", "duoc", "khong", "the", "nao", "la", "gi", "va", "hay", "hay", "cac")
+        val words = norm.split(NON_WORD_RE).filter { it.length >= 2 && it !in stop }.distinct().take(4)
+        if (words.size < 3) return null
+        val sig = words.take(3).sorted().joinToString("_")
+        val prefs = appCtx.getSharedPreferences(PREF_PATTERN, Context.MODE_PRIVATE)
+        if (prefs.getBoolean("done_$sig", false)) return null
+        val count = prefs.getInt("cnt_$sig", 0) + 1
+        if (count >= 3) {
+            prefs.edit().putInt("cnt_$sig", count).putBoolean("done_$sig", true).apply()
+            return clean.take(90)
+        }
+        prefs.edit().putInt("cnt_$sig", count).apply()
+        return null
+    }
+
     companion object {
         private const val PREF_META = "yue_ai_repo_meta"
+        private const val PREF_PATTERN = "yue_ai_skill_patterns"
         private const val K_BUILTIN_SKILLS_VER = "builtin_skills_version"
         private const val K_REMOVED_SKILLS = "removed_skill_names"
         const val SOURCE_BUILTIN = "builtin"
         const val SOURCE_HUB = "hub"
         const val SOURCE_USER = "user"
-        private const val BUILTIN_SKILLS_VERSION = 5
+        private const val BUILTIN_SKILLS_VERSION = 6
         private val NON_WORD_RE = Regex("[^\\p{L}\\p{N}]+")
 
         /** Triggers shipped in version 2 that were too broad. */

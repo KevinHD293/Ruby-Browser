@@ -8,56 +8,88 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import kotlinx.coroutines.runBlocking
 import vn.tp.yue.R
 import vn.tp.yue.data.YueDbHelper
 import vn.tp.yue.ui.YueAiChatActivity
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /**
  * Reminders A Yue sets for the user ("chiều mai nhắc anh gọi khách"): kept in the database,
  * fired by AlarmManager into [YueAgentReceiver], shown as a notification with Done and Snooze.
- * Exact timing needs the "Alarms & reminders" permission on Android 12+; without it the
- * reminder still comes, a few minutes late at most.
+ * Supports local 0-token recurrence (`daily`, `weekly`, `monthly`) and capped Fast-tier AI routines (`<= 3/day`).
  */
 object YueReminders {
 
-    data class Reminder(val id: Long, val text: String, val dueMs: Long, val done: Boolean)
+    data class Reminder(
+        val id: Long,
+        val text: String,
+        val dueMs: Long,
+        val done: Boolean,
+        val repeatRule: String = "",
+        val aiPrompt: String = ""
+    )
 
     const val CHANNEL = "ayue_reminders"
     const val MAX_ACTIVE = 50
+    const val MAX_AI_ROUTINES = 3
+    private const val MAX_AI_RUNS_PER_DAY = 3
+    private const val AI_QUOTA_PREFS = "yue_ai_routine_quota"
     const val SNOOZE_MIN = 10
     private const val NOTIF_BASE = 0x5A0000
 
-    fun add(ctx: Context, text: String, dueMs: Long): Reminder? {
+    fun add(
+        ctx: Context,
+        text: String,
+        dueMs: Long,
+        repeatRule: String = "",
+        aiPrompt: String = ""
+    ): Reminder? {
         val clean = text.trim().take(300)
         if (clean.isEmpty()) return null
-        if (list(ctx).size >= MAX_ACTIVE) return null
+        val active = list(ctx)
+        if (active.size >= MAX_ACTIVE) return null
+        val cleanPrompt = aiPrompt.trim().take(200)
+        val cleanRepeat = repeatRule.trim().take(24)
+        if (cleanPrompt.isNotEmpty() && active.count { it.aiPrompt.isNotBlank() } >= MAX_AI_ROUTINES) return null
         val cv = ContentValues().apply {
             put("text", clean)
             put("due_ms", dueMs)
             put("created_ms", System.currentTimeMillis())
             put("done", 0)
+            put("repeat_rule", cleanRepeat)
+            put("ai_prompt", cleanPrompt)
         }
         val id = db(ctx).writableDatabase.insert("ai_reminders", null, cv)
         if (id <= 0) return null
         schedule(ctx, id, dueMs)
-        return Reminder(id, clean, dueMs, false)
+        return Reminder(id, clean, dueMs, false, cleanRepeat, cleanPrompt)
     }
 
     /** Upcoming (not done) reminders, soonest first. */
     fun list(ctx: Context): List<Reminder> {
         val out = ArrayList<Reminder>()
         db(ctx).readableDatabase.rawQuery(
-            "SELECT id, text, due_ms, done FROM ai_reminders WHERE done = 0 ORDER BY due_ms ASC LIMIT 100", null
-        ).use { c -> while (c.moveToNext()) out.add(Reminder(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3) == 1)) }
+            "SELECT id, text, due_ms, done, repeat_rule, ai_prompt FROM ai_reminders WHERE done = 0 ORDER BY due_ms ASC LIMIT 100",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                out.add(Reminder(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3) == 1, c.getString(4), c.getString(5)))
+            }
+        }
         return out
     }
 
     fun get(ctx: Context, id: Long): Reminder? =
-        db(ctx).readableDatabase.rawQuery("SELECT id, text, due_ms, done FROM ai_reminders WHERE id = ?", arrayOf(id.toString())).use { c ->
-            if (c.moveToFirst()) Reminder(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3) == 1) else null
+        db(ctx).readableDatabase.rawQuery(
+            "SELECT id, text, due_ms, done, repeat_rule, ai_prompt FROM ai_reminders WHERE id = ?",
+            arrayOf(id.toString())
+        ).use { c ->
+            if (c.moveToFirst()) Reminder(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3) == 1, c.getString(4), c.getString(5))
+            else null
         }
 
     fun cancel(ctx: Context, id: Long): Boolean {
@@ -67,8 +99,10 @@ object YueReminders {
     }
 
     fun markDone(ctx: Context, id: Long) {
-        alarms(ctx).cancel(firePending(ctx, id))
         notifications(ctx).cancel(notifId(id))
+        val r = get(ctx, id)
+        if (r != null && r.repeatRule.isNotBlank()) return
+        alarms(ctx).cancel(firePending(ctx, id))
         db(ctx).writableDatabase.update("ai_reminders", ContentValues().apply { put("done", 1) }, "id = ?", arrayOf(id.toString()))
         // Finished reminders are only history; keep the table small.
         db(ctx).writableDatabase.delete("ai_reminders", "done = 1 AND due_ms < ?", arrayOf((System.currentTimeMillis() - 30L * 86_400_000L).toString()))
@@ -101,6 +135,44 @@ object YueReminders {
         }.onFailure { am.set(AlarmManager.RTC_WAKEUP, dueMs, pi) }
     }
 
+    fun nextRepeatDueMs(currentDueMs: Long, repeatRule: String, nowMs: Long = System.currentTimeMillis()): Long? {
+        val norm = repeatRule.trim().lowercase(Locale.ROOT).removePrefix("ai_")
+        val field = when (norm) {
+            "daily" -> Calendar.DAY_OF_MONTH
+            "weekly" -> Calendar.WEEK_OF_YEAR
+            "monthly" -> Calendar.MONTH
+            else -> return null
+        }
+        val cal = Calendar.getInstance().apply { timeInMillis = currentDueMs }
+        do {
+            cal.add(field, 1)
+        } while (cal.timeInMillis <= nowMs)
+        return cal.timeInMillis
+    }
+
+    private fun runAiRoutineIfWithinCap(ctx: Context, r: Reminder): String? {
+        if (r.aiPrompt.isBlank()) return null
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+        val p = ctx.applicationContext.getSharedPreferences(AI_QUOTA_PREFS, Context.MODE_PRIVATE)
+        val ran = if (p.getString("day", "") == today) p.getInt("count", 0) else 0
+        if (ran >= MAX_AI_RUNS_PER_DAY) return null
+        p.edit().putString("day", today).putInt("count", ran + 1).apply()
+        val sysPrompt = "Bạn là A Yue. Trả lời cực kỳ ngắn gọn 2-3 câu văn xuôi (không Markdown) cho thông báo điện thoại. Dùng `web_search` nếu cần giá/tin mới nhất."
+        return runCatching {
+            runBlocking {
+                YueAiClient.streamAgentChat(
+                    ctx = ctx,
+                    prompt = r.aiPrompt,
+                    history = emptyList(),
+                    systemPrompt = sysPrompt,
+                    enableTools = true,
+                    forcedEffort = AiEffort.QUICK,
+                    callbacks = YueAiClient.StreamCallbacks(onDelta = {})
+                )
+            }.trim().take(260).takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
     fun fire(ctx: Context, id: Long) {
         val r = get(ctx, id) ?: return
         if (r.done) return
@@ -110,15 +182,20 @@ object YueReminders {
             Intent(ctx, YueAiChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val late = System.currentTimeMillis() - r.dueMs > 15 * 60_000L
+        val aiBody = runAiRoutineIfWithinCap(ctx, r)
+        val bodyText = aiBody ?: r.text
+        val late = aiBody == null && System.currentTimeMillis() - r.dueMs > 15 * 60_000L
         val builder = notificationBuilder(ctx)
             .setSmallIcon(R.drawable.ic_stat_yue)
             .setContentTitle(
-                if (late) ctx.getString(R.string.ai_reminder_was_due, formatDue(ctx, r.dueMs))
-                else ctx.getString(R.string.ai_reminder_title)
+                when {
+                    aiBody != null -> r.text
+                    late -> ctx.getString(R.string.ai_reminder_was_due, formatDue(ctx, r.dueMs))
+                    else -> ctx.getString(R.string.ai_reminder_title)
+                }
             )
-            .setContentText(r.text)
-            .setStyle(android.app.Notification.BigTextStyle().bigText(r.text))
+            .setContentText(bodyText)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(bodyText))
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(android.app.Notification.CATEGORY_REMINDER)
@@ -127,6 +204,16 @@ object YueReminders {
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT < 26) builder.setPriority(android.app.Notification.PRIORITY_HIGH).setDefaults(android.app.Notification.DEFAULT_ALL)
         runCatching { notifications(ctx).notify(notifId(id), builder.build()) }
+
+        nextRepeatDueMs(r.dueMs, r.repeatRule)?.let { nextDue ->
+            db(ctx).writableDatabase.update(
+                "ai_reminders",
+                ContentValues().apply { put("due_ms", nextDue) },
+                "id = ?",
+                arrayOf(id.toString())
+            )
+            schedule(ctx, id, nextDue)
+        }
     }
 
     fun formatDue(ctx: Context, ms: Long): String {

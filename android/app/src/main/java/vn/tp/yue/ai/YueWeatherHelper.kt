@@ -363,12 +363,14 @@ object YueWeatherHelper {
         val dates = d.optJSONArray("time") ?: return null
         val out = JSONArray()
         for (i in 0 until dates.length()) {
+            val wmo = d.optJSONArray("weather_code")?.optInt(i, -1) ?: -1
             out.put(
                 JSONObject().put("date", dates.optString(i))
                     .put("min_c", Math.round(d.optJSONArray("temperature_2m_min")?.optDouble(i, 0.0) ?: 0.0))
                     .put("max_c", Math.round(d.optJSONArray("temperature_2m_max")?.optDouble(i, 0.0) ?: 0.0))
                     .put("rain_pct", d.optJSONArray("precipitation_probability_max")?.optInt(i, 0) ?: 0)
-                    .put("condition", describeWmoLocalized(d.optJSONArray("weather_code")?.optInt(i, -1) ?: -1, isVi))
+                    .put("wmo", wmo)
+                    .put("condition", describeWmoLocalized(wmo, isVi))
             )
         }
         return out

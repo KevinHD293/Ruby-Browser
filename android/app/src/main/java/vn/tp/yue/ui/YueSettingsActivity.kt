@@ -157,6 +157,7 @@ class YueSettingsActivity : Activity() {
     }
 
     override fun onDestroy() {
+        aiState.releasePreview()
         dnsPage?.onPause()
         backReg?.release()
         uiScope.cancel()
@@ -233,6 +234,7 @@ class YueSettingsActivity : Activity() {
     }
 
     private fun navigateTo(page: Page, animate: Boolean = true) {
+        aiState.releasePreview()
         aiState = YueAiSettingsPage.State()
         val goingBack = page.depth < currentPage.depth
         if (!goingBack) scrollMemory[currentPage] = scrollView.scrollY
