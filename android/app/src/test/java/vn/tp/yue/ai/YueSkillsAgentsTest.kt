@@ -254,4 +254,25 @@ class YueSkillsAgentsTest {
     }
 
     // endregion
+
+    @Test
+    fun publishedSkillsMatchTheRightQuestions() {
+        val repo = YueAiRepository(ctx)
+        repo.seedDefaultSkillsIfEmpty()
+        val catalog = YueSkillHub.verify(File("../../cloudflare-worker/rules/ai-skills.json").readText())!!
+        YueSkillHub.apply(ctx, catalog)
+        fun top(q: String) = repo.matchSkills(q).map { it.name }
+        assertEquals("honor_notifications", top("Honor của em Zalo không báo, thông báo trễ quá").firstOrNull())
+        assertTrue(top("máy Honor nội địa có cài được CH Play không").contains("honor_china_rom"))
+        assertTrue(top("Magic 6 tụt pin nhanh và nóng máy").contains("honor_battery_heat"))
+        assertTrue(top("rằm tháng giêng năm nay là ngày mấy dương lịch").contains("lunar_calendar_helper"))
+        assertTrue(top("ngày giỗ ông 12/3 âm lịch").contains("lunar_calendar_helper"))
+        assertTrue(top("so sánh giá iPhone 17 trên Shopee với Thế Giới Di Động").contains("smart_shopping"))
+        assertTrue(top("tải TichPhong Share ở đâu").contains("tich_phong_ecosystem"))
+        // Everyday words must not pull these skills in.
+        val quiet = setOf("lunar_calendar_helper", "honor_china_rom")
+        for (q in listOf("bây giờ là mấy giờ", "máy 8GB RAM có đủ không", "dịch câu này sang tiếng Việt", "Gemini với ChatGPT cái nào hay")) {
+            assertTrue("$q -> ${top(q)}", top(q).none { it in quiet })
+        }
+    }
 }

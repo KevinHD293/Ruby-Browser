@@ -165,6 +165,13 @@ object YueAgentTools {
             required = emptyList()
         ),
         ToolSpec(
+            group = ToolGroup.CORE,
+            name = "lunar_calendar",
+            description = "Exact Vietnamese lunar calendar computed on the phone: solar <-> lunar date, can chi of year/month/day, solar term (tiết khí) and auspicious hours (giờ hoàng đạo). Use it for every lunar date, rằm, mùng 1, Tết, giỗ, can chi or giờ hoàng đạo question; never compute these yourself. Omit date for today.",
+            paramsJson = """{"date":{"type":"string","description":"YYYY-MM-DD or DD/MM/YYYY; omit for today"},"calendar":{"type":"string","description":"solar (default) if date is a solar date, lunar if it is a lunar date to convert"},"leap":{"type":"boolean","description":"With calendar lunar: the date is in the leap month"}}""",
+            required = emptyList()
+        ),
+        ToolSpec(
             group = ToolGroup.DEVICE,
             name = "prepare_call_or_sms",
             description = "Open the phone dialer or SMS composer pre-filled for user confirmation.",
@@ -297,6 +304,39 @@ object YueAgentTools {
     }
 
     /** Compact Hermes-style XML tool instructions for Gemma 4 / models without native JSON tool calling. */
+    internal fun lunarCalendar(args: JSONObject): ToolExecResult {
+        val raw = args.optString("date").trim()
+        val ymd: Triple<Int, Int, Int> = if (raw.isEmpty()) {
+            val c = java.util.Calendar.getInstance()
+            Triple(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH))
+        } else {
+            val iso = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})").find(raw)
+            val dmy = Regex("^(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4})").find(raw)
+            when {
+                iso != null -> Triple(iso.groupValues[1].toInt(), iso.groupValues[2].toInt(), iso.groupValues[3].toInt())
+                dmy != null -> Triple(dmy.groupValues[3].toInt(), dmy.groupValues[2].toInt(), dmy.groupValues[1].toInt())
+                else -> return ToolExecResult(JSONObject().put("ok", false).put("error", "Date must be YYYY-MM-DD or DD/MM/YYYY"))
+            }
+        }
+        val (y, m, d) = ymd
+        if (y !in 1800..2199 || m !in 1..12 || d !in 1..31) {
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "Date out of range (years 1800-2199)"))
+        }
+        val lunarInput = args.optString("calendar").trim().lowercase(Locale.ROOT).startsWith("lunar") ||
+            args.optString("calendar").trim().lowercase(Locale.ROOT).startsWith("am")
+        val solar = if (lunarInput) {
+            YueLunar.lunarToSolar(d, m, y, args.optBoolean("leap", false))
+                ?: return ToolExecResult(JSONObject().put("ok", false).put("error", "That lunar date does not exist (check the leap month or day 30)"))
+        } else {
+            Triple(d, m, y)
+        }
+        if (!lunarInput && YueLunar.jdToDate(YueLunar.jdFromDate(d, m, y)) != Triple(d, m, y)) {
+            return ToolExecResult(JSONObject().put("ok", false).put("error", "Invalid solar date"))
+        }
+        val out = YueLunar.describe(solar.first, solar.second, solar.third).put("ok", true)
+        return ToolExecResult(out)
+    }
+
     fun xmlToolInstructions(groups: Set<ToolGroup>): String {
         if (groups.isEmpty()) return ""
         val sb = StringBuilder("Nếu cần dùng công cụ, chỉ trả về 1 thẻ dạng <tool_call>{\"name\":\"...\",\"args\":{...}}</tool_call>:\n")
@@ -318,6 +358,7 @@ object YueAgentTools {
         "set_timer" -> if (isVi) "Đang mở hẹn giờ..." else "Opening timer..."
         "set_alarm" -> if (isVi) "Đang mở báo thức..." else "Opening alarm..."
         "reminder" -> if (isVi) "Đang sắp xếp lời nhắc..." else "Setting up reminders..."
+        "lunar_calendar" -> if (isVi) "Đang xem lịch âm..." else "Checking the lunar calendar..."
         "watch_page" -> if (isVi) "Đang đặt theo dõi trang..." else "Setting up page watch..."
         "open_app" -> if (isVi) "Đang mở ứng dụng..." else "Opening app..."
         "device_action" -> if (isVi) "Đang mở thiết lập thiết bị..." else "Opening device action..."
@@ -364,6 +405,7 @@ object YueAgentTools {
             "set_timer" -> setTimer(ctx, args.optInt("seconds", 60), args.optString("label"))
             "set_alarm" -> setAlarm(ctx, args.optInt("hour", 7), args.optInt("minute", 0), args.optString("label"))
             "reminder" -> YueAgentScheduling.reminder(ctx, args)
+            "lunar_calendar" -> lunarCalendar(args)
             "watch_page" -> YueAgentScheduling.watchPage(ctx, args)
             "open_app" -> openApp(ctx, args.optString("app_name"))
             "device_action" -> deviceAction(ctx, args.optString("action"), args.optString("target"))
