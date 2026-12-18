@@ -2,17 +2,18 @@
 
 ## `v1.1.4`
 
-A Yue tự làm thêm việc cho bạn: **nhắc việc**, **theo dõi trang** và **kho kỹ năng tự cập nhật** từ Yue Hub.
+A Yue giờ biết **nhắc việc**, **theo dõi trang web**, **xem lịch âm** và tự học thêm kỹ năng mới mà không cần cập nhật app.
 
-- **Nhắc việc:** nói tự nhiên như "chiều mai nhắc anh gọi khách" hay "thứ 7 này nhắc em đóng tiền điện". Đến giờ có thông báo với nút **Xong** và **Nhắc lại sau 10 phút**. Lời nhắc vẫn còn sau khi khởi động lại máy; lời nhắc bị lỡ lúc máy tắt sẽ hiện ngay khi mở máy.
-- **Theo dõi trang:** "theo dõi trang này, có chương mới thì báo anh". Yue đọc lại trang trong nền khi có mạng và chỉ báo khi có nội dung mới (hoặc chỉ khi có từ bạn cần, như "Chương", "còn hàng"). Việc này không tốn lượt AI; giờ đăng hay lượt xem thay đổi không bị tính là tin mới.
-- **Kho kỹ năng:** kỹ năng của Yue tự cập nhật từ Yue Hub mỗi 12 giờ, không cần ra bản app mới. Danh sách được ký số, app chỉ nhận đúng chữ ký của Yue và không bao giờ quay về bản cũ hơn. Kỹ năng bạn dạy không bị thay đổi, kỹ năng bạn đã xóa không tự quay lại.
-- **Cài đặt → A Yue AI** có thêm trang **Kỹ năng** (bật/tắt từng kỹ năng, thêm kỹ năng tùy chọn: Học tiếng Trung, Phụ bếp, Bạn đọc truyện), **Nhắc việc** và **Theo dõi trang**.
-- A Yue biết thứ trong tuần để hiểu đúng "thứ 7 này", "tuần sau".
-- **Lịch âm chính xác:** A Yue tự tính ngày âm, can chi, tiết khí và giờ hoàng đạo ngay trên máy (theo múi giờ Việt Nam), đổi ngày giỗ âm lịch sang dương lịch và nhắc trước.
-- **Kỹ năng mới trong kho:** hỏi đáp máy Honor (thông báo trễ, chạy nền; máy nội địa: CH Play, tiếng Việt, app rác, VoLTE, Wi-Fi; pin, sạc, nóng máy), lịch âm và ngày lành, mua sắm thông minh (so giá, đọc đánh giá, báo khi giảm giá), và hệ sinh thái Tịch Phong với trang chủ chính thức của từng app.
-- Trang **Hệ sinh thái** mở đúng trang chủ chính thức của Yue, TP Power Intelligence, TP Honor Toolkit và TichPhong Share.
-- Quyền mới: báo đúng giờ (`USE_EXACT_ALARM`) và chạy lại sau khi khởi động máy (`RECEIVE_BOOT_COMPLETED`), chỉ dùng cho nhắc việc và theo dõi trang.
+- **Nhắc việc:** cứ nói tự nhiên, như "chiều mai nhắc anh gọi khách" hay "thứ 7 này nhắc em đóng tiền điện". Đến giờ, Yue gửi thông báo, bạn bấm **Xong** hoặc **Nhắc lại sau 10 phút**. Tắt máy rồi mở lại thì lời nhắc vẫn còn.
+- **Theo dõi trang web:** đang đọc truyện, chờ hàng về hay chờ giảm giá? Chỉ cần nói "theo dõi trang này, có chương mới thì báo anh". Yue tự xem lại trang và chỉ báo khi thật sự có gì mới. Việc này không tốn lượt hỏi A Yue.
+- **Xem lịch âm:** hỏi ngày âm, rằm, mùng 1, ngày giỗ, can chi, tiết khí hay giờ hoàng đạo, A Yue đều trả lời đúng. Ngày giỗ theo âm lịch thì A Yue cho biết năm nay rơi vào ngày nào dương lịch, và nhắc trước cho bạn.
+- **A Yue biết thêm nhiều việc:**
+  - **Máy Honor:** hướng dẫn từng bước khi Zalo, Messenger báo trễ, máy tụt pin, nóng máy, sạc chậm. Máy nội địa thì có thêm CH Play, tiếng Việt, gỡ app rác, gọi VoLTE, Wi-Fi chập chờn.
+  - **Mua sắm:** so giá giữa các nơi bán, tóm tắt đánh giá sản phẩm, cảnh báo giá ảo, báo khi giảm giá.
+  - **Hệ sinh thái Tịch Phong:** biết các app của Tịch Phong và mở đúng trang chủ khi bạn muốn xem hoặc tải.
+- **Cài đặt → A Yue AI** có 3 mục mới: **Kỹ năng** (bật, tắt từng kỹ năng, thêm kỹ năng Học tiếng Trung, Phụ bếp, Bạn đọc truyện), **Nhắc việc** và **Theo dõi trang**.
+- Trang **Hệ sinh thái** mở đúng trang chủ của từng app.
+- Lần đầu dùng nhắc việc, Yue sẽ xin quyền gửi thông báo. Hãy cho phép để không lỡ lời nhắc.
 
 ---
 
