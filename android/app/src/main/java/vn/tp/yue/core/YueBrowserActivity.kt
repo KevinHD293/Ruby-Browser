@@ -5353,22 +5353,45 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab()
         val wv = tab?.webView
         if (tab == null || tab.isNtp || wv == null || !tab.url.startsWith("http")) {
-            prepareForInternalActivity()
-            startActivity(vn.tp.yue.ui.YueAiChatActivity.createBrowserIntent(this, initialQuery = initialQuery))
+            launchAiWithBrowserShot(initialQuery = initialQuery)
             return
         }
         wv.evaluateJavascript("(function(){try{return (document.body&&document.body.innerText?document.body.innerText:'').slice(0,60000);}catch(e){return '';}})()") { raw ->
             val excerpt = decodeEvaluateJsString(raw)
+            launchAiWithBrowserShot(
+                pageUrl = tab.url,
+                pageTitle = tab.title,
+                pageExcerpt = excerpt,
+                initialQuery = initialQuery
+            )
+        }
+    }
+
+    private fun launchAiWithBrowserShot(
+        pageUrl: String = "",
+        pageTitle: String = "",
+        pageExcerpt: String = "",
+        initialQuery: String = ""
+    ) {
+        val launched = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun fire(shotPath: String) {
+            if (!launched.compareAndSet(false, true) || isFinishing || isDestroyed) return
             prepareForInternalActivity()
             startActivity(
                 vn.tp.yue.ui.YueAiChatActivity.createBrowserIntent(
                     ctx = this,
-                    pageUrl = tab.url,
-                    pageTitle = tab.title,
-                    pageExcerpt = excerpt,
+                    pageUrl = pageUrl,
+                    pageTitle = pageTitle,
+                    pageExcerpt = pageExcerpt,
+                    screenshotPath = shotPath,
+                    autoAttachScreen = false,
                     initialQuery = initialQuery
                 )
             )
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ fire("") }, 250L)
+        vn.tp.yue.ai.YueScreenCaptureHelper.captureWindowToCache(this, "ayue_browser_screen.jpg") { path ->
+            fire(path)
         }
     }
 

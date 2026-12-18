@@ -25,6 +25,7 @@ object YueAiActionCardView {
             "memory", "skill" -> YueIcons.STAR
             "reminder" -> YueIcons.BELL
             "watch" -> YueIcons.RELOAD
+            "screenshot" -> YueIcons.IMAGE
             else -> YueIcons.FLASH
         }
 
@@ -84,7 +85,13 @@ object YueAiActionCardView {
                                 }
                             )
                         } else {
-                            val extIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                            val extIntent = Intent(Intent.ACTION_VIEW).apply {
+                                if (card.kind == "screenshot" && uri.scheme.equals("content", true)) {
+                                    setDataAndType(uri, "image/*")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                } else {
+                                    data = uri
+                                }
                                 if (card.actionPackage.isNotBlank()) setPackage(card.actionPackage)
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }

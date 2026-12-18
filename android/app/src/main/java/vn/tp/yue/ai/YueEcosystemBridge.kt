@@ -7,7 +7,13 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Signed 2-way Ecosystem Bridge between Yue Browser (A Yue) and Tich Phong Nhac Quan.
@@ -19,7 +25,18 @@ object YueEcosystemBridge {
 
     private const val NHAC_QUAN_PKG = "vn.io.nhacquan"
     private const val NHAC_QUAN_AUTHORITY = "vn.io.nhacquan.yuebridge"
+    private const val NHAC_QUAN_CATALOG_URL = "https://img.nhacquan.io.vn/catalog/init-v1.json"
     private val BRIDGE_URI: Uri = Uri.parse("content://$NHAC_QUAN_AUTHORITY")
+
+    private data class CatalogSongMeta(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val createdAt: Long
+    )
+
+    @Volatile
+    private var cachedNewest: Pair<Long, List<CatalogSongMeta>>? = null
 
     data class BridgeOutcome(
         val ok: Boolean,
@@ -278,6 +295,118 @@ object YueEcosystemBridge {
             )
         }
         return fallbackOpenNhacQuan(ctx, "nhacquan://chieu_anh_search", q)
+    }
+
+    fun playNewestSongs(ctx: Context, autoPlay: Boolean = true): BridgeOutcome {
+        if (!isNhacQuanBridgeReady(ctx)) return notReadyOutcome(ctx)
+        val newest = fetchNewestCatalogSongs()
+        if (newest.isNotEmpty()) {
+            val lead = newest.first()
+            if (autoPlay) {
+                val extras = Bundle().apply { putString("song_id", lead.id) }
+                val obj = callBridge(ctx, "play_song", lead.title, extras)
+                if (obj != null && obj.optBoolean("ok")) {
+                    val msg = buildString {
+                        append(nowPlaying(obj, "Đang phát bài mới nhất trên Nhạc Quán"))
+                        if (newest.size > 1) {
+                            append("\nTop bài mới phát hành:")
+                            for (i in 0 until minOf(5, newest.size)) {
+                                val s = newest[i]
+                                append('\n').append(i + 1).append(". ").append(s.title)
+                                if (s.artist.isNotBlank()) append(" - ").append(s.artist)
+                            }
+                        }
+                    }
+                    return BridgeOutcome(
+                        ok = true,
+                        message = msg,
+                        rawJson = obj,
+                        card = AgentActionCard(
+                            "app",
+                            lead.title,
+                            "Bài mới nhất trên Nhạc Quán • ${lead.artist.ifBlank { "Cổ Phong" }}",
+                            actionUrl = obj.optString("deepLink", "nhacquan://song/${lead.id}"),
+                            actionPackage = NHAC_QUAN_PKG
+                        )
+                    )
+                }
+            } else {
+                val sb = StringBuilder("Các bài mới nhất trên Nhạc Quán:\n")
+                for (i in 0 until minOf(6, newest.size)) {
+                    val s = newest[i]
+                    if (i > 0) sb.append('\n')
+                    sb.append(i + 1).append(". ").append(s.title)
+                    if (s.artist.isNotBlank()) sb.append(" - ").append(s.artist)
+                }
+                val arr = JSONArray()
+                for (s in newest.take(6)) {
+                    arr.put(JSONObject().put("id", s.id).put("title", s.title).put("artist", s.artist))
+                }
+                return BridgeOutcome(
+                    ok = true,
+                    message = sb.toString().trim(),
+                    rawJson = JSONObject().put("ok", true).put("items", arr),
+                    card = AgentActionCard("app", "Bài mới nhất • Nhạc Quán", "Mở trong Tịch Phong Nhạc Quán", actionUrl = "nhacquan://explore", actionPackage = NHAC_QUAN_PKG)
+                )
+            }
+        }
+        return browseNhacQuan(ctx, "newest", "", autoPlay = autoPlay)
+    }
+
+    private fun fetchNewestCatalogSongs(): List<CatalogSongMeta> {
+        val now = System.currentTimeMillis()
+        cachedNewest?.let { (ts, list) ->
+            if (now - ts < 5 * 60 * 1000L && list.isNotEmpty()) return list
+        }
+        val raw = runCatching {
+            val conn = (URL(NHAC_QUAN_CATALOG_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("Accept", "application/json")
+            }
+            try {
+                if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else null
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull() ?: return emptyList()
+
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+        val songsObj = root.optJSONObject("songs") ?: return emptyList()
+        val out = ArrayList<CatalogSongMeta>()
+        val keys = songsObj.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val item = songsObj.optJSONObject(id) ?: continue
+            val title = item.optString("title").trim()
+            if (title.isEmpty()) continue
+            val artist = item.optString("artist").trim()
+            val createdMs = parseCreatedAtMs(item.opt("created_at") ?: item.opt("createdAt"))
+            out.add(CatalogSongMeta(id, title, artist, createdMs))
+        }
+        if (out.isEmpty()) return emptyList()
+        val sorted = out.sortedWith(compareByDescending<CatalogSongMeta> { it.createdAt }.thenByDescending { it.id }).take(10)
+        cachedNewest = now to sorted
+        return sorted
+    }
+
+    private fun parseCreatedAtMs(raw: Any?): Long {
+        if (raw is Number) {
+            val v = raw.toLong()
+            return if (v in 1L..9_999_999_999L) v * 1000L else v
+        }
+        val s = raw?.toString()?.trim().orEmpty()
+        if (s.isEmpty()) return 0L
+        s.toLongOrNull()?.let { v ->
+            return if (v in 1L..9_999_999_999L) v * 1000L else v
+        }
+        for (fmt in listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd HH:mm:ss")) {
+            val parsed = runCatching {
+                SimpleDateFormat(fmt, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(s)?.time
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return 0L
     }
 
     fun browseNhacQuan(

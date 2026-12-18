@@ -321,8 +321,8 @@ class YueAiRepository(context: Context) {
             ),
             AiSkill(
                 "yoyo_screen_translator",
-                "dich man hinh, yoyo, tieng trung tren man hinh",
-                "Neu man hinh hoac clipboard co Han tu (YOYO/app Trung Quoc), dich muot sang tieng Viet va giai thich ro chuc nang tung nut UI. Neu user muon nho YOYO, luon dich sang tieng Trung gian the qua `handoff_assistant`."
+                "dich man hinh, dich anh man hinh, translate screen, yoyo, tieng trung tren man hinh, chup man hinh",
+                "Khi co anh man hinh hoac van ban tren man hinh can dich: (1) Dich toan bo noi dung nhin thay sang tieng Viet tu nhien (ho tro Trung, Anh, Nhat, Han...), giu dung thu tu tu tren xuong duoi, bo qua thanh trang thai gio/pin; (2) Neu la giao dien app, menu cai dat hoac thong bao loi (dac biet YOYO/app Trung Quoc), giai thich ngan gon tac dung tung nut bam quan trong; (3) Neu user muon nho YOYO, dich sang tieng Trung gian the qua handoff_assistant."
             ),
             AiSkill(
                 "deep_article_analyst",
@@ -365,7 +365,7 @@ class YueAiRepository(context: Context) {
                 "Kiem tra kho `ai_memory` va chu dong goi `recall_past_chats` de doi chieu ngu canh cac phien tro chuyen cu, giu mach hoi thoai xuyen suot."
             )
         )
-        val upgradeNames = setOf("yue_browser_expert", "morning_briefing")
+        val upgradeNames = setOf("yue_browser_expert", "morning_briefing", "yoyo_screen_translator")
         val db = dbHelper.writableDatabase
         if (count > 0 && savedVer < 4) {
             // Rows seeded before v4 have no source; built-in names go back to the catalog so it can update them.
@@ -517,7 +517,7 @@ class YueAiRepository(context: Context) {
         const val SOURCE_BUILTIN = "builtin"
         const val SOURCE_HUB = "hub"
         const val SOURCE_USER = "user"
-        private const val BUILTIN_SKILLS_VERSION = 4
+        private const val BUILTIN_SKILLS_VERSION = 5
         private val NON_WORD_RE = Regex("[^\\p{L}\\p{N}]+")
 
         /** Triggers shipped in version 2 that were too broad. */

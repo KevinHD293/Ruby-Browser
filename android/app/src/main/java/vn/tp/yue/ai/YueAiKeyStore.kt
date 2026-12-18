@@ -24,6 +24,7 @@ object YueAiKeyStore {
     private const val K_ALWAYS_SPEAK_TEXT = "ai_always_speak_text"
     private const val K_CONTINUOUS_VOICE = "ai_continuous_voice_v2"
     private const val K_VOICE_ENGINE = "ai_voice_engine"
+    private const val K_STT_MODE = "ai_stt_mode"
     private const val K_FLOATING_OVERLAY = "ai_floating_overlay"
     private const val K_BROWSER_FAB = "ai_browser_fab"
     private const val K_BROWSER_FAB_RIGHT = "ai_browser_fab_right"
@@ -192,6 +193,16 @@ object YueAiKeyStore {
 
     fun setVoiceEngine(ctx: Context, engine: String) {
         prefs(ctx).edit().putString(K_VOICE_ENGINE, if (engine == "edge") "edge" else "device").apply()
+    }
+
+    const val STT_MODE_DEVICE = "device"
+    const val STT_MODE_AI = "ai"
+
+    fun getSttMode(ctx: Context): String =
+        prefs(ctx).getString(K_STT_MODE, STT_MODE_DEVICE) ?: STT_MODE_DEVICE
+
+    fun setSttMode(ctx: Context, mode: String) {
+        prefs(ctx).edit().putString(K_STT_MODE, if (mode == STT_MODE_AI) STT_MODE_AI else STT_MODE_DEVICE).apply()
     }
 
     fun isFloatingOverlayMode(ctx: Context): Boolean =

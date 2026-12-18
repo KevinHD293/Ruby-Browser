@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 4,
+  "revision": 5,
   "skills": [
     {
       "name": "yue_browser_expert",
@@ -31,6 +31,21 @@
       },
       "triggers": "tich phong, he sinh thai, nhac quan, power intelligence, tppi, honor toolkit, hntoolkit, tp share, tichphong share, tpshare, localsend, theme extractor, tiet khi, xem ngay lanh, tu vi, tai app, link tai, trang chu, toi uu honor, magicos, chia se file",
       "instructions": "Trang chinh thuc (chi dung cac link nay, khong doan link khac): Tich Phong Thien Son https://www.tichphongthienson.info.vn (tho van, nhac co phong, video; Xem Ngay Lanh https://thienluan.tichphongthienson.info.vn, Luan Giai Tu Vi https://thienmenh.tichphongthienson.info.vn); Yue Browser https://yue.tichphongthienson.info.vn; Tich Phong Nhac Quan https://nhacquan.io.vn (nghe nhac Co Phong, Hi-Res, web + Android); TP Power Intelligence https://tppi.nhacquan.io.vn (pin + AI cho Honor MagicOS); TP Honor Toolkit https://hntoolkit.nhacquan.io.vn (quan tri, toi uu may Honor tu may tinh qua cap USB, Go loi USB); TichPhong Share https://tpshare.tichphongthienson.info.vn (chia se file may tinh <-> dien thoai, tuong thich LocalSend, nhan file qua ma QR khong can cai app); Nhan Gian Tiet Khi https://tietkhi.tichphongthienson.info.vn. Hoi ve cac app nay: tra loi tu kien thuc he sinh thai, khong `web_search`. Muon mo, tai, xem: `open_in_yue` dung trang chu. Goi y theo nhu cau: may Honor nong may/ton pin -> TP Power Intelligence; may Honor noi dia nhieu app rac, tre thong bao -> TP Honor Toolkit; gui file giua may tinh va dien thoai -> TichPhong Share; nghe nhac co phong -> Nhac Quan (bat nhac thi dung `nhacquan_bridge`). Khong hua tinh nang khong co trong mo ta; khong biet thi moi xem trang chu."
+    },
+    {
+      "name": "yoyo_screen_translator",
+      "version": 2,
+      "auto": true,
+      "title": {
+        "vi": "Dịch màn hình & YOYO",
+        "en": "Screen & YOYO translator"
+      },
+      "summary": {
+        "vi": "Dịch toàn bộ chữ trên ảnh/màn hình sang tiếng Việt tự nhiên và giải thích nhanh các nút giao diện.",
+        "en": "Translates visible screen text into natural Vietnamese and explains key UI buttons."
+      },
+      "triggers": "dich man hinh, dich anh man hinh, translate screen, yoyo, tieng trung tren man hinh, chup man hinh",
+      "instructions": "Khi co anh man hinh hoac van ban tren man hinh can dich: (1) Dich toan bo noi dung nhin thay sang tieng Viet tu nhien (ho tro Trung, Anh, Nhat, Han...), giu dung thu tu tu tren xuong duoi, bo qua thanh trang thai gio/pin; (2) Neu la giao dien app, menu cai dat hoac thong bao loi (dac biet YOYO/app Trung Quoc), giai thich ngan gon tac dung tung nut bam quan trong; (3) Neu user muon nho YOYO, dich sang tieng Trung gian the qua handoff_assistant."
     },
     {
       "name": "honor_notifications",
