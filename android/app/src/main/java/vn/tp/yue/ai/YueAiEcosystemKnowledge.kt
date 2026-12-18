@@ -218,7 +218,8 @@ object YueAiEcosystemKnowledge {
         }
 
         // Dynamic suffix (kept at tail to maximize prefix cache hits)
-        val nowStr = SimpleDateFormat("HH:mm, dd/MM/yyyy", Locale.getDefault()).format(Date())
+        // Weekday and ISO date let the model resolve "thứ 7 này" or "chiều mai" for reminders.
+        val nowStr = SimpleDateFormat("HH:mm, EEEE dd/MM/yyyy ('ISO' yyyy-MM-dd)", Locale("vi")).format(Date())
         sb.append("\n\nThời gian hiện tại: ").append(nowStr).append('.')
         if (weatherBrief.isNotBlank()) {
             sb.append('\n').append(weatherBrief)

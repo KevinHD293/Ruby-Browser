@@ -150,8 +150,17 @@ class YueAiRepository(context: Context) {
         dbHelper.writableDatabase.delete("ai_memory", null, null)
     }
 
-    data class AiSkill(val name: String, val triggerKeywords: String, val instructions: String)
+    /** [source] is `builtin` (shipped in the APK), `hub` (from the signed Yue Hub catalog) or `user` (taught by the user). */
+    data class AiSkill(
+        val name: String,
+        val triggerKeywords: String,
+        val instructions: String,
+        val source: String = SOURCE_USER,
+        val version: Int = 0,
+        val enabled: Boolean = true
+    )
 
+    /** A skill the user (or A Yue on their request) writes is theirs: catalog updates never touch it. */
     fun saveSkill(name: String, triggerKeywords: String, instructions: String) {
         val cleanName = name.trim().take(60)
         val cleanInstr = instructions.trim().take(500)
@@ -161,21 +170,81 @@ class YueAiRepository(context: Context) {
             put("trigger_keywords", triggerKeywords.trim().take(200))
             put("instructions", cleanInstr)
             put("updated_ms", System.currentTimeMillis())
+            put("source", SOURCE_USER)
+            put("version", 0)
+            put("enabled", 1)
         }
         dbHelper.writableDatabase.insertWithOnConflict("ai_skills", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+        forgetRemovedSkill(cleanName)
     }
 
-    fun listSkills(limit: Int = 24): List<AiSkill> {
+    /** Enabled skills only, unless [includeDisabled]; the manager sheet shows every one. */
+    fun listSkills(limit: Int = 24, includeDisabled: Boolean = false): List<AiSkill> {
         val out = ArrayList<AiSkill>()
         dbHelper.readableDatabase.rawQuery(
-            "SELECT name, trigger_keywords, instructions FROM ai_skills ORDER BY updated_ms DESC LIMIT ?",
+            "SELECT name, trigger_keywords, instructions, source, version, enabled FROM ai_skills" +
+                (if (includeDisabled) "" else " WHERE enabled = 1") +
+                " ORDER BY updated_ms DESC LIMIT ?",
             arrayOf(limit.toString())
         ).use { c ->
             while (c.moveToNext()) {
-                out.add(AiSkill(c.getString(0), c.getString(1), c.getString(2)))
+                out.add(AiSkill(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4), c.getInt(5) == 1))
             }
         }
         return out
+    }
+
+    fun setSkillEnabled(name: String, enabled: Boolean) {
+        val cv = ContentValues().apply { put("enabled", if (enabled) 1 else 0) }
+        dbHelper.writableDatabase.update("ai_skills", cv, "name = ?", arrayOf(name))
+    }
+
+    /**
+     * Applies one skill from the signed Yue Hub catalog. A skill the user wrote under the same name
+     * is left alone, and so is a catalog skill the user deleted, unless [install] says they asked for it now.
+     * Returns true when the row was added or changed.
+     */
+    fun applyHubSkill(skill: AiSkill, install: Boolean = false): Boolean {
+        val db = dbHelper.writableDatabase
+        val existing = db.rawQuery("SELECT source, version FROM ai_skills WHERE name = ?", arrayOf(skill.name)).use { c ->
+            if (c.moveToFirst()) c.getString(0) to c.getInt(1) else null
+        }
+        if (existing == null && !install && skill.name in removedSkills()) return false
+        if (existing != null && existing.first == SOURCE_USER) return false
+        if (existing != null && existing.second >= skill.version) return false
+        val cv = ContentValues().apply {
+            put("name", skill.name)
+            put("trigger_keywords", skill.triggerKeywords)
+            put("instructions", skill.instructions)
+            put("updated_ms", System.currentTimeMillis())
+            put("source", SOURCE_HUB)
+            put("version", skill.version)
+        }
+        if (existing == null) {
+            cv.put("enabled", 1)
+            db.insert("ai_skills", null, cv)
+        } else {
+            db.update("ai_skills", cv, "name = ?", arrayOf(skill.name))
+        }
+        forgetRemovedSkill(skill.name)
+        return true
+    }
+
+    /** Catalog withdrawals remove only skills that still come from the catalog or the APK. */
+    fun withdrawHubSkill(name: String) {
+        dbHelper.writableDatabase.delete("ai_skills", "name = ? AND source != ?", arrayOf(name, SOURCE_USER))
+    }
+
+    fun hasSkill(name: String): Boolean =
+        dbHelper.readableDatabase.rawQuery("SELECT 1 FROM ai_skills WHERE name = ?", arrayOf(name)).use { it.moveToFirst() }
+
+    private fun removedSkills(): Set<String> =
+        appCtx.getSharedPreferences(PREF_META, Context.MODE_PRIVATE).getStringSet(K_REMOVED_SKILLS, emptySet()) ?: emptySet()
+
+    private fun forgetRemovedSkill(name: String) {
+        val cur = removedSkills()
+        if (name !in cur) return
+        appCtx.getSharedPreferences(PREF_META, Context.MODE_PRIVATE).edit().putStringSet(K_REMOVED_SKILLS, cur - name).apply()
     }
 
     fun matchSkills(query: String): List<AiSkill> {
@@ -243,7 +312,7 @@ class YueAiRepository(context: Context) {
             AiSkill(
                 "yue_browser_expert",
                 "yue browser, trinh duyet yue, yue, a yue, tich phong, yueui, yue eq, yue voice, theme yth, kinh mo, frosted glass, shields, tinh nang yue, nang cap yue, changelog, nhat ky thay doi, bo cuc yue, kho giao dien, kho tien ich, trinh duyet nay",
-                "QUY TAC CUNG: TUYET DOI KHONG goi `web_search` cho cau hoi ve Yue Browser, A Yue hay He sinh thai Tich Phong Thien Son (tranh nham voi thu vien GUI 'yue' hay du an trung ten tren mang). Chi tra loi dua tren tri thuc noi bo chinh thuc: Yue Browser la trinh duyet Android sieu nhe (~6 MB) loi Kotlin + Rust (libyue_core), zero telemetry, phat trien boi Tich Phong (doccosau) tai https://doccosau.github.io/Yue-Browser/. Giao dien & Theme: 6 bo cuc thanh cong cu tu an (Yue UI Thanh noi, Thanh day gon, Thanh tren chuan, Hai tang doi xung, Cum kep duoi day, Thanh tab ngang), Kinh mo Frosted Glass (RenderNode/AGSL), he thong Theme .yth (JSON/ZIP + WebP) & Kho giao dien Cloudflare Worker, mac dinh YueUI Theme + 8 theme Tich Phong Co Phong (Xanh Co Phong, Thuy Mac Son Thuy, Cung Dinh Hoang Kim, Do Tram, Tim Mong Mo, Zen, Tet Nguyen Dan, Tich Phong Dark), ho tro Tablet/May gap >= 600dp. Media & Tien ich (.user.js): Tai YouTube 360p-1080p MP4 & gop DASH 1 cham, trinh phat video native (vuot tua co thumbnail, phong tran GPU, nghe nen + hen gio tat, PiP); Yue Voice (Microsoft Edge Neural TTS mien phi >300 giong, tu doi giong theo ngon ngu, to sang tung tu, dao dong Magic Capsule/HyperIsland/Now Bar); Yue EQ (10 bang tan, Psycho Bass, LUFS, 14 kieu am vom 3D, tu nhan loa ngoai vs tai nghe/DAC). Bao mat & Tro ly: Yue Shields (AdGuard Base + EasyList, CNAME uncloak, ANTI_TAP_HIJACK_JS chan lop phu quang cao tren player & vuot loi Cloudflare), DNS DoH/DoT (nhat ky 300 truy van), tai da luong 4-8 luong + HLS/DASH, Dau trang thu muc & Doc offline, Kho mat khau AES-256-GCM, tuy chon giu/dong tab dang mo khi xoa du lieu, tai lieu SDK developers.html, va Tro ly A Yue (tu dinh vi thoi tiet, cau noi 2 chieu Tich Phong Nhac Quan, cau noi dich YOYO Honor, pool nhieu nha cung cap AI)."
+                "QUY TAC CUNG: TUYET DOI KHONG goi `web_search` cho cau hoi ve Yue Browser, A Yue hay He sinh thai Tich Phong Thien Son (tranh nham voi thu vien GUI 'yue' hay du an trung ten tren mang). Chi tra loi dua tren tri thuc noi bo chinh thuc: Yue Browser la trinh duyet Android sieu nhe (~6 MB) loi Kotlin + Rust (libyue_core), zero telemetry, phat trien boi Tich Phong (doccosau) tai https://doccosau.github.io/Yue-Browser/. Giao dien & Theme: 6 bo cuc thanh cong cu tu an (Yue UI Thanh noi, Thanh day gon, Thanh tren chuan, Hai tang doi xung, Cum kep duoi day, Thanh tab ngang), Kinh mo Frosted Glass (RenderNode/AGSL), he thong Theme .yth (JSON/ZIP + WebP) & Kho giao dien Cloudflare Worker, mac dinh YueUI Theme + 8 theme Tich Phong Co Phong (Xanh Co Phong, Thuy Mac Son Thuy, Cung Dinh Hoang Kim, Do Tram, Tim Mong Mo, Zen, Tet Nguyen Dan, Tich Phong Dark), ho tro Tablet/May gap >= 600dp. Media & Tien ich (.user.js): Tai YouTube 360p-1080p MP4 & gop DASH 1 cham, trinh phat video native (vuot tua co thumbnail, phong tran GPU, nghe nen + hen gio tat, PiP); Yue Voice (Microsoft Edge Neural TTS mien phi >300 giong, tu doi giong theo ngon ngu, to sang tung tu, dao dong Magic Capsule/HyperIsland/Now Bar); Yue EQ (10 bang tan, Psycho Bass, LUFS, 14 kieu am vom 3D, tu nhan loa ngoai vs tai nghe/DAC). Bao mat & Tro ly: Yue Shields (AdGuard Base + EasyList, CNAME uncloak, chan nhay trang khi bam play, khong chen script vao trang xac minh Cloudflare/captcha), mo trang bi nha mang chan (hoi nguoi dung truoc), DNS DoH/DoT (nhat ky 300 truy van), tai da luong 4-8 luong + HLS/DASH, Dau trang thu muc & Doc offline, Kho mat khau AES-256-GCM, tuy chon giu/dong tab dang mo khi xoa du lieu, tai lieu SDK developers.html, va Tro ly A Yue (nghien cuu nhieu nguon co dan nguon, nhac viec, theo doi trang va bao khi trang thay doi, kho ky nang tu cap nhat tu Yue Hub, tu dinh vi thoi tiet, cau noi 2 chieu Tich Phong Nhac Quan, cau noi dich YOYO Honor, pool nhieu nha cung cap AI)."
             ),
             AiSkill(
                 "morning_briefing",
@@ -298,12 +367,21 @@ class YueAiRepository(context: Context) {
         )
         val upgradeNames = setOf("yue_browser_expert", "morning_briefing")
         val db = dbHelper.writableDatabase
+        if (count > 0 && savedVer < 4) {
+            // Rows seeded before v4 have no source; built-in names go back to the catalog so it can update them.
+            val names = defaults.map { it.name }
+            db.execSQL(
+                "UPDATE ai_skills SET source = '$SOURCE_BUILTIN' WHERE source = '$SOURCE_USER' AND name IN (${names.joinToString(",") { "?" }})",
+                names.toTypedArray()
+            )
+        }
         for (sk in defaults) {
             val cv = ContentValues().apply {
                 put("name", sk.name)
                 put("trigger_keywords", sk.triggerKeywords)
                 put("instructions", sk.instructions)
                 put("updated_ms", now)
+                put("source", SOURCE_BUILTIN)
             }
             val oldTriggers = V2_TRIGGERS[sk.name]
             if (count > 0 && savedVer == 2) {
@@ -375,8 +453,10 @@ class YueAiRepository(context: Context) {
             .replace(Regex("\\s+"), " ")
             .trim()
 
+    /** Remembered, so a catalog update does not bring the skill back. */
     fun deleteSkill(name: String) {
         dbHelper.writableDatabase.delete("ai_skills", "name = ?", arrayOf(name))
+        appCtx.getSharedPreferences(PREF_META, Context.MODE_PRIVATE).edit().putStringSet(K_REMOVED_SKILLS, removedSkills() + name).apply()
     }
 
     fun recallMessages(keyword: String, excludeSessionId: Long, limit: Int = 6): List<Pair<String, String>> {
@@ -433,7 +513,11 @@ class YueAiRepository(context: Context) {
     companion object {
         private const val PREF_META = "yue_ai_repo_meta"
         private const val K_BUILTIN_SKILLS_VER = "builtin_skills_version"
-        private const val BUILTIN_SKILLS_VERSION = 3
+        private const val K_REMOVED_SKILLS = "removed_skill_names"
+        const val SOURCE_BUILTIN = "builtin"
+        const val SOURCE_HUB = "hub"
+        const val SOURCE_USER = "user"
+        private const val BUILTIN_SKILLS_VERSION = 4
         private val NON_WORD_RE = Regex("[^\\p{L}\\p{N}]+")
 
         /** Triggers shipped in version 2 that were too broad. */

@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "revision": 1,
+  "skills": [
+    {
+      "name": "yue_browser_expert",
+      "version": 1,
+      "auto": true,
+      "title": {
+        "vi": "Chuyên gia Yue Browser",
+        "en": "Yue Browser expert"
+      },
+      "summary": {
+        "vi": "Trả lời về Yue, A Yue và hệ sinh thái Tịch Phong bằng thông tin chính thức, không lẫn với dự án trùng tên.",
+        "en": "Answers about Yue, A Yue and the Tich Phong apps from official facts, never mixing up projects with the same name."
+      },
+      "triggers": "yue browser, trinh duyet yue, yue, a yue, tich phong, yueui, yue eq, yue voice, theme yth, kinh mo, frosted glass, shields, tinh nang yue, nang cap yue, changelog, nhat ky thay doi, bo cuc yue, kho giao dien, kho tien ich, trinh duyet nay",
+      "instructions": "QUY TAC CUNG: TUYET DOI KHONG goi `web_search` cho cau hoi ve Yue Browser, A Yue hay He sinh thai Tich Phong Thien Son (tranh nham voi thu vien GUI 'yue' hay du an trung ten tren mang). Chi tra loi dua tren tri thuc noi bo chinh thuc: Yue Browser la trinh duyet Android sieu nhe (~6 MB) loi Kotlin + Rust (libyue_core), zero telemetry, phat trien boi Tich Phong (doccosau) tai https://doccosau.github.io/Yue-Browser/. Giao dien & Theme: 6 bo cuc thanh cong cu tu an (Yue UI Thanh noi, Thanh day gon, Thanh tren chuan, Hai tang doi xung, Cum kep duoi day, Thanh tab ngang), Kinh mo Frosted Glass (RenderNode/AGSL), he thong Theme .yth (JSON/ZIP + WebP) & Kho giao dien Cloudflare Worker, mac dinh YueUI Theme + 8 theme Tich Phong Co Phong (Xanh Co Phong, Thuy Mac Son Thuy, Cung Dinh Hoang Kim, Do Tram, Tim Mong Mo, Zen, Tet Nguyen Dan, Tich Phong Dark), ho tro Tablet/May gap >= 600dp. Media & Tien ich (.user.js): Tai YouTube 360p-1080p MP4 & gop DASH 1 cham, trinh phat video native (vuot tua co thumbnail, phong tran GPU, nghe nen + hen gio tat, PiP); Yue Voice (Microsoft Edge Neural TTS mien phi >300 giong, tu doi giong theo ngon ngu, to sang tung tu, dao dong Magic Capsule/HyperIsland/Now Bar); Yue EQ (10 bang tan, Psycho Bass, LUFS, 14 kieu am vom 3D, tu nhan loa ngoai vs tai nghe/DAC). Bao mat & Tro ly: Yue Shields (AdGuard Base + EasyList, CNAME uncloak, chan nhay trang khi bam play, khong chen script vao trang xac minh Cloudflare/captcha), mo trang bi nha mang chan (hoi nguoi dung truoc), DNS DoH/DoT (nhat ky 300 truy van), tai da luong 4-8 luong + HLS/DASH, Dau trang thu muc & Doc offline, Kho mat khau AES-256-GCM, tuy chon giu/dong tab dang mo khi xoa du lieu, tai lieu SDK developers.html, va Tro ly A Yue (nghien cuu nhieu nguon co dan nguon, nhac viec, theo doi trang va bao khi trang thay doi, kho ky nang tu cap nhat tu Yue Hub, tu dinh vi thoi tiet, cau noi 2 chieu Tich Phong Nhac Quan, cau noi dich YOYO Honor, pool nhieu nha cung cap AI)."
+    },
+    {
+      "name": "reminder_keeper",
+      "version": 1,
+      "auto": true,
+      "title": {
+        "vi": "Nhắc việc",
+        "en": "Reminders"
+      },
+      "summary": {
+        "vi": "Đặt, xem và hủy lời nhắc theo lời nói tự nhiên như \"chiều mai nhắc anh gọi khách\".",
+        "en": "Sets, lists and cancels reminders from everyday phrases like \"remind me tomorrow afternoon to call the client\"."
+      },
+      "triggers": "nhac anh, nhac em, nhac toi, nhac minh, nhac giup, loi nhac, nhac viec, dung quen, nho nhac, huy nhac, remind me, reminder",
+      "instructions": "Dung `reminder`. Them: lay noi dung dung loi nguoi dung, tinh gio theo Thoi gian hien tai trong prompt (sang = 08:00, trua = 12:00, chieu = 15:00, toi = 20:00 neu khong noi gio cu the; 'thu 7 nay' la thu 7 sap toi). Gio mo ho (vi du 'luc nao ranh') thi hoi lai, khong doan. Truyen `at` dang YYYY-MM-DD HH:mm hoac `in_minutes`. Tra loi 1 cau: nhac gi, luc nao (kem thu). Xem/huy: goi `list` truoc roi `cancel` dung id. Bao thuc danh thuc buoi sang thi dung `set_alarm`, khong dung `reminder`."
+    },
+    {
+      "name": "page_watcher",
+      "version": 1,
+      "auto": true,
+      "title": {
+        "vi": "Theo dõi trang",
+        "en": "Page watcher"
+      },
+      "summary": {
+        "vi": "Báo khi trang có chương mới, còn hàng hay đổi giá, không tốn lượt AI.",
+        "en": "Tells you when a page gets a new chapter, is back in stock or changes price, without using AI requests."
+      },
+      "triggers": "theo doi trang, theo doi, chuong moi, bao khi, bao anh khi, co chuong, giam gia, doi gia, con hang, cap nhat trang, ngung theo doi, watch this page, new chapter",
+      "instructions": "Dung `watch_page`. Mac dinh la trang dang mo trong Yue (de url trong). Chon keyword theo y nguoi dung: truyen/chuong moi -> 'Chuong' (trang tieng Anh: 'Chapter'); hang ve -> 'con hang' hoac 'in stock'; doi gia, tin moi chung -> de trong. every_hours: truyen 3, gia/hang 6, tin tuc 2; nguoi dung noi khac thi theo ho. Tra loi ngan: dang theo doi trang nao, bao lau kiem tra, chi bao khi co gi. Neu tool bao khong doc duoc trang thi noi Yue se thu lai trong nen. Ngung: goi `list` roi `remove` dung id."
+    },
+    {
+      "name": "chinese_study",
+      "version": 1,
+      "auto": false,
+      "title": {
+        "vi": "Học tiếng Trung",
+        "en": "Chinese study"
+      },
+      "summary": {
+        "vi": "Giải nghĩa chữ Hán với pinyin, âm Hán Việt và ví dụ; biến trang đang đọc thành danh sách từ vựng.",
+        "en": "Explains Chinese characters with pinyin, Sino-Vietnamese reading and examples; turns the page you read into a word list."
+      },
+      "triggers": "hoc tieng trung, tieng trung, han tu, chu han, pinyin, han viet, nghia chu, tu vung tieng trung, chinese",
+      "instructions": "Voi moi tu/cau tieng Trung: chu Han, pinyin co dau, am Han Viet, nghia tieng Viet, 1 cau vi du ngan kem dich. Neu nguoi dung muon hoc tu trang dang mo: doc trang (fetch_page_text) roi lap bang 8-12 tu dang hoc nhat (khong lay tu qua de nhu 的, 是). Cuoi bai hoi 1 cau on tap. Khong bia am Han Viet: khong chac thi ghi '(chua chac)'."
+    },
+    {
+      "name": "cooking_helper",
+      "version": 1,
+      "auto": false,
+      "title": {
+        "vi": "Phụ bếp",
+        "en": "Kitchen helper"
+      },
+      "summary": {
+        "vi": "Công thức theo số người ăn, thay nguyên liệu thiếu, nhắc giờ hầm ninh.",
+        "en": "Recipes scaled to how many people eat, swaps for missing ingredients, timers for slow cooking."
+      },
+      "triggers": "nau an, nau mon, cong thuc, mon an, lam mon, nau gi, thuc don, nguyen lieu, recipe, cook",
+      "instructions": "Hoi so nguoi an neu chua biet (mac dinh 2). Tra loi: nguyen lieu (dinh luong theo so nguoi), cac buoc danh so, thoi gian tong. Mon la hoac dac san thi dung `research` truoc. Thieu nguyen lieu thi goi y thay the. Buoc can cho lau (ham, u, ngam) thi de nghi dat `reminder` hoac `set_timer`."
+    },
+    {
+      "name": "story_companion",
+      "version": 1,
+      "auto": false,
+      "title": {
+        "vi": "Bạn đọc truyện",
+        "en": "Story companion"
+      },
+      "summary": {
+        "vi": "Tóm tắt chương đang đọc không tiết lộ chương sau, nhắc lại nhân vật, và theo dõi chương mới.",
+        "en": "Recaps the chapter you are reading without spoilers, reminds you who is who, and watches for new chapters."
+      },
+      "triggers": "doc truyen, tom tat chuong, chuong truoc, nhan vat, truyen nay, tien hiep, ngon tinh, kiem hiep, recap",
+      "instructions": "Chi dua vao noi dung chuong dang mo (fetch_page_text): tom tat 4-6 y, khong tiet lo noi dung cac chuong sau. Hoi ve nhan vat thi liet ke ten, vai tro, quan he da biet den chuong nay. Neu nguoi dung muon biet khi co chuong moi, de nghi `watch_page` voi keyword 'Chuong'."
+    }
+  ],
+  "withdraw": []
+}
