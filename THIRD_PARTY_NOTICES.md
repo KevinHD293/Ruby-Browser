@@ -22,11 +22,13 @@ Yue Browser uses the following open-source libraries and community filter lists.
 - **edge-tts-rust** (Initsnow) — MIT. Yue's Edge voice engine (`rust/yue-core/src/edge_tts`) is an independent implementation that follows its protocol notes and Sec-MS-GEC token algorithm.
 
 ## Community Adblock Filter Lists (Default Subscriptions & Built-in Shields)
-- **Brave Adblock Lists** (Specific, Android Specific, Unbreak) — Brave Software (MPL-2.0)
-- **uBlock Origin uAssets** (Filters, Quick Fixes, Unbreak, Annoyances) — uBlock Origin Contributors (GPL-3.0)
-- **ABPVN (Vietnam Ads)** — ABPVN Contributors (CC BY-SA / GPL)
-- **EasyList / EasyPrivacy / Fanboy Cookie Monster** — EasyList Authors (CC BY-SA 3.0 / GPL-3.0)
-- **AdGuard Filters** — AdGuard Software (GPL-3.0)
-- **Peter Lowe AdServers** — Peter Lowe
+The compiled adblock snapshot (`assets/shields.dat`) and default filter subscriptions incorporate community filter lists governed by their respective upstream licenses, all compatible with Yue Browser's `GNU GPL-3.0` source license:
+
+- **Brave Adblock Lists** (Specific, Android Specific, Unbreak) — Brave Software (`MPL-2.0`) — <https://github.com/brave/adblock-lists>
+- **uBlock Origin uAssets** (Filters, Quick Fixes, Unbreak, Annoyances) — uBlock Origin Contributors (`GPL-3.0`) — <https://github.com/uBlockOrigin/uAssets>
+- **ABPVN (Vietnam Ads)** — ABPVN Contributors (`CC BY-SA 3.0 / GPL-3.0`) — <https://github.com/abpvn/abpvn>
+- **EasyList / EasyPrivacy / Fanboy Cookie Monster** — EasyList Authors (`CC BY-SA 3.0 / GPL-3.0`) — <https://github.com/easylist/easylist>
+- **AdGuard Filters** — AdGuard Software (`GPL-3.0`) — <https://github.com/AdguardTeam/AdguardFilters>
+- **Peter Lowe AdServers** — Peter Lowe — <https://pgl.yoyo.org/adservers/>
 
 To request compliance info or report a notice issue, please open an issue at [github.com/doccosau/Yue-Browser](https://github.com/doccosau/Yue-Browser).
