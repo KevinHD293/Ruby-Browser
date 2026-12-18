@@ -14,6 +14,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -54,6 +55,8 @@ import vn.tp.yue.ai.YueAiSpeechInput
 import vn.tp.yue.ai.YueAiVoiceEngine
 import vn.tp.yue.ai.YueDeviceAssistants
 import vn.tp.yue.ai.YueLocalActionRouter
+import vn.tp.yue.ai.YueScreenCaptureHelper
+import vn.tp.yue.ai.YueScreenCaptureService
 import vn.tp.yue.core.YueBrowserActivity
 import java.io.ByteArrayOutputStream
 
@@ -120,6 +123,9 @@ class YueAiChatActivity : Activity() {
     private var overlayRequested: Boolean = true
     private var isDismissing: Boolean = false
     private var pendingImageBase64: String? = null
+    private var capturedScreenPath: String = ""
+    private var screenCaptureConsumed: Boolean = false
+    private var pendingCaptureTranslate: Boolean = false
     private var lastWeatherBrief: YueWeatherHelper.WeatherBrief? = null
     private var weatherFetchFinished: Boolean = false
     private var deferAutoVoiceForLocPerm: Boolean = false
@@ -192,7 +198,7 @@ class YueAiChatActivity : Activity() {
                         if (!isFinishing && !isDestroyed && !isDismissing && activeJob == null && speechInput.hasMicPermission()) {
                             speechInput.start(REQ_VOICE_FALLBACK)
                         }
-                    }, 260L)
+                    }, 160L)
                 }
             }
         )
@@ -405,6 +411,13 @@ class YueAiChatActivity : Activity() {
         backReg?.release()
         activeJob?.cancel()
         scopeJob.cancel()
+        YueScreenCaptureService.onResult = null
+        if (capturedScreenPath.isNotBlank() && !screenCaptureConsumed) {
+            runCatching {
+                val f = java.io.File(capturedScreenPath)
+                if (f.parentFile == cacheDir) f.delete()
+            }
+        }
         voiceEngine.release()
         speechInput.release()
         super.onDestroy()
@@ -492,6 +505,20 @@ class YueAiChatActivity : Activity() {
             setPadding(dp(14f), 0, dp(14f), dp(6f))
         }
         val stripRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val translateScreenChip = buildPillChip {
+            onTranslateScreenRequested()
+        }.apply {
+            text = getString(R.string.ai_chip_translate_screen)
+            setTextColor(palette.textPrimary)
+            background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 14f, palette.isDark)
+        }
+        val screenshotChip = buildPillChip {
+            onScreenshotRequested()
+        }.apply {
+            text = getString(R.string.ai_chip_screenshot)
+            setTextColor(palette.textPrimary)
+            background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 14f, palette.isDark)
+        }
         attachPageChip = buildPillChip {
             attachPageEnabled = !attachPageEnabled
             updateModeChips()
@@ -508,6 +535,8 @@ class YueAiChatActivity : Activity() {
             setTextColor(palette.textPrimary)
             background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 14f, palette.isDark)
         }
+        stripRow.addView(translateScreenChip)
+        stripRow.addView(screenshotChip)
         stripRow.addView(attachPageChip)
         stripRow.addView(searchChip)
         stripRow.addView(assistantsChip)
@@ -1014,7 +1043,10 @@ class YueAiChatActivity : Activity() {
         }
 
         val screenShotPath = inIntent.getStringExtra(EXTRA_SCREENSHOT_PATH).orEmpty()
-        if (screenShotPath.isNotBlank()) {
+        val autoAttachScreen = inIntent.getBooleanExtra(EXTRA_AUTO_ATTACH_SCREEN, true)
+        capturedScreenPath = screenShotPath
+        screenCaptureConsumed = false
+        if (screenShotPath.isNotBlank() && autoAttachScreen) {
             loadScreenshotFileAsync(screenShotPath)
         }
 
@@ -1126,18 +1158,44 @@ class YueAiChatActivity : Activity() {
             if (uri != null) encodePickedImageAsync(uri)
             return
         }
+        if (requestCode == REQ_MEDIA_PROJECTION) {
+            if (resultCode == RESULT_OK && data != null) {
+                scrimRoot.visibility = View.INVISIBLE
+                setBackdropBlur(0)
+                statusLineTv.text = getString(R.string.ai_screenshot_capturing)
+                statusLineTv.visibility = View.VISIBLE
+                YueScreenCaptureService.onResult = { path ->
+                    if (!isFinishing && !isDestroyed) {
+                        scrimRoot.visibility = View.VISIBLE
+                        setBackdropBlur(backdropBlurGoal())
+                        statusLineTv.visibility = View.GONE
+                        if (path.isNullOrBlank()) {
+                            YueToast.show(this, getString(R.string.ai_screenshot_failed))
+                        } else {
+                            capturedScreenPath = path
+                            if (pendingCaptureTranslate) {
+                                pendingCaptureTranslate = false
+                                screenCaptureConsumed = true
+                                YueScreenTranslateActivity.start(this, path)
+                            } else {
+                                screenCaptureConsumed = false
+                                saveCapturedScreenAndReport(path)
+                            }
+                        }
+                    }
+                }
+                YueScreenCaptureService.startCapture(this, resultCode, data, keepAlive = pendingCaptureTranslate)
+            } else {
+                pendingCaptureTranslate = false
+            }
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun loadScreenshotFileAsync(path: String) {
         uiScope.launch(Dispatchers.IO) {
-            val encoded = runCatching {
-                val f = java.io.File(path)
-                if (!f.isFile) return@runCatching null
-                val bytes = f.readBytes()
-                runCatching { f.delete() }
-                if (bytes.isEmpty()) null else Base64.encodeToString(bytes, Base64.NO_WRAP)
-            }.getOrNull()
+            val encoded = YueScreenCaptureHelper.encodeFileToBase64(path)
             runOnUiThread {
                 if (!encoded.isNullOrEmpty()) {
                     pendingImageBase64 = encoded
@@ -1145,6 +1203,91 @@ class YueAiChatActivity : Activity() {
                     if (messages.isEmpty()) renderEmptyStateCard()
                 }
             }
+        }
+    }
+
+    private fun onScreenshotRequested() {
+        val localPath = capturedScreenPath
+        if (localPath.isNotBlank() && java.io.File(localPath).isFile) {
+            saveCapturedScreenAndReport(localPath)
+        } else {
+            requestMediaProjectionCapture(autoTranslate = false)
+        }
+    }
+
+    private fun onTranslateScreenRequested() {
+        val localPath = capturedScreenPath
+        if (localPath.isNotBlank() && !screenCaptureConsumed && java.io.File(localPath).isFile) {
+            screenCaptureConsumed = true
+            YueScreenTranslateActivity.start(this, localPath)
+            return
+        }
+        requestMediaProjectionCapture(autoTranslate = true)
+    }
+
+    private fun saveCapturedScreenAndReport(path: String) {
+        uiScope.launch(Dispatchers.IO) {
+            val saved = YueScreenCaptureHelper.saveJpegFileToGallery(this@YueAiChatActivity, path)
+            val encoded = YueScreenCaptureHelper.encodeFileToBase64(path)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || isDismissing) return@runOnUiThread
+                if (saved == null) {
+                    YueToast.show(this@YueAiChatActivity, getString(R.string.ai_screenshot_failed))
+                    return@runOnUiThread
+                }
+                val (displayName, uriStr) = saved
+                if (!encoded.isNullOrEmpty()) {
+                    pendingImageBase64 = encoded
+                    pendingImageChip.visibility = View.VISIBLE
+                }
+                YueToast.show(this@YueAiChatActivity, getString(R.string.ai_screenshot_saved_toast))
+                if (currentSessionId < 0L) {
+                    currentSessionId = repo.createSession(
+                        title = getString(R.string.ai_screenshot_card_title),
+                        personaId = YueAiKeyStore.getPersona(this@YueAiChatActivity).id,
+                        providerId = YueAiKeyStore.getProvider(this@YueAiChatActivity).id
+                    )
+                }
+                val userPrompt = getString(R.string.ai_chip_screenshot)
+                val userMsg = AiMessage(0L, currentSessionId, "user", userPrompt)
+                repo.appendMessage(currentSessionId, "user", userPrompt)
+                messages.add(userMsg)
+                val replyText = getString(R.string.ai_screenshot_saved_reply, displayName)
+                messages.add(AiMessage(0L, currentSessionId, "assistant", ""))
+                renderMessages()
+                pendingCards.clear()
+                pendingCards.add(
+                    AgentActionCard(
+                        "screenshot",
+                        getString(R.string.ai_screenshot_card_title),
+                        getString(R.string.ai_screenshot_card_sub),
+                        actionUrl = uriStr
+                    )
+                )
+                cleanUpdateOnFailure(replyText)
+                repo.appendMessage(currentSessionId, "assistant", replyText)
+                if (lastTurnSpoke || YueAiKeyStore.isAlwaysSpeakTextReplies(this@YueAiChatActivity)) {
+                    voiceEngine.speakMessage(replyText)
+                }
+                finalizeStreamingBubble(replyText, "")
+            }
+        }
+    }
+
+    private fun requestMediaProjectionCapture(autoTranslate: Boolean) {
+        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mgr == null) {
+            YueToast.show(this, getString(R.string.ai_screenshot_failed))
+            return
+        }
+        if (speechInput.isListening) speechInput.stop()
+        pendingCaptureTranslate = autoTranslate
+        runCatching {
+            @Suppress("DEPRECATION")
+            startActivityForResult(mgr.createScreenCaptureIntent(), REQ_MEDIA_PROJECTION)
+        }.onFailure {
+            pendingCaptureTranslate = false
+            YueToast.show(this, getString(R.string.ai_screenshot_failed))
         }
     }
 
@@ -1218,6 +1361,21 @@ class YueAiChatActivity : Activity() {
         val imagePayload = pendingImageBase64
         if ((text.isEmpty() && imagePayload.isNullOrBlank()) || activeJob != null) return
         if (speechInput.isListening) speechInput.stop()
+        if (TRANSLATE_SCREEN_CMD_RE.matches(text)) {
+            lastInputWasVoice = false
+            inputEt.setText("")
+            onTranslateScreenRequested()
+            return
+        }
+        if (imagePayload.isNullOrBlank()) {
+            if (SCREENSHOT_CMD_RE.matches(text)) {
+                lastTurnSpoke = lastInputWasVoice
+                lastInputWasVoice = false
+                inputEt.setText("")
+                onScreenshotRequested()
+                return
+            }
+        }
         val effectivePrompt = text.ifEmpty { getString(R.string.ai_image_attached) }
         inputEt.setText("")
         pendingImageBase64 = null
@@ -1269,7 +1427,8 @@ class YueAiChatActivity : Activity() {
             memories = memories,
             matchedSkills = matchedSkills,
             skillIndex = skillIndex,
-            weatherBrief = wxPromptLine
+            weatherBrief = wxPromptLine,
+            fromVoice = wasVoice
         )
         if (speakStream) voiceEngine.startStreamingSession()
 
@@ -1990,6 +2149,14 @@ class YueAiChatActivity : Activity() {
         private const val REQ_PICK_IMAGE = 9203
         private const val REQ_LOCATION_PERMISSION = 9204
         private const val REQ_NOTIF_PERMISSION = 9207
+        private const val REQ_MEDIA_PROJECTION = 9208
+
+        private val SCREENSHOT_CMD_RE = Regex(
+            "(?i)^(?:(?:hãy|hay|giúp|giup|giùm|gium|hộ|ho)\\s+(?:anh|chị|chi|mình|minh|em)\\s+)?(?:chụp|chup)\\s+(?:ảnh\\s+|anh\\s+)?(?:màn hình|man hinh|trang(?:\\s+này|\\s+nay|\\s+web)?)(?:\\s+(?:đi|di|giúp|giup|giùm|gium|nha|nhé|nhe|em|nào|nao))*\\s*[.!?]*$"
+        )
+        private val TRANSLATE_SCREEN_CMD_RE = Regex(
+            "(?i)^(?:(?:hãy|hay|giúp|giup|giùm|gium|hộ|ho)\\s+(?:anh|chị|chi|mình|minh|em)\\s+)?(?:(?:dịch|dich)\\s+(?:toàn bộ\\s+|toan bo\\s+|hết\\s+|het\\s+|cuộn\\s+|cuon\\s+)?(?:màn hình|man hinh|ảnh màn hình|anh man hinh|cuộn|cuon)(?:\\s+(?:này|nay|giúp anh|giup anh|giúp mình|giup minh|sang tiếng việt|sang tieng viet|đi|di|nha|nhé|nhe|em))*|(?:translate|scroll translate)\\s+(?:this\\s+)?screen)\\s*[.!?]*$"
+        )
 
         const val EXTRA_INITIAL_QUERY = "yue_ai_initial_query"
         const val EXTRA_AUTO_VOICE = "yue_ai_auto_voice"
@@ -1998,6 +2165,7 @@ class YueAiChatActivity : Activity() {
         const val EXTRA_PAGE_TITLE = "yue_ai_page_title"
         const val EXTRA_PAGE_EXCERPT = "yue_ai_page_excerpt"
         const val EXTRA_SCREENSHOT_PATH = "yue_ai_screenshot_path"
+        const val EXTRA_AUTO_ATTACH_SCREEN = "yue_ai_auto_attach_screen"
 
         fun createBrowserIntent(
             ctx: Context,
@@ -2005,6 +2173,7 @@ class YueAiChatActivity : Activity() {
             pageTitle: String = "",
             pageExcerpt: String = "",
             screenshotPath: String = "",
+            autoAttachScreen: Boolean = true,
             initialQuery: String = "",
             autoVoice: Boolean = false,
             overlayMode: Boolean = YueAiKeyStore.isFloatingOverlayMode(ctx)
@@ -2013,6 +2182,7 @@ class YueAiChatActivity : Activity() {
             putExtra(EXTRA_PAGE_TITLE, pageTitle)
             putExtra(EXTRA_PAGE_EXCERPT, pageExcerpt)
             if (screenshotPath.isNotBlank()) putExtra(EXTRA_SCREENSHOT_PATH, screenshotPath)
+            putExtra(EXTRA_AUTO_ATTACH_SCREEN, autoAttachScreen)
             putExtra(EXTRA_INITIAL_QUERY, initialQuery)
             putExtra(EXTRA_AUTO_VOICE, autoVoice)
             putExtra(EXTRA_OVERLAY_MODE, overlayMode)

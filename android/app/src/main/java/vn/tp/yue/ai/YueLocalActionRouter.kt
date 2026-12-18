@@ -403,6 +403,8 @@ object YueLocalActionRouter {
                 val normQ = normalize(songQuery)
                 val out = if (normQ == "ngau nhien" || normQ == "nhac ngau nhien" || normQ == "1 bai ngau nhien") {
                     YueEcosystemBridge.controlPlayback(ctx, "shuffle")
+                } else if (normQ in setOf("moi nhat", "bai moi nhat", "moi ra", "moi phat hanh", "vua ra", "moi dang")) {
+                    YueEcosystemBridge.playNewestSongs(ctx, autoPlay = true)
                 } else if (YueMusicRouting.wantsChieuAm(input)) {
                     YueEcosystemBridge.searchAndPlayChieuAm(ctx, songQuery, autoPlay = true, videoMode = YueMusicRouting.wantsVideo(input))
                 } else {

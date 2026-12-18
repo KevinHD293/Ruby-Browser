@@ -1,5 +1,23 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.5`
+
+Nâng cấp **Dịch màn hình phủ trực tiếp & Dịch cuộn nhiều trang** theo phong cách Google Lens / YOYO mà vẫn giữ an toàn tuyệt đối cho app ngân hàng, cùng loạt tối ưu lớn cho **giọng nói tiếng Việt** và **máy nội địa (Honor / CN ROM)**.
+
+- **Dịch màn hình phủ trực tiếp & Dịch cuộn (`Cuộn tiếp`):**
+  - Bấm **Dịch màn hình** (hoặc nói *"dịch màn hình"* / *"dịch cuộn"*) để quét nhanh và **phủ bản dịch tiếng Việt trực tiếp lên đúng vị trí chữ gốc**, tự lấy màu nền xung quanh ô chữ và co cỡ chữ vừa khít khung.
+  - Hỗ trợ **Chạm ô chữ** để xem đối chiếu câu gốc – bản dịch và sao chép nhanh; bật tắt tức thì **Ảnh gốc / Bản dịch**; bấm **Cuộn tiếp** để cuộn xuống đoạn dưới và tự chụp nối tiếp thành nhiều trang liền mạch; **Lưu ảnh** đã dịch về `Pictures/Yue` hoặc chuyển sang **Hỏi A Yue**.
+  - Bổ sung **Chụp màn hình** 1 chạm lưu thẳng vào Thư viện (`Pictures/Yue`); hoàn toàn dùng chuẩn `MediaProjection` / `PixelCopy` (không `AccessibilityService`, không vẽ đè toàn hệ thống) nên an toàn tuyệt đối với VCB, MB, BIDV, Techcombank, VNeID, MoMo.
+- **Nhận dạng giọng nói tiếng Việt & TTS 3 tầng cho máy nội địa:**
+  - Chọn linh hoạt chế độ nghe trong **Cài đặt → A Yue → Giọng nói**: **Trên máy (0 tốn token)** tối ưu từ vựng tiếng Việt & hệ sinh thái (A Yue, Nhạc Quán, Chiếu Âm, YOYO...) hoặc **AI chính xác cao** (`whisper-large-v3-turbo` / Gemini) kèm bộ lọc chống bịa chữ khi im lặng.
+  - Sửa dứt điểm lỗi mic bị giữ *"Đang nghe..."* bằng watchdog chốt câu theo bản nháp và ngưỡng ngắt im lặng động theo đỉnh giọng nói, kèm cắt khoảng lặng thừa trước khi dịch âm thanh.
+  - Nâng cấp **giọng đọc 3 tầng tự động**: Edge Neural TTS (`vi-VN-HoaiMyNeural`, timeout `1.6s`) → giọng đám mây miễn phí `translate_tts` (0 API key, 0 tốn token) → Google TTS tiếng Việt ngoại tuyến; chặn tuyệt đối TTS tiếng Trung của ROM nội địa đọc câu tiếng Việt và tự nhắc cài Google TTS trong Cài đặt khi máy thiếu gói tiếng Việt.
+- **Nhạc Quán & Yue Hub:**
+  - Sửa lệnh *"mở bài mới nhất trên Nhạc Quán"* (phát đúng bài hát mới đăng gần nhất thay vì mở Bảng xếp hạng).
+  - Cập nhật kho kỹ năng ký số Yue Hub (`revision 5`, 13 kỹ năng) bổ sung kỹ năng dịch màn hình đa ngôn ngữ.
+
+---
+
 ## `v1.1.4`
 
 A Yue giờ biết **nhắc việc**, **theo dõi trang web**, **xem lịch âm** và tự học thêm kỹ năng mới mà không cần cập nhật app.

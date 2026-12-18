@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 import vn.tp.yue.data.YueHub
 import vn.tp.yue.nativecore.YueNative
+import vn.tp.yue.ui.YueLocaleHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,10 +36,10 @@ object YueAiEcosystemKnowledge {
     )
 
     private const val BUILTIN_YUE_CHANGELOG =
-        "Nhật ký tính năng & nâng cấp chính thức của Yue Browser (v1.0.2 - v1.1.4): " +
+        "Nhật ký tính năng & nâng cấp chính thức của Yue Browser (v1.0.2 - v1.1.5): " +
             "(1) Giao diện, Theme .yth, Kính mờ Frosted Glass & Màn hình lớn (v1.1.3): hỗ trợ gói theme .yth (JSON/ZIP Bundle + ảnh nền WebP), Kho giao diện 2 tab thông minh (Khám phá / Đã cài) không trùng lặp trên Cloudflare Worker, giao diện mặc định YueUI Theme kèm 8 theme Tịch Phong Cổ Phong (Xanh Cổ Phong, Thủy Mặc Sơn Thủy, Cung Đình Hoàng Kim, Đỏ Trầm, Tím Mộng Mơ, Zen, Tết Nguyên Đán, Tịch Phong Dark); hiệu ứng Kính mờ RenderNode/AGSL trên cả 6 bố cục tự ẩn; bố cục Cài đặt 2 khung (gồm Khiên, DNS, Tiện ích mở rộng) và lưới 1/2/3 cột tự động tối ưu cho điện thoại, máy gập và máy tính bảng (>= 600dp / >= 960dp). " +
             "(2) Media, YouTube & Âm thanh: tải YouTube 360p-1080p MP4 & gộp luồng DASH 1 chạm; trình phát video native vuốt tua kèm thumbnail xem trước, phóng tràn khung GPU, thanh con nhộng nghe nền & hẹn giờ tắt; bảng Yue EQ 10 dải tần + Psycho Bass + LUFS + 14 kiểu âm vòm 3D; Yue Voice dùng Microsoft Edge Neural TTS miễn phí (>300 giọng, tự đổi giọng theo ngôn ngữ, lên đảo động Magic Capsule / HyperIsland / Now Bar). " +
-            "(3) Bảo mật, Tài liệu SDK & Trợ lý A Yue: Shields tích hợp AdGuard Base + EasyList, CNAME uncloak, ANTI_TAP_HIJACK_JS chặn chuyển hướng quảng cáo ẩn trên player; DNS bảo mật DoH/DoT kèm nhật ký 300 truy vấn; tải đa luồng 4-8 luồng + HLS/DASH; Dấu trang có thư mục & Đọc sau offline; Kho mật khẩu AES-256-GCM; tùy chọn giữ/đóng tab đang mở khi xóa dữ liệu; tài liệu SDK cho nhà phát triển (`Theme .yth` & `Extension .user.js`) tại `developers.html`; trợ lý Agent A Yue AI tích hợp tự định vị thời tiết, cầu nối 2 chiều Tịch Phong Nhạc Quán, cầu nối dịch YOYO Honor và pool đa nhà cung cấp AI; từ v1.1.4 A Yue biết nhắc việc (thông báo đúng giờ, còn sau khi khởi động lại), theo dõi trang chạy nền không tốn lượt AI, lịch âm chính xác tính trên máy, và kho kỹ năng ký số tự cập nhật từ Yue Hub."
+            "(3) Bảo mật, Tài liệu SDK & Trợ lý A Yue: Shields tích hợp AdGuard Base + EasyList, CNAME uncloak, ANTI_TAP_HIJACK_JS chặn chuyển hướng quảng cáo ẩn trên player; DNS bảo mật DoH/DoT kèm nhật ký 300 truy vấn; tải đa luồng 4-8 luồng + HLS/DASH; Dấu trang có thư mục & Đọc sau offline; Kho mật khẩu AES-256-GCM; tùy chọn giữ/đóng tab đang mở khi xóa dữ liệu; tài liệu SDK cho nhà phát triển (`Theme .yth` & `Extension .user.js`) tại `developers.html`; trợ lý Agent A Yue AI tích hợp tự định vị thời tiết, cầu nối 2 chiều Tịch Phong Nhạc Quán, cầu nối dịch YOYO Honor và pool đa nhà cung cấp AI; từ v1.1.4 A Yue biết nhắc việc (thông báo đúng giờ, còn sau khi khởi động lại), theo dõi trang chạy nền không tốn lượt AI, lịch âm chính xác tính trên máy, và kho kỹ năng ký số tự cập nhật từ Yue Hub; từ v1.1.5 bổ sung dịch màn hình phủ trực tiếp đúng tọa độ kèm dịch cuộn nhiều trang an toàn app ngân hàng, chụp màn hình 1 chạm lưu Pictures/Yue, giọng đọc 3 tầng cho máy nội địa không rơi về tiếng Trung, nhận dạng giọng nói tiếng Việt tối ưu và phát bài mới nhất trên Nhạc Quán."
 
     private const val BUILTIN_ECOSYSTEM_SUMMARY =
         "Hệ sinh thái Tịch Phong Thiên Sơn (phát triển bởi Tịch Phong / doccosau, trang chủ https://www.tichphongthienson.info.vn) gồm: " +
@@ -159,9 +160,10 @@ object YueAiEcosystemKnowledge {
         memories: List<Pair<String, String>> = emptyList(),
         matchedSkills: List<YueAiRepository.AiSkill> = emptyList(),
         skillIndex: String = "",
-        weatherBrief: String = ""
+        weatherBrief: String = "",
+        fromVoice: Boolean = false
     ): String {
-        val isVi = Locale.getDefault().language.equals("vi", ignoreCase = true)
+        val isVi = YueLocaleHelper.activeLanguageCode(ctx) == YueLocaleHelper.LANG_VI
         val persona = YueAiKeyStore.getPersona(ctx)
         val basePrompt = if (persona == AiPersona.CUSTOM) {
             YueAiKeyStore.getCustomPrompt(ctx).ifBlank {
@@ -174,6 +176,9 @@ object YueAiEcosystemKnowledge {
         // Stable cacheable prefix (intentionally omits hard-coded version numbers unless asked for changelog)
         val sb = StringBuilder(basePrompt)
         sb.append("\nDanh tính: A Yue — Trợ lý AI của Yue Browser (Hệ sinh thái Tịch Phong Thiên Sơn). Yue Browser là trình duyệt Android do Tịch Phong (doccosau) phát triển (Kotlin + Rust libyue_core), KHÔNG phải thư viện GUI 'yue' hay trình duyệt khác trùng tên trên internet. TUYỆT ĐỐI KHÔNG gọi `web_search` để tra cứu về Yue Browser, A Yue hay Tịch Phong Thiên Sơn. Khi giới thiệu trình duyệt, chỉ cần gọi là Yue Browser (không cần tự kèm số phiên bản), trừ khi người dùng hỏi chi tiết lịch sử nâng cấp/changelog.")
+        if (isVi) {
+            sb.append("\nNgôn ngữ trả lời: Luôn trả lời bằng tiếng Việt tự nhiên (trừ khi người dùng yêu cầu dịch hoặc viết bằng ngoại ngữ).")
+        }
         val callName = YueAiKeyStore.getUserCallName(ctx).ifBlank {
             memories.firstOrNull {
                 it.first.lowercase(Locale.ROOT) in setOf("ten_nguoi_dung", "ten", "name", "user_name", "xung_ho", "ten_ban")
@@ -190,7 +195,7 @@ object YueAiEcosystemKnowledge {
             sb.append("\nQuy tắc YOYO: Nếu người dùng nhờ YOYO trên máy Honor, luôn dịch yêu cầu tiếng Việt sang tiếng Trung giản thể tự nhiên rồi truyền bản tiếng Trung đó qua tool `handoff_assistant`, đồng thời hiển thị cả câu tiếng Trung kèm nghĩa tiếng Việt để người dùng dùng ngay (đã auto copy Clipboard). Nếu thấy nội dung màn hình tiếng Trung từ YOYO, hãy dịch mượt sang tiếng Việt.")
         }
         if (YueAgentTools.ToolGroup.NHAC_QUAN in YueAgentTools.selectRelevantGroups(userQuery)) {
-            sb.append("\nQuy tắc Nhạc Quán (`nhacquan_bridge`): nguồn nhạc mặc định LUÔN là kho Nhạc Quán (`play_song`). Chỉ dùng `chieu_am_search` khi người dùng nói rõ Chiếu Âm, Chiếu Ảnh, YouTube, MV hoặc video. Kho không có bài thì công cụ tự hỏi người dùng, không tự chuyển sang Chiếu Âm. Tạo playlist theo tâm trạng/chủ đề, xin gợi ý, hỏi chuyện Cổ Phong -> `ask_triam` (tạo thì `save_playlist=true`); Tri Âm nhớ các lượt trước nên gửi tiếp câu nối của người dùng. Sửa playlist có sẵn -> `playlist_*`; hàng chờ -> `queue_*`; Drive/Telegram/nhạc trên máy -> `vault_play`. Yêu cầu nhiều việc thì gọi lần lượt đủ từng việc. Chỉ nói đang phát khi kết quả có `playing=true`; `playState=loading` là đang tải.")
+            sb.append("\nQuy tắc Nhạc Quán (`nhacquan_bridge`): nguồn nhạc mặc định LUÔN là kho Nhạc Quán (`play_song`). Chỉ dùng `chieu_am_search` khi người dùng nói rõ Chiếu Âm, Chiếu Ảnh, YouTube, MV hoặc video. Kho không có bài thì công cụ tự hỏi người dùng, không tự chuyển sang Chiếu Âm. Tạo playlist theo tâm trạng/chủ đề, xin gợi ý, hỏi chuyện Cổ Phong -> `ask_triam` (tạo thì `save_playlist=true`); Tri Âm nhớ các lượt trước nên gửi tiếp câu nối của người dùng. Sửa playlist có sẵn -> `playlist_*`; hàng chờ -> `queue_*`; Drive/Telegram/nhạc trên máy -> `vault_play`; bài mới nhất / mới phát hành -> `play_newest` (không mở Bảng xếp hạng). Yêu cầu nhiều việc thì gọi lần lượt đủ từng việc. Chỉ nói đang phát khi kết quả có `playing=true`; `playState=loading` là đang tải.")
         }
 
         if (persona == AiPersona.A_YUE) {
@@ -231,6 +236,9 @@ object YueAiEcosystemKnowledge {
 
         if (YueAiKeyStore.isSearchGroundingEnabled(ctx)) {
             sb.append("\nNgười dùng đang bật Tìm Web: luôn gọi `web_search` trước khi trả lời câu hỏi cần thông tin.")
+        }
+        if (fromVoice) {
+            sb.append("\nĐầu vào từ giọng nói (ASR): có thể lệch 1-2 dấu hoặc từ đồng âm tiếng Việt; hãy hiểu theo ngữ cảnh tự nhiên.")
         }
 
         val isChangelog = CHANGELOG_KEYWORDS.containsMatchIn(userQuery)

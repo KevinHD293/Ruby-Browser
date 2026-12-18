@@ -74,11 +74,13 @@ data class YueNhacQuanCommand(
         private val SHUFFLE = re("(bật|bat|tắt|tat)\\s+(?:chế độ\\s+)?(?:trộn bài|tron bai|xáo trộn|xao tron|phát ngẫu nhiên|shuffle)")
         private val BASS = re("(?:(?:chỉnh|đặt|tăng|giảm|để|chinh|dat|tang|giam)\\s+)?(?:bass|âm trầm|am tram)\\s+(?:lên\\s+|xuống\\s+|mức\\s+|còn\\s+|ở mức\\s+)?(\\d{1,3})\\s*(?:%|phần trăm)?")
         private val FX = re("((?:bật|bat|tắt|tat|đặt lại|dat lai|reset)\\s+(?:chế độ\\s+|bộ\\s+|toàn bộ\\s+|tất cả\\s+|hết\\s+)?(?:432\\s*hz|432|auto eq|eq tự động|hài âm trầm|chuẩn hóa âm lượng|chuẩn hoá âm lượng|cân bằng âm lượng|âm lượng thích ứng|crossfeed(?:\\s+\\S+)?|limiter|chống vỡ tiếng|hiệu ứng(?:\\s+âm thanh)?|bypass))")
+        private val NEWEST_PLAY = re("$PLAY\\s+(?:cho\\s+(?:anh|chị|em|mình|tôi)\\s+)?(?:nghe\\s+)?(?:(?:những|các|mấy|1|một)\\s+)?(?:bài hát|bài nhạc|bài|ca khúc|nhạc)\\s+(?:mới nhất|vừa ra|mới ra(?:\\s+mắt)?|mới phát hành|mới lên|mới đăng)")
+        private val NEWEST_VIEW = re("(?:xem|liệt kê|hiện|có)\\s+(?:(?:những|các|mấy)\\s+)?(?:bài hát|bài nhạc|bài|ca khúc|nhạc)\\s+(?:mới nhất|vừa ra|mới ra(?:\\s+mắt)?|mới phát hành|mới lên|mới đăng)(?:\\s+nào)?")
         private val SONG_PLAY = re("$PLAY\\s+(?:cho\\s+(?:anh|chị|em|mình|tôi)\\s+)?(?:nghe\\s+)?(?:1\\s+|một\\s+)?$SONG(.{2,80})")
         private val MUSIC_PLAY = re("(?:phát nhạc|phat nhac|nghe nhạc|nghe nhac|play song|play music)\\s+(.{2,70})")
 
-        /** "Mở bài báo này", "bài tiếp", "bài số 3" are not song titles. */
-        private val NOT_A_TITLE = Regex("(?i)^(?:(?:báo|bao|viết|viet|đăng|tập|tap|giảng|giang|học|văn|thơ|post|này|nay|đó|khác|khac|tiếp|tiep|trước|truoc|kế|sau|nào|gì|thứ|số|so|yêu thích|hát)(?:\\s.*)?|\\d+)$")
+        /** "Mở bài báo này", "bài tiếp", "bài số 3", "bài mới nhất" are not song titles. */
+        private val NOT_A_TITLE = Regex("(?i)^(?:(?:báo|bao|viết|viet|đăng|tập|tap|giảng|giang|học|văn|thơ|post|này|nay|đó|khác|khac|tiếp|tiep|trước|truoc|kế|sau|nào|gì|thứ|số|so|yêu thích|hát|mới nhất|moi nhat|mới ra|moi ra|mới phát hành|moi phat hanh|vừa ra|vua ra|mới đăng|moi dang)(?:\\s.*)?|\\d+)$")
         private val OTHER_APP = Regex("(?i)\\b(?:spotify|zing|nhaccuatui|soundcloud|apple music|youtube|yt music|tiktok|drive|telegram|trên máy)\\b")
 
         /** "Thêm bài này": the pattern drops "bài", and "này" alone would match songs whose title ends with it. */
@@ -150,6 +152,8 @@ data class YueNhacQuanCommand(
             m(QUEUE_NEXT)?.let { if (!NOT_A_TITLE.matches(it[1])) return YueNhacQuanCommand("queue_next", it[1]) }
 
             if (OTHER_APP.containsMatchIn(input)) return null
+            m(NEWEST_PLAY)?.let { return YueNhacQuanCommand("play_newest") }
+            m(NEWEST_VIEW)?.let { return YueNhacQuanCommand("browse", "newest") }
             val song = m(SONG_PLAY)?.get(1) ?: m(MUSIC_PLAY)?.get(1)?.let { "nhạc $it" } ?: return null
             if (NOT_A_TITLE.matches(song)) return null
             // "Mở MV bài X": the catalog has no videos.

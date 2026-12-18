@@ -844,10 +844,12 @@ object YueAiClient {
         if (wavBytes.isEmpty()) return@withContext ""
         val ledger = YueAiQuota.ledger(ctx)
         val lang = if (langTag.startsWith("vi", ignoreCase = true)) "vi" else "en"
-        val routes = YueAiKeyStore.getKeyPool(ctx, AiProvider.GROQ).map { AiRoute(AiProvider.GROQ, it, "whisper-large-v3-turbo") } +
-            listOf("gemini-transcribe-1", "gemini-3.5-flash-lite").flatMap { m ->
-                YueAiKeyStore.getKeyPool(ctx, AiProvider.GEMINI).map { AiRoute(AiProvider.GEMINI, it, m) }
-            }
+        val groqKeys = YueAiKeyStore.getKeyPool(ctx, AiProvider.GROQ)
+        val routes = listOf("whisper-large-v3-turbo", "whisper-large-v3").flatMap { m ->
+            groqKeys.map { AiRoute(AiProvider.GROQ, it, m) }
+        } + listOf("gemini-transcribe-1", "gemini-3.5-flash-lite").flatMap { m ->
+            YueAiKeyStore.getKeyPool(ctx, AiProvider.GEMINI).map { AiRoute(AiProvider.GEMINI, it, m) }
+        }
         var attempts = 0
         try {
             for (r in routes) {
@@ -858,7 +860,7 @@ object YueAiClient {
                 ledger.recordRequest(r.provider, r.key, r.model)
                 try {
                     val text = if (r.provider == AiProvider.GROQ) whisper(r, wavBytes, lang) else geminiTranscribe(r, wavBytes, langTag)
-                    return@withContext text.trim().trim('"', '\'')
+                    return@withContext YueVietnameseAsrHelper.sanitizeCloudTranscript(text)
                 } catch (e: HttpFailure) {
                     Log.w(TAG, "stt ${r.model} http=${e.code}")
                     AiQuotaLedger.classify(r.provider, e.code, e.headers, e.body, System.currentTimeMillis())
@@ -891,13 +893,13 @@ object YueAiClient {
         )
         val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
         if (route.model != "gemini-transcribe-1") {
-            parts.put(
-                JSONObject().put(
-                    "text",
-                    "Transcribe ONLY the spoken words in this audio verbatim ($langTag). Output plain text only, no quotes or commentary. If there is no clear speech, return an empty string."
-                )
-            )
-            payload.put("generationConfig", JSONObject().put("maxOutputTokens", 400))
+            val sttHint = if (langTag.startsWith("vi", ignoreCase = true)) {
+                "Transcribe ONLY the spoken words in Vietnamese ($langTag) with accurate diacritics verbatim. Vocabulary hints if relevant: A Yue, Yue Browser, Tịch Phong Nhạc Quán, Chiếu Âm, Tri Âm, Tàng thư, YOYO. Output plain text only, no quotes or commentary. If there is no clear speech, return an empty string."
+            } else {
+                "Transcribe ONLY the spoken words in this audio verbatim ($langTag). Output plain text only, no quotes or commentary. If there is no clear speech, return an empty string."
+            }
+            parts.put(JSONObject().put("text", sttHint))
+            payload.put("generationConfig", JSONObject().put("maxOutputTokens", 400).put("temperature", 0))
         }
         val url = "${baseUrlOf(route.provider)}/v1beta/models/${route.model}:generateContent"
         val json = postForJson(openPost(url, route, 15_000, "application/json; charset=utf-8"), payload.toString().toByteArray())
@@ -909,8 +911,14 @@ object YueAiClient {
 
     private fun whisper(route: AiRoute, wav: ByteArray, lang: String): String {
         val boundary = "----YueBoundary${System.currentTimeMillis()}"
-        val body = java.io.ByteArrayOutputStream(wav.size + 600)
-        for ((name, value) in listOf("model" to route.model, "language" to lang)) {
+        val body = java.io.ByteArrayOutputStream(wav.size + 800)
+        val fields = mutableListOf("model" to route.model, "language" to lang, "temperature" to "0")
+        if (lang == "vi") {
+            fields.add(
+                "prompt" to "Tiếng Việt có dấu chuẩn xác. A Yue, Yue Browser, Tịch Phong Nhạc Quán, Chiếu Âm, Tri Âm, Tàng thư, YOYO, YouTube, EQ, playlist, thời tiết, lịch âm, bài mới nhất."
+            )
+        }
+        for ((name, value) in fields) {
             body.write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray())
         }
         body.write("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n".toByteArray())

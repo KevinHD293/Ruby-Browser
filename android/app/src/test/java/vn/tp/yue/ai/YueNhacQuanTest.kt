@@ -114,6 +114,14 @@ class YueNhacQuanTest {
         }
     }
 
+    @Test fun newestSongRequestsDoNotOpenCharts() {
+        assertEquals("play_newest", cmd("mở bài mới nhất trên Nhạc Quán")?.action)
+        assertEquals("play_newest", cmd("phát bài hát mới phát hành")?.action)
+        assertEquals("play_newest", cmd("nghe nhạc mới ra mắt bên nhạc quán đi em")?.action)
+        assertEquals(YueNhacQuanCommand("browse", "newest"), cmd("xem các bài mới nhất trên Nhạc Quán"))
+        assertFalse(cmd("mở bài mới nhất trên Nhạc Quán")?.action == "play_song")
+    }
+
     @Test fun twoPartMusicRequestsAreNotCutShort() {
         assertTrue(YueAiClient.isMultiMusicRequest("phát bài Xích Linh rồi hẹn giờ tắt nhạc 30 phút"))
         assertFalse(YueAiClient.isMultiMusicRequest("phát bài Em Và Trịnh"))

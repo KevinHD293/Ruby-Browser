@@ -27,6 +27,7 @@ import vn.tp.yue.ai.AiProvider
 import vn.tp.yue.ai.YueAiClient
 import vn.tp.yue.ai.YueAiKeyStore
 import vn.tp.yue.ai.YueAiRepository
+import vn.tp.yue.ai.YueAiVoiceEngine
 import vn.tp.yue.ai.YuePageWatch
 import vn.tp.yue.ai.YueReminders
 import vn.tp.yue.ai.YueSkillHub
@@ -49,6 +50,9 @@ internal class YueAiSettingsPage(
     /** Outlives a redraw of the page: the outcome of the last connection test, until another page opens. */
     class State {
         internal var tested: List<Pair<AiProvider, Result<String>>> = emptyList()
+        internal var viTtsChecked: Boolean = false
+        internal var viTtsHasVi: Boolean = true
+        internal var viTtsHasGoogle: Boolean = true
     }
 
     sealed class Target {
@@ -174,12 +178,43 @@ internal class YueAiSettingsPage(
     }
 
     fun voice() {
+        if (!state.viTtsChecked) {
+            YueAiVoiceEngine.checkVietnameseTtsStatus(act) { hasVi, hasGoogle ->
+                if (act.isFinishing || act.isDestroyed) return@checkVietnameseTtsStatus
+                state.viTtsChecked = true
+                state.viTtsHasVi = hasVi
+                state.viTtsHasGoogle = hasGoogle
+                if (!hasVi) refresh()
+            }
+        }
         section(R.string.ai_voice_engine_label)
         val engine = YueAiKeyStore.getVoiceEngine(act)
         card {
             for ((id, desc) in listOf("device" to R.string.ai_voice_engine_device_desc, "edge" to R.string.ai_voice_engine_edge_desc)) {
                 row(act.buildRadioRow(voiceName(id), str(desc), id == engine) {
                     YueAiKeyStore.setVoiceEngine(act, id)
+                    refresh()
+                })
+            }
+            if (state.viTtsChecked && !state.viTtsHasVi) {
+                row(act.buildNavRow(
+                    YueIcons.WARN,
+                    str(R.string.ai_voice_cn_rom_title),
+                    str(if (state.viTtsHasGoogle) R.string.ai_voice_cn_rom_download_sub else R.string.ai_voice_cn_rom_install_sub)
+                ) {
+                    openGoogleTtsHelper(state.viTtsHasGoogle)
+                })
+            }
+        }
+        section(R.string.ai_stt_mode_label)
+        val sttMode = YueAiKeyStore.getSttMode(act)
+        card {
+            for ((id, titleRes, descRes) in listOf(
+                Triple(YueAiKeyStore.STT_MODE_DEVICE, R.string.ai_stt_mode_device, R.string.ai_stt_mode_device_desc),
+                Triple(YueAiKeyStore.STT_MODE_AI, R.string.ai_stt_mode_ai, R.string.ai_stt_mode_ai_desc)
+            )) {
+                row(act.buildRadioRow(str(titleRes), str(descRes), id == sttMode) {
+                    YueAiKeyStore.setSttMode(act, id)
                     refresh()
                 })
             }
@@ -840,6 +875,27 @@ internal class YueAiSettingsPage(
     private fun openAppDetails() {
         runCatching {
             act.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", act.packageName, null)))
+        }
+    }
+
+    private fun openGoogleTtsHelper(hasGoogle: Boolean) {
+        val candidates = if (hasGoogle) {
+            listOf(
+                Intent("com.android.settings.TTS_SETTINGS"),
+                Intent(Settings.ACTION_SETTINGS)
+            )
+        } else {
+            listOf(
+                Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.tts")),
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.google.android.tts"))
+            )
+        }
+        for (intent in candidates) {
+            val started = runCatching {
+                act.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (started) return
         }
     }
 

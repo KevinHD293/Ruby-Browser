@@ -73,6 +73,7 @@ class YueVoiceInteractionSessionService : VoiceInteractionSessionService() {
                     pageTitle = lastAssistTitle,
                     pageExcerpt = lastAssistExcerpt,
                     screenshotPath = lastScreenshotPath,
+                    autoAttachScreen = true,
                     autoVoice = true,
                     overlayMode = true
                 ).apply {
@@ -82,7 +83,7 @@ class YueVoiceInteractionSessionService : VoiceInteractionSessionService() {
                 hide()
             }
             pendingLaunch = launchTask
-            main.postDelayed(launchTask, 280L)
+            main.postDelayed(launchTask, 750L)
         }
 
         private fun maybeFlushLaunchEarly() {
@@ -95,24 +96,8 @@ class YueVoiceInteractionSessionService : VoiceInteractionSessionService() {
             }
         }
 
-        private fun saveCompressedScreenshot(ctx: Context, bmp: Bitmap): String = runCatching {
-            val maxDim = 960
-            val scale = minOf(1f, maxDim.toFloat() / maxOf(bmp.width, bmp.height).coerceAtLeast(1))
-            val scaled = if (scale < 0.99f) {
-                Bitmap.createScaledBitmap(
-                    bmp,
-                    (bmp.width * scale).toInt().coerceAtLeast(1),
-                    (bmp.height * scale).toInt().coerceAtLeast(1),
-                    true
-                )
-            } else bmp
-            val outFile = File(ctx.cacheDir, "ayue_assist_screen.jpg")
-            FileOutputStream(outFile).use { fos ->
-                scaled.compress(Bitmap.CompressFormat.JPEG, 72, fos)
-            }
-            if (scaled !== bmp) scaled.recycle()
-            outFile.absolutePath
-        }.getOrDefault("")
+        private fun saveCompressedScreenshot(ctx: Context, bmp: Bitmap): String =
+            YueScreenCaptureHelper.saveBitmapToCacheFile(ctx, bmp, "ayue_assist_screen.jpg", maxDim = 1600, quality = 86)
 
         private fun extractStructureText(structure: AssistStructure?, maxChars: Int): String {
             if (structure == null || structure.windowNodeCount <= 0) return ""
