@@ -1,6 +1,6 @@
 # Nhật ký thay đổi — Yue Browser
 
-## `v1.1.4` (chưa phát hành)
+## `v1.1.4`
 
 A Yue tự làm thêm việc cho bạn: **nhắc việc**, **theo dõi trang** và **kho kỹ năng tự cập nhật** từ Yue Hub.
 
