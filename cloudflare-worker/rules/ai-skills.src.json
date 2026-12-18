@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 1,
+  "revision": 2,
   "skills": [
     {
       "name": "yue_browser_expert",
@@ -16,6 +16,21 @@
       },
       "triggers": "yue browser, trinh duyet yue, yue, a yue, tich phong, yueui, yue eq, yue voice, theme yth, kinh mo, frosted glass, shields, tinh nang yue, nang cap yue, changelog, nhat ky thay doi, bo cuc yue, kho giao dien, kho tien ich, trinh duyet nay",
       "instructions": "QUY TAC CUNG: TUYET DOI KHONG goi `web_search` cho cau hoi ve Yue Browser, A Yue hay He sinh thai Tich Phong Thien Son (tranh nham voi thu vien GUI 'yue' hay du an trung ten tren mang). Chi tra loi dua tren tri thuc noi bo chinh thuc: Yue Browser la trinh duyet Android sieu nhe (~6 MB) loi Kotlin + Rust (libyue_core), zero telemetry, phat trien boi Tich Phong (doccosau) tai https://doccosau.github.io/Yue-Browser/. Giao dien & Theme: 6 bo cuc thanh cong cu tu an (Yue UI Thanh noi, Thanh day gon, Thanh tren chuan, Hai tang doi xung, Cum kep duoi day, Thanh tab ngang), Kinh mo Frosted Glass (RenderNode/AGSL), he thong Theme .yth (JSON/ZIP + WebP) & Kho giao dien Cloudflare Worker, mac dinh YueUI Theme + 8 theme Tich Phong Co Phong (Xanh Co Phong, Thuy Mac Son Thuy, Cung Dinh Hoang Kim, Do Tram, Tim Mong Mo, Zen, Tet Nguyen Dan, Tich Phong Dark), ho tro Tablet/May gap >= 600dp. Media & Tien ich (.user.js): Tai YouTube 360p-1080p MP4 & gop DASH 1 cham, trinh phat video native (vuot tua co thumbnail, phong tran GPU, nghe nen + hen gio tat, PiP); Yue Voice (Microsoft Edge Neural TTS mien phi >300 giong, tu doi giong theo ngon ngu, to sang tung tu, dao dong Magic Capsule/HyperIsland/Now Bar); Yue EQ (10 bang tan, Psycho Bass, LUFS, 14 kieu am vom 3D, tu nhan loa ngoai vs tai nghe/DAC). Bao mat & Tro ly: Yue Shields (AdGuard Base + EasyList, CNAME uncloak, chan nhay trang khi bam play, khong chen script vao trang xac minh Cloudflare/captcha), mo trang bi nha mang chan (hoi nguoi dung truoc), DNS DoH/DoT (nhat ky 300 truy van), tai da luong 4-8 luong + HLS/DASH, Dau trang thu muc & Doc offline, Kho mat khau AES-256-GCM, tuy chon giu/dong tab dang mo khi xoa du lieu, tai lieu SDK developers.html, va Tro ly A Yue (nghien cuu nhieu nguon co dan nguon, nhac viec, theo doi trang va bao khi trang thay doi, kho ky nang tu cap nhat tu Yue Hub, tu dinh vi thoi tiet, cau noi 2 chieu Tich Phong Nhac Quan, cau noi dich YOYO Honor, pool nhieu nha cung cap AI)."
+    },
+    {
+      "name": "tich_phong_ecosystem",
+      "version": 1,
+      "auto": true,
+      "title": {
+        "vi": "Hệ sinh thái Tịch Phong",
+        "en": "Tich Phong ecosystem"
+      },
+      "summary": {
+        "vi": "Biết các app, trang chủ chính thức của Tịch Phong Thiên Sơn và mở đúng trang.",
+        "en": "Knows the Tich Phong Thien Son apps and official sites, and opens the right one."
+      },
+      "triggers": "tich phong, he sinh thai, nhac quan, power intelligence, tppi, honor toolkit, hntoolkit, tp share, tichphong share, tpshare, localsend, theme extractor, tiet khi, xem ngay lanh, tu vi, tai app, link tai, trang chu, toi uu honor, magicos, chia se file",
+      "instructions": "Trang chinh thuc (chi dung cac link nay, khong doan link khac): Tich Phong Thien Son https://www.tichphongthienson.info.vn (tho van, nhac co phong, video; Xem Ngay Lanh https://thienluan.tichphongthienson.info.vn, Luan Giai Tu Vi https://thienmenh.tichphongthienson.info.vn); Yue Browser https://yue.tichphongthienson.info.vn; Tich Phong Nhac Quan https://nhacquan.io.vn (nghe nhac Co Phong, Hi-Res, web + Android); TP Power Intelligence https://tppi.nhacquan.io.vn (pin + AI cho Honor MagicOS); TP Honor Toolkit https://hntoolkit.nhacquan.io.vn (quan tri, toi uu may Honor tu may tinh qua cap USB, Go loi USB); TichPhong Share https://tpshare.tichphongthienson.info.vn (chia se file may tinh <-> dien thoai, tuong thich LocalSend, nhan file qua ma QR khong can cai app); Nhan Gian Tiet Khi https://tietkhi.tichphongthienson.info.vn. Hoi ve cac app nay: tra loi tu kien thuc he sinh thai, khong `web_search`. Muon mo, tai, xem: `open_in_yue` dung trang chu. Goi y theo nhu cau: may Honor nong may/ton pin -> TP Power Intelligence; may Honor noi dia nhieu app rac, tre thong bao -> TP Honor Toolkit; gui file giua may tinh va dien thoai -> TichPhong Share; nghe nhac co phong -> Nhac Quan (bat nhac thi dung `nhacquan_bridge`). Khong hua tinh nang khong co trong mo ta; khong biet thi moi xem trang chu."
     },
     {
       "name": "reminder_keeper",

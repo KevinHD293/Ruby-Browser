@@ -18,7 +18,7 @@ object YueAiEcosystemKnowledge {
 
     /** Only names that really point at Yue; generic words such as "cài đặt" or "là gì" must not match. */
     private val ECOSYSTEM_KEYWORDS = Regex(
-        "(?i)(?<![\\p{L}])(yue|ayue|yueui|tịch phong|tich phong|nhạc quán|nhac quan|tp power|theme extractor|bạn là ai|ban la ai|em là ai|em la ai|who are you|trình duyệt này|trinh duyet nay|app này|app nay|ứng dụng này|ung dung nay|frosted glass)(?![\\p{L}])|\\.yth|\\.user\\.js|developers\\.html"
+        "(?i)(?<![\\p{L}])(yue|ayue|yueui|tịch phong|tich phong|nhạc quán|nhac quan|tp power|power intelligence|tppi|honor toolkit|hn ?toolkit|tp share|tpshare|tichphong share|theme extractor|bạn là ai|ban la ai|em là ai|em la ai|who are you|trình duyệt này|trinh duyet nay|app này|app nay|ứng dụng này|ung dung nay|frosted glass)(?![\\p{L}])|\\.yth|\\.user\\.js|developers\\.html"
     )
     private val CHANGELOG_KEYWORDS = Regex(
         "(?i)(changelog|nhật ký|nhat ky|có gì mới|co gi moi|cập nhật|cap nhat|nâng cấp|nang cap|lịch sử phát triển|thay đổi gì|thay doi gi|tính năng|tinh nang|nổi bật|noi bat|ưu điểm|uu diem|khác gì|khac gi|bản mới|ban moi|có gì|co gi|là gì|la gi|1\\.0\\.|1\\.1\\.)"
@@ -41,12 +41,14 @@ object YueAiEcosystemKnowledge {
             "(3) Bảo mật, Tài liệu SDK & Trợ lý A Yue: Shields tích hợp AdGuard Base + EasyList, CNAME uncloak, ANTI_TAP_HIJACK_JS chặn chuyển hướng quảng cáo ẩn trên player & vượt lỗi Cloudflare; DNS bảo mật DoH/DoT kèm nhật ký 300 truy vấn; tải đa luồng 4-8 luồng + HLS/DASH; Dấu trang có thư mục & Đọc sau offline; Kho mật khẩu AES-256-GCM; tùy chọn giữ/đóng tab đang mở khi xóa dữ liệu; tài liệu SDK cho nhà phát triển (`Theme .yth` & `Extension .user.js`) tại `developers.html`; trợ lý Agent A Yue AI tích hợp tự định vị thời tiết, cầu nối 2 chiều Tịch Phong Nhạc Quán, cầu nối dịch YOYO Honor và pool đa nhà cung cấp AI."
 
     private const val BUILTIN_ECOSYSTEM_SUMMARY =
-        "Hệ sinh thái Tịch Phong Thiên Sơn (phát triển bởi Tịch Phong / doccosau, https://doccosau.github.io/Yue-Browser/) gồm: " +
-            "1) Yue Browser: trình duyệt Android siêu nhẹ (~6 MB) kết hợp Kotlin + Rust (libyue_core), zero telemetry, gồm 6 bố cục thanh công cụ tự ẩn, hiệu ứng Kính mờ (Frosted Glass), hệ thống Theme .yth & Kho giao diện, Extension .user.js (Yue Voice Edge TTS, Yue EQ 10 băng tần), Shields chặn quảng cáo & chống tap-hijack, YouTube 1080p/MP4 & nghe nền, DoH, PiP, và trợ lý Agent A Yue (tự định vị thời tiết, cầu nối 2 chiều Nhạc Quán, cầu nối dịch YOYO, pool nhiều AI key). " +
-            "2) Tịch Phong Nhạc Quán: nền tảng nghe nhạc Cổ Phong chọn lọc, lời song ngữ LRC, trợ lý Tri Âm Đạo Sĩ. " +
-            "3) TP Power Intelligence: tối ưu hiệu năng và pin cho Android. " +
-            "4) TP Theme Extractor: công cụ trích xuất & tùy biến gói theme Android. " +
-            "5) Tịch Phong Share: công cụ chia sẻ dữ liệu gọn nhẹ."
+        "Hệ sinh thái Tịch Phong Thiên Sơn (phát triển bởi Tịch Phong / doccosau, trang chủ https://www.tichphongthienson.info.vn) gồm: " +
+            "1) Yue Browser: trình duyệt Android siêu nhẹ (~6 MB) kết hợp Kotlin + Rust (libyue_core), zero telemetry, 6 bố cục thanh công cụ tự ẩn, Kính mờ, Theme .yth, Extension .user.js (Yue Voice, Yue EQ), Shields chặn quảng cáo, YouTube 1080p & nghe nền, DoH, PiP, trợ lý A Yue (https://yue.tichphongthienson.info.vn). " +
+            "2) Tịch Phong Nhạc Quán: nghe nhạc Cổ Phong và Hi-Res miễn phí, bản web và Android, lời song ngữ LRC, Linh Đài Tọa Thiền, trợ lý Tri Âm Đạo Sĩ (https://nhacquan.io.vn). " +
+            "3) TP Power Intelligence: theo dõi và tối ưu pin bằng AI trên máy cho Honor MagicOS (https://tppi.nhacquan.io.vn). " +
+            "4) TP Honor Toolkit: quản trị và tối ưu điện thoại Honor MagicOS từ máy tính qua cáp USB (https://hntoolkit.nhacquan.io.vn). " +
+            "5) TichPhong Share: chia sẻ file nhanh, miễn phí giữa máy tính và điện thoại, tương thích LocalSend, nhận file qua mã QR (https://tpshare.tichphongthienson.info.vn). " +
+            "6) TP Theme Extractor: trích xuất & tùy biến gói theme Android. " +
+            "7) Nhân Gian Tiết Khí: lịch 24 tiết khí phương Đông (https://tietkhi.tichphongthienson.info.vn)."
 
     fun isYueEcosystemQuery(query: String): Boolean =
         ECOSYSTEM_KEYWORDS.containsMatchIn(query)

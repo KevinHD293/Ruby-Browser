@@ -287,7 +287,7 @@ object YueEcosystemPage {
                 tagRes = R.string.eco_app_yue_tag,
                 descRes = R.string.eco_app_yue_desc,
                 packageName = act.packageName,
-                webUrl = "https://github.com/doccosau/Yue-Browser",
+                webUrl = "https://yue.tichphongthienson.info.vn",
                 iconRes = 0,
                 status = EcoAppStatus.CURRENT_APP,
                 installedVersion = yueVersionName
@@ -298,7 +298,7 @@ object YueEcosystemPage {
                 tagRes = R.string.eco_app_pi_tag,
                 descRes = R.string.eco_app_pi_desc,
                 packageName = "vn.tp.powerintelligence",
-                webUrl = "https://github.com/doccosau/Honor-Optimization-Toolkit",
+                webUrl = "https://tppi.nhacquan.io.vn",
                 iconRes = R.drawable.ic_eco_power_intelligence,
                 status = if (piState.isInstalled) EcoAppStatus.INSTALLED else EcoAppStatus.AVAILABLE,
                 installedVersion = piState.versionName ?: state.otaResults["power_intelligence"]?.latestVersionName
@@ -331,7 +331,7 @@ object YueEcosystemPage {
                 tagRes = R.string.eco_app_ht_tag,
                 descRes = R.string.eco_app_ht_desc,
                 packageName = null,
-                webUrl = "https://tphntools.pages.dev",
+                webUrl = "https://hntoolkit.nhacquan.io.vn",
                 iconRes = R.drawable.ic_eco_honor_toolkit,
                 status = EcoAppStatus.WEB_TOOL
             ),
@@ -354,7 +354,7 @@ object YueEcosystemPage {
                 tagRes = R.string.eco_app_share_tag,
                 descRes = R.string.eco_app_share_desc,
                 packageName = "vn.tichphong.share",
-                webUrl = "https://github.com/doccosau/TichPhong-Share",
+                webUrl = "https://tpshare.tichphongthienson.info.vn",
                 iconRes = R.drawable.ic_eco_tp_share,
                 status = if (shareState.isInstalled) EcoAppStatus.INSTALLED else EcoAppStatus.COMING_SOON,
                 installedVersion = shareState.versionName
