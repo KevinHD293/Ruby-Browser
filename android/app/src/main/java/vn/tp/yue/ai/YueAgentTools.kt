@@ -110,6 +110,13 @@ object YueAgentTools {
         ),
         ToolSpec(
             group = ToolGroup.BROWSER_DATA,
+            name = "watch_page",
+            description = "Watch a web page in the background and notify the user when new text appears, without using AI: action add (url defaults to the page open in Yue; keyword limits alerts to new text containing it, e.g. 'Chương' for new chapters or 'còn hàng'; every_hours 1-24, default 3), list, or remove (id from list).",
+            paramsJson = """{"action":{"type":"string","description":"add, list or remove"},"url":{"type":"string","description":"Page URL; empty means the current page"},"keyword":{"type":"string","description":"Optional word the new text must contain"},"every_hours":{"type":"integer","description":"Check interval in hours"},"id":{"type":"integer","description":"Watch id for remove"}}""",
+            required = listOf("action")
+        ),
+        ToolSpec(
+            group = ToolGroup.BROWSER_DATA,
             name = "browser_control",
             description = "Control Yue Browser actions: bookmark the currently viewed web page (bookmark_current), open a new normal tab (open_new_tab), open a private incognito tab (open_incognito), or toggle Yue Shields ad/tracker blocking (toggle_shields).",
             paramsJson = """{"action":{"type":"string","description":"bookmark_current, open_new_tab, open_incognito, or toggle_shields"},"url":{"type":"string","description":"Optional URL for open_new_tab or bookmark_current"}}""",
@@ -125,9 +132,16 @@ object YueAgentTools {
         ToolSpec(
             group = ToolGroup.DEVICE,
             name = "set_alarm",
-            description = "Open the Clock app to set an alarm.",
+            description = "Open the Clock app to set a wake-up alarm. For 'remind me to ...' use `reminder` instead.",
             paramsJson = """{"hour":{"type":"integer","description":"Hour 0-23"},"minute":{"type":"integer","description":"Minute 0-59"},"label":{"type":"string","description":"Optional alarm label"}}""",
             required = listOf("hour", "minute")
+        ),
+        ToolSpec(
+            group = ToolGroup.DEVICE,
+            name = "reminder",
+            description = "A Yue's own reminders, shown as a notification at a date and time: action add (text + at or in_minutes), list, or cancel (id from list). Resolve relative dates ('chiều mai', 'thứ 7 này') from the current time in the prompt; if the time is unclear, ask instead of guessing.",
+            paramsJson = """{"action":{"type":"string","description":"add, list or cancel"},"text":{"type":"string","description":"What to remind, in the user's words"},"at":{"type":"string","description":"Local time YYYY-MM-DD HH:mm"},"in_minutes":{"type":"integer","description":"Alternative to at: minutes from now"},"id":{"type":"integer","description":"Reminder id for cancel"}}""",
+            required = listOf("action")
         ),
         ToolSpec(
             group = ToolGroup.DEVICE,
@@ -201,8 +215,8 @@ object YueAgentTools {
         )
     )
 
-    private val BROWSER_RE = Regex("(?i)(?<![\\p{L}])(lịch sử|lich su|dấu trang|dau trang|lưu trang|luu trang|bookmarks?|history|đã xem|da xem|hôm qua|hom qua|tab|ẩn danh|an danh|incognito|chặn quảng cáo|chan quang cao|shields|khiên|mở trang|mo trang|mở web|mo web|vào trang|vao trang|trang web|website|link)(?![\\p{L}])")
-    private val DEVICE_RE = Regex("(?i)(?<![\\p{L}])(mở|mo|open|bật|bat|tắt|tat|hẹn giờ|hen gio|đồng hồ|dong ho|timer|alarm|báo thức|bao thuc|nhắc|đánh thức|gọi|goi|call|nhắn|sms|nhờ|trợ lý|tro ly|yoyo|bixby|siri|google assistant|chatgpt|wifi|wi-fi|bluetooth|pin|âm lượng|am luong|màn hình|man hinh|độ sáng|do sang|cài đặt|cai dat|camera|máy ảnh|may anh|chụp|chup|bản đồ|ban do|chỉ đường|chi duong|đường đi|đường đến|duong den|maps|lịch hẹn|lich hen|tạo lịch|tao lich|đặt lịch|dat lich|thêm lịch|lịch họp|email|mail|4g|5g|hotspot|gps|định vị|dinh vi|ứng dụng|ung dung|app)(?![\\p{L}])")
+    private val BROWSER_RE = Regex("(?i)(?<![\\p{L}])(lịch sử|lich su|dấu trang|dau trang|lưu trang|luu trang|bookmarks?|history|đã xem|da xem|hôm qua|hom qua|tab|ẩn danh|an danh|incognito|chặn quảng cáo|chan quang cao|shields|theo dõi|theo doi|watch|chương mới|chuong moi|giảm giá|giam gia|còn hàng|con hang|khiên|mở trang|mo trang|mở web|mo web|vào trang|vao trang|trang web|website|link)(?![\\p{L}])")
+    private val DEVICE_RE = Regex("(?i)(?<![\\p{L}])(mở|mo|open|bật|bat|tắt|tat|hẹn giờ|hen gio|đồng hồ|dong ho|timer|alarm|báo thức|bao thuc|nhắc|lời nhắc|loi nhac|nhắc việc|remind|reminders?|đánh thức|gọi|goi|call|nhắn|sms|nhờ|trợ lý|tro ly|yoyo|bixby|siri|google assistant|chatgpt|wifi|wi-fi|bluetooth|pin|âm lượng|am luong|màn hình|man hinh|độ sáng|do sang|cài đặt|cai dat|camera|máy ảnh|may anh|chụp|chup|bản đồ|ban do|chỉ đường|chi duong|đường đi|đường đến|duong den|maps|lịch hẹn|lich hen|tạo lịch|tao lich|đặt lịch|dat lich|thêm lịch|lịch họp|email|mail|4g|5g|hotspot|gps|định vị|dinh vi|ứng dụng|ung dung|app)(?![\\p{L}])")
     private val NHAC_QUAN_RE = Regex("(?i)(?<![\\p{L}])(nhạc|nhac|playlist|bài hát|bai hat|ca khúc|ca khuc|ca sĩ|nghe|phát|phat|eq|equalizer|bass|dolby|bit-perfect|tri âm|tri am|chiếu âm|chieu am|chiếu ảnh|chieu anh|tọa thiền|toa thien|tiết khí|tiet khi|vạn thanh lưu|van thanh luu|tàng thư|tang thu|cổ cầm|sáo trúc|lặp lại|repeat|bảng xếp hạng|bang xep hang|gieo quẻ|gieo que|youtube|mv|cổ phong|co phong|tua|thả tim|tha tim|yêu thích|yeu thich|hàng đợi|hang doi|queue|thư giãn|thu gian|đi ngủ|di ngu|ngủ ngon|ngu ngon|music|songs?|play)(?![\\p{L}])")
 
     private const val WEB_CACHE_TTL_MS = 15 * 60 * 1000L
@@ -303,6 +317,8 @@ object YueAgentTools {
         "open_in_yue" -> if (isVi) "Đang mở trên trình duyệt Yue..." else "Opening in Yue Browser..."
         "set_timer" -> if (isVi) "Đang mở hẹn giờ..." else "Opening timer..."
         "set_alarm" -> if (isVi) "Đang mở báo thức..." else "Opening alarm..."
+        "reminder" -> if (isVi) "Đang sắp xếp lời nhắc..." else "Setting up reminders..."
+        "watch_page" -> if (isVi) "Đang đặt theo dõi trang..." else "Setting up page watch..."
         "open_app" -> if (isVi) "Đang mở ứng dụng..." else "Opening app..."
         "device_action" -> if (isVi) "Đang mở thiết lập thiết bị..." else "Opening device action..."
         "get_current_location_weather" -> if (isVi) "Đang định vị và cập nhật thời tiết..." else "Locating device and fetching weather..."
@@ -347,6 +363,8 @@ object YueAgentTools {
             "open_in_yue" -> openInYue(ctx, args.optString("url_or_query"))
             "set_timer" -> setTimer(ctx, args.optInt("seconds", 60), args.optString("label"))
             "set_alarm" -> setAlarm(ctx, args.optInt("hour", 7), args.optInt("minute", 0), args.optString("label"))
+            "reminder" -> YueAgentScheduling.reminder(ctx, args)
+            "watch_page" -> YueAgentScheduling.watchPage(ctx, args)
             "open_app" -> openApp(ctx, args.optString("app_name"))
             "device_action" -> deviceAction(ctx, args.optString("action"), args.optString("target"))
             "get_current_location_weather" -> args.optString("place").trim().let { place ->
@@ -650,6 +668,13 @@ object YueAgentTools {
     }
 
     /** Plain HTTP first (fast, cheap); the hidden reader only for pages that need JavaScript or refuse plain clients. */
+    /** Page text the way A Yue reads it; for background page watching. */
+    fun readPageText(url: String, reader: YueReaderClient, timeoutMs: Long): String? {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return null
+        if (YueNative.nativeIsLoopbackOrPrivate(url)) return null
+        return readPage(url, reader, timeoutMs)?.text
+    }
+
     private fun readPage(url: String, reader: YueReaderClient, timeoutMs: Long): YueReaderClient.Page? {
         val end = SystemClock.elapsedRealtime() + timeoutMs
         fun left() = end - SystemClock.elapsedRealtime()

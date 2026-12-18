@@ -23,6 +23,8 @@ object YueAiActionCardView {
             "dial", "sms" -> YueIcons.SHARE
             "assistant" -> YueIcons.YUE_STAR
             "memory", "skill" -> YueIcons.STAR
+            "reminder" -> YueIcons.BELL
+            "watch" -> YueIcons.RELOAD
             else -> YueIcons.FLASH
         }
 

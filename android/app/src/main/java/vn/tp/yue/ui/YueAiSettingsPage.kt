@@ -27,6 +27,9 @@ import vn.tp.yue.ai.AiProvider
 import vn.tp.yue.ai.YueAiClient
 import vn.tp.yue.ai.YueAiKeyStore
 import vn.tp.yue.ai.YueAiRepository
+import vn.tp.yue.ai.YuePageWatch
+import vn.tp.yue.ai.YueReminders
+import vn.tp.yue.ai.YueSkillHub
 import vn.tp.yue.ai.YueWeatherHelper
 import vn.tp.yue.core.YueBrowserActivity
 
@@ -55,9 +58,14 @@ internal class YueAiSettingsPage(
         object Access : Target()
         object Services : Target()
         class Service(val provider: AiProvider) : Target()
+        object Skills : Target()
+        object Reminders : Target()
+        object Watches : Target()
     }
 
     companion object {
+        private var notifAsked = false
+
         fun serviceName(ctx: Context, p: AiProvider): String =
             if (p == AiProvider.CUSTOM) ctx.getString(R.string.ai_service_custom) else p.displayName.substringBefore(" (")
 
@@ -91,8 +99,18 @@ internal class YueAiSettingsPage(
             row(act.buildNavRow(YueIcons.BOOK_OPEN, str(R.string.ai_row_memory), act.getString(R.string.ai_memory_count_sub, repo.listMemories().size)) {
                 YueAiDialogs.showMemoryManagerSheet(act, palette, repo) { refresh() }
             })
-            row(act.buildNavRow(YueIcons.STAR, str(R.string.ai_row_skills), act.getString(R.string.ai_skills_count_sub, repo.listSkills(32).size)) {
-                YueAiDialogs.showSkillsManagerSheet(act, palette, repo) { refresh() }
+            row(act.buildNavRow(YueIcons.STAR, str(R.string.ai_row_skills), act.getString(R.string.ai_skills_count_sub, repo.listSkills(64).size)) {
+                open(Target.Skills)
+            })
+        }
+
+        section(R.string.ai_sec_automation)
+        card {
+            row(act.buildNavRow(YueIcons.BELL, str(R.string.ai_row_reminders), act.getString(R.string.ai_reminders_sub, YueReminders.list(act).size)) {
+                open(Target.Reminders)
+            })
+            row(act.buildNavRow(YueIcons.RELOAD, str(R.string.ai_row_watches), act.getString(R.string.ai_watches_sub, YuePageWatch.list(act).size)) {
+                open(Target.Watches)
             })
         }
 
@@ -504,6 +522,219 @@ internal class YueAiSettingsPage(
 
     // endregion
     // region small builders
+
+    // region skills, reminders, watched pages
+
+    fun skills() {
+        val repo = YueAiRepository(act)
+        repo.seedDefaultSkillsIfEmpty()
+        val isVi = isVi()
+        val catalog = YueSkillHub.cached(act)
+        val byName = catalog?.skills.orEmpty().associateBy { it.skill.name }
+        val all = repo.listSkills(64, includeDisabled = true)
+        val (mine, yue) = all.partition { it.source == YueAiRepository.SOURCE_USER }
+        listCol.addView(note(str(R.string.ai_skills_intro)).apply { setPadding(dp(12f), dp(4f), dp(12f), dp(4f)) })
+
+        if (yue.isNotEmpty()) {
+            section(R.string.ai_skills_sec_yue)
+            card {
+                for (sk in yue.sortedBy { byName[it.name]?.title(isVi) ?: builtinLabel(it.name)?.first ?: it.name }) {
+                    val c = byName[sk.name]
+                    val label = builtinLabel(sk.name)
+                    row(skillRow(
+                        sk,
+                        c?.title(isVi) ?: label?.first ?: prettyName(sk.name),
+                        c?.summary(isVi)?.ifBlank { null } ?: label?.second ?: sk.triggerKeywords,
+                        deletable = false,
+                        repo = repo
+                    ))
+                }
+            }
+        }
+        if (mine.isNotEmpty()) {
+            section(R.string.ai_skills_sec_mine)
+            card { for (sk in mine) row(skillRow(sk, prettyName(sk.name), sk.instructions, deletable = true, repo = repo)) }
+        }
+        val more = catalog?.skills.orEmpty().filter { !it.auto && !repo.hasSkill(it.skill.name) }
+        if (more.isNotEmpty()) {
+            section(R.string.ai_skills_sec_more)
+            card {
+                for (c in more) {
+                    row(act.buildActionRow(YueIcons.PLUS, c.title(isVi), c.summary(isVi), danger = false) {
+                        if (YueSkillHub.install(act, c)) YueToast.show(act, act.getString(R.string.ai_skills_added, c.title(isVi)), YueToast.Kind.SUCCESS)
+                        refresh()
+                    })
+                }
+            }
+        }
+        section(R.string.ai_skills_sec_hub)
+        card {
+            row(act.buildActionRow(YueIcons.RELOAD, str(R.string.ai_skills_check), str(R.string.ai_skills_check_sub), danger = false) {
+                uiScope.launch {
+                    val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { YueSkillHub.refresh(act) }
+                    when {
+                        n < 0 -> YueToast.show(act, R.string.ai_skills_check_failed, YueToast.Kind.ERROR)
+                        n == 0 -> YueToast.show(act, R.string.ai_skills_up_to_date)
+                        else -> YueToast.show(act, act.getString(R.string.ai_skills_updated, n), YueToast.Kind.SUCCESS)
+                    }
+                    refresh()
+                }
+            })
+        }
+    }
+
+    private fun skillRow(sk: YueAiRepository.AiSkill, title: String, sub: String, deletable: Boolean, repo: YueAiRepository): View =
+        LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14f), dp(11f), dp(10f), dp(11f))
+            addView(act.iconBadge(YueIcons.STAR, palette.accent, palette.accentSoft))
+            addView(LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(13f), 0, dp(8f), 0)
+                addView(YueTheme.text(act, title, 14.5f, if (sk.enabled) palette.textPrimary else palette.textSecondary, medium = true))
+                addView(YueTheme.text(act, sub, 12f, palette.textSecondary).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(2f), 0, 0)
+                })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (deletable) addView(trashButton { confirmDelete(title) { repo.deleteSkill(sk.name); refresh() } }, LinearLayout.LayoutParams(dp(44f), dp(44f)))
+            addView(android.widget.Switch(act).apply {
+                isChecked = sk.enabled
+                contentDescription = title
+                YueTheme.tintSwitch(this, palette)
+                setOnCheckedChangeListener { _, on -> repo.setSkillEnabled(sk.name, on) }
+            })
+        }
+
+    fun reminders() {
+        if (!YueReminders.exactAllowed(act) && Build.VERSION.SDK_INT >= 31) {
+            card {
+                row(act.buildActionRow(YueIcons.CLOCK, str(R.string.ai_reminders_exact), str(R.string.ai_reminders_exact_sub), danger = false) {
+                    runCatching {
+                        act.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + act.packageName)))
+                    }.onFailure { openAppDetails() }
+                })
+            }
+        }
+        notificationsBlock()
+        val list = YueReminders.list(act)
+        if (list.isEmpty()) {
+            listCol.addView(note(str(R.string.ai_reminders_empty)).apply { setPadding(dp(12f), dp(12f), dp(12f), dp(4f)) })
+            return
+        }
+        section(R.string.ai_reminders_upcoming)
+        card {
+            for (r in list) {
+                row(itemRow(YueIcons.BELL, r.text, YueReminders.formatDue(act, r.dueMs), null) {
+                    confirmDelete(r.text) { YueReminders.cancel(act, r.id); refresh() }
+                })
+            }
+        }
+    }
+
+    fun watches() {
+        notificationsBlock()
+        val list = YuePageWatch.list(act)
+        if (list.isEmpty()) {
+            listCol.addView(note(str(R.string.ai_watches_empty)).apply { setPadding(dp(12f), dp(12f), dp(12f), dp(4f)) })
+            return
+        }
+        section(R.string.ai_watches_active)
+        card {
+            for (w in list) {
+                val parts = ArrayList<String>()
+                parts += act.getString(R.string.ai_watch_every, w.everyHours)
+                if (w.keyword.isNotEmpty()) parts += act.getString(R.string.ai_watch_keyword, w.keyword)
+                when {
+                    w.failCount >= 3 -> parts += str(R.string.ai_watch_unreadable)
+                    w.lastChangeMs > 0 -> parts += act.getString(R.string.ai_watch_last_change, YueReminders.formatDue(act, w.lastChangeMs))
+                }
+                val title = w.title.ifBlank { Uri.parse(w.url).host ?: w.url }
+                row(itemRow(YueIcons.RELOAD, title, parts.joinToString(" \u2022 "), onClick = {
+                    act.startActivity(Intent(act, YueBrowserActivity::class.java).apply {
+                        action = Intent.ACTION_VIEW
+                        data = Uri.parse(w.url)
+                    })
+                }) { confirmDelete(title) { YuePageWatch.remove(act, w.id); refresh() } })
+            }
+        }
+        listCol.addView(footnote(str(R.string.ai_watches_foot)))
+    }
+
+    private fun notificationsBlock() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (act.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        card {
+            row(act.buildActionRow(YueIcons.BELL, str(R.string.ai_notif_needed), str(R.string.ai_notif_needed_sub), danger = false) {
+                if (act.shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS) || !notifAsked) {
+                    notifAsked = true
+                    act.requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), YueSettingsActivity.REQ_NOTIF_PERM)
+                } else {
+                    openAppDetails()
+                }
+            })
+        }
+    }
+
+    private fun itemRow(icon: String, title: String, sub: String, onClick: (() -> Unit)?, onDelete: () -> Unit): View =
+        LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14f), dp(11f), dp(6f), dp(11f))
+            if (onClick != null) {
+                background = YueTheme.ripple(act, Color.TRANSPARENT, 0f, palette.isDark)
+                setOnClickListener { onClick() }
+            }
+            addView(act.iconBadge(icon, palette.accent, palette.accentSoft))
+            addView(LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(13f), 0, dp(8f), 0)
+                addView(YueTheme.text(act, title, 14.5f, palette.textPrimary, medium = true).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                if (sub.isNotEmpty()) addView(YueTheme.text(act, sub, 12f, palette.textSecondary).apply { setPadding(0, dp(2f), 0, 0) })
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(trashButton(onDelete), LinearLayout.LayoutParams(dp(44f), dp(44f)))
+        }
+
+    private fun trashButton(onClick: () -> Unit): ImageView = ImageView(act).apply {
+        scaleType = ImageView.ScaleType.CENTER
+        setImageDrawable(YueIcons.stroke(act, YueIcons.TRASH, palette.textSecondary, 18f))
+        background = YueTheme.ripple(act, Color.TRANSPARENT, 22f, palette.isDark)
+        contentDescription = str(R.string.delete)
+        setOnClickListener { onClick() }
+    }
+
+    private fun confirmDelete(what: String, onYes: () -> Unit) {
+        YueDialogs.showConfirm(
+            ctx = act,
+            title = str(R.string.delete),
+            message = act.getString(R.string.ai_delete_item_msg, what.take(80)),
+            positiveText = str(R.string.delete),
+            negativeText = str(R.string.cancel),
+            iconPath = YueIcons.TRASH,
+            danger = true,
+            palette = palette,
+            onPositive = onYes
+        )
+    }
+
+    /** Friendly title and summary for the skills shipped in the APK; the catalog's own text wins when present. */
+    private fun builtinLabel(name: String): Pair<String, String>? {
+        val t = act.resources.getIdentifier("ai_skill_${name}_t", "string", act.packageName)
+        val d = act.resources.getIdentifier("ai_skill_${name}_d", "string", act.packageName)
+        return if (t != 0 && d != 0) act.getString(t) to act.getString(d) else null
+    }
+
+    private fun prettyName(name: String): String =
+        name.replace('_', ' ').trim().replaceFirstChar { it.uppercaseChar() }
+
+    private fun isVi(): Boolean = act.resources.configuration.locales[0].language == "vi"
+
+    // endregion
 
     private fun str(res: Int): String = act.getString(res)
 

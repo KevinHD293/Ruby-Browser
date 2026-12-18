@@ -1,5 +1,18 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.4` (chưa phát hành)
+
+A Yue tự làm thêm việc cho bạn: **nhắc việc**, **theo dõi trang** và **kho kỹ năng tự cập nhật** từ Yue Hub.
+
+- **Nhắc việc:** nói tự nhiên như "chiều mai nhắc anh gọi khách" hay "thứ 7 này nhắc em đóng tiền điện". Đến giờ có thông báo với nút **Xong** và **Nhắc lại sau 10 phút**. Lời nhắc vẫn còn sau khi khởi động lại máy; lời nhắc bị lỡ lúc máy tắt sẽ hiện ngay khi mở máy.
+- **Theo dõi trang:** "theo dõi trang này, có chương mới thì báo anh". Yue đọc lại trang trong nền khi có mạng và chỉ báo khi có nội dung mới (hoặc chỉ khi có từ bạn cần, như "Chương", "còn hàng"). Việc này không tốn lượt AI; giờ đăng hay lượt xem thay đổi không bị tính là tin mới.
+- **Kho kỹ năng:** kỹ năng của Yue tự cập nhật từ Yue Hub mỗi 12 giờ, không cần ra bản app mới. Danh sách được ký số, app chỉ nhận đúng chữ ký của Yue và không bao giờ quay về bản cũ hơn. Kỹ năng bạn dạy không bị thay đổi, kỹ năng bạn đã xóa không tự quay lại.
+- **Cài đặt → A Yue AI** có thêm trang **Kỹ năng** (bật/tắt từng kỹ năng, thêm kỹ năng tùy chọn: Học tiếng Trung, Phụ bếp, Bạn đọc truyện), **Nhắc việc** và **Theo dõi trang**.
+- A Yue biết thứ trong tuần để hiểu đúng "thứ 7 này", "tuần sau".
+- Quyền mới: báo đúng giờ (`USE_EXACT_ALARM`) và chạy lại sau khi khởi động máy (`RECEIVE_BOOT_COMPLETED`), chỉ dùng cho nhắc việc và theo dõi trang.
+
+---
+
 ## `v1.1.3`
 
 Tối ưu toàn diện giao diện màn hình lớn cho **máy gập** (`Honor Magic V5`, `Galaxy Z Fold`...) và **máy tính bảng Android (`>= 600dp` / `>= 960dp`)**, đồng thời tái thiết **Kho giao diện 2 tab thông minh (`Khám phá` | `Đã cài`)** giúp quản lý theme gọn gàng, không trùng lặp trên mọi kích thước màn hình.

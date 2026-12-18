@@ -87,14 +87,17 @@ class YueSettingsActivity : Activity() {
         AI_LAUNCH,
         AI_ACCESS,
         AI_SERVICES,
-        AI_SERVICE;
+        AI_SERVICE,
+        AI_SKILLS,
+        AI_REMINDERS,
+        AI_WATCHES;
 
         /** The page a step back leads to; null on the hub. */
         val parent: Page?
             get() = when (this) {
                 ROOT -> null
                 AI_SERVICE -> AI_SERVICES
-                AI_ANSWERS, AI_VOICE, AI_LAUNCH, AI_ACCESS, AI_SERVICES -> AI
+                AI_ANSWERS, AI_VOICE, AI_LAUNCH, AI_ACCESS, AI_SERVICES, AI_SKILLS, AI_REMINDERS, AI_WATCHES -> AI
                 else -> ROOT
             }
 
@@ -419,6 +422,9 @@ class YueSettingsActivity : Activity() {
             Page.AI_ACCESS -> getString(R.string.ai_page_access)
             Page.AI_SERVICES -> getString(R.string.ai_page_services)
             Page.AI_SERVICE -> YueAiSettingsPage.serviceName(this, aiService)
+            Page.AI_SKILLS -> getString(R.string.ai_skills_title)
+            Page.AI_REMINDERS -> getString(R.string.ai_row_reminders)
+            Page.AI_WATCHES -> getString(R.string.ai_row_watches)
             Page.SHIELDS -> getString(R.string.shields)
             Page.SECURE_DNS -> getString(R.string.secure_dns)
             Page.PRIVACY -> getString(R.string.settings_privacy)
@@ -461,6 +467,9 @@ class YueSettingsActivity : Activity() {
             Page.AI_ACCESS -> aiPages().access()
             Page.AI_SERVICES -> aiPages().services()
             Page.AI_SERVICE -> aiPages().service(aiService)
+            Page.AI_SKILLS -> aiPages().skills()
+            Page.AI_REMINDERS -> aiPages().reminders()
+            Page.AI_WATCHES -> aiPages().watches()
             Page.SHIELDS -> {
                 val p = YueShieldsPage(this, palette, uiScope, listCol) {
                     setResult(RESULT_OK)
@@ -523,6 +532,9 @@ class YueSettingsActivity : Activity() {
                         YueAiSettingsPage.Target.Launch -> Page.AI_LAUNCH
                         YueAiSettingsPage.Target.Access -> Page.AI_ACCESS
                         YueAiSettingsPage.Target.Services -> Page.AI_SERVICES
+                        YueAiSettingsPage.Target.Skills -> Page.AI_SKILLS
+                        YueAiSettingsPage.Target.Reminders -> Page.AI_REMINDERS
+                        YueAiSettingsPage.Target.Watches -> Page.AI_WATCHES
                         is YueAiSettingsPage.Target.Service -> {
                             aiService = target.provider
                             Page.AI_SERVICE
@@ -2768,7 +2780,7 @@ class YueSettingsActivity : Activity() {
 
     companion object {
         private const val REQ_WALLPAPER = 4401
-        private const val REQ_NOTIF_PERM = 4402
+        const val REQ_NOTIF_PERM = 4402
         private const val REQ_EXPORT_BACKUP = 4403
         private const val REQ_IMPORT_BACKUP = 4404
         private const val REQ_EXPORT_BOOKMARKS = 4405

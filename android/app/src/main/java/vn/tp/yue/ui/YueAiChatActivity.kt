@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.Manifest
+import android.os.Build
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -44,6 +46,7 @@ import vn.tp.yue.ai.AiPersona
 import vn.tp.yue.ai.AiProvider
 import vn.tp.yue.ai.YueAiClient
 import vn.tp.yue.ai.YueAiModelCatalog
+import vn.tp.yue.ai.YueSkillHub
 import vn.tp.yue.ai.YueAiEcosystemKnowledge
 import vn.tp.yue.ai.YueAiKeyStore
 import vn.tp.yue.ai.YueAiRepository
@@ -245,6 +248,7 @@ class YueAiChatActivity : Activity() {
             YueAiClient.prewarm(this@YueAiChatActivity)
             YueAiEcosystemKnowledge.refreshManifestIfStale(this@YueAiChatActivity)
             YueAiModelCatalog.refreshIfStale(this@YueAiChatActivity)
+            runCatching { YueSkillHub.refreshIfStale(this@YueAiChatActivity) }
         }
     }
 
@@ -1074,6 +1078,13 @@ class YueAiChatActivity : Activity() {
         speechInput.start(REQ_VOICE_FALLBACK)
     }
 
+    /** Reminders and page alerts arrive as notifications; Android 13+ asks for them once. */
+    private fun askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF_PERMISSION)
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
@@ -1814,6 +1825,7 @@ class YueAiChatActivity : Activity() {
         for (c in pendingCards) {
             box.addView(YueAiActionCardView.build(this, c, palette))
         }
+        if (pendingCards.any { it.kind == "reminder" || it.kind == "watch" }) askNotificationsOnce()
         if (finalText.isNotBlank()) {
             wrap.addView(buildAssistantActionsRow(finalText, modelName))
             wrap.addView(buildFollowUpRow())
@@ -1977,6 +1989,7 @@ class YueAiChatActivity : Activity() {
         private const val REQ_VOICE_FALLBACK = 9202
         private const val REQ_PICK_IMAGE = 9203
         private const val REQ_LOCATION_PERMISSION = 9204
+        private const val REQ_NOTIF_PERMISSION = 9207
 
         const val EXTRA_INITIAL_QUERY = "yue_ai_initial_query"
         const val EXTRA_AUTO_VOICE = "yue_ai_auto_voice"

@@ -204,7 +204,43 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 name TEXT PRIMARY KEY NOT NULL,
                 trigger_keywords TEXT NOT NULL,
                 instructions TEXT NOT NULL,
-                updated_ms INTEGER NOT NULL
+                updated_ms INTEGER NOT NULL,
+                source TEXT NOT NULL DEFAULT 'user',
+                version INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1
+            )
+            """.trimIndent()
+        )
+        createAgentTables(db)
+    }
+
+    /** Reminders and watched pages A Yue keeps on the user's behalf (DB v14). */
+    private fun createAgentTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS ai_reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                text TEXT NOT NULL,
+                due_ms INTEGER NOT NULL,
+                created_ms INTEGER NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS page_watches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '',
+                keyword TEXT NOT NULL DEFAULT '',
+                every_hours INTEGER NOT NULL DEFAULT 3,
+                line_hashes TEXT NOT NULL DEFAULT '',
+                last_check_ms INTEGER NOT NULL DEFAULT 0,
+                last_change_ms INTEGER NOT NULL DEFAULT 0,
+                last_change_text TEXT NOT NULL DEFAULT '',
+                fail_count INTEGER NOT NULL DEFAULT 0,
+                created_ms INTEGER NOT NULL
             )
             """.trimIndent()
         )
@@ -346,6 +382,16 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
                 """.trimIndent()
             )
         }
+        if (oldVersion < 14) {
+            // A table created by the v13 step above already has these columns.
+            val cols = db.rawQuery("PRAGMA table_info(ai_skills)", null).use { c ->
+                buildSet { while (c.moveToNext()) add(c.getString(1)) }
+            }
+            if ("source" !in cols) db.execSQL("ALTER TABLE ai_skills ADD COLUMN source TEXT NOT NULL DEFAULT 'user'")
+            if ("version" !in cols) db.execSQL("ALTER TABLE ai_skills ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
+            if ("enabled" !in cols) db.execSQL("ALTER TABLE ai_skills ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+            createAgentTables(db)
+        }
     }
 
     private fun seedDefaultShortcuts(db: SQLiteDatabase) {
@@ -402,7 +448,7 @@ class YueDbHelper(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, D
 
     companion object {
         private const val DB_NAME = "yue_browser.db"
-        private const val DB_VERSION = 13
+        private const val DB_VERSION = 14
 
         private val YUE_HOTFIX = "Yue Hotfix" to "${YueHub.BASE_URL}/shields/hotfix.txt"
 
