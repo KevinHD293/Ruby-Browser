@@ -166,11 +166,12 @@ Xem chi tiết lịch sử các phiên bản tại [CHANGELOG.md](CHANGELOG.md) 
 
 ## Giấy phép & Phát triển
 
-Yue Browser được phát hành miễn phí bởi **Tịch Phong (DCS)** dưới giấy phép **[Tịch Phong Non-Commercial Copyleft License 1.0 (TP-NCCL-1.0)](LICENSE)**:
+Mã nguồn Yue Browser được phát hành miễn phí bởi **Tịch Phong (DCS)** dưới giấy phép chuẩn mã nguồn mở quốc tế **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)**, kết hợp với chính sách thương hiệu riêng tại **[TRADEMARK.md](TRADEMARK.md)**:
 
-- **Được phép**: Sử dụng miễn phí bản chính thức, kiểm chứng/học tập mã nguồn, và sửa đổi cho mục đích **phi thương mại**.
-- **Bắt buộc mở nguồn (Copyleft)**: Mọi bản sửa đổi/fork khi công bố **phải mở toàn bộ mã nguồn** theo cùng giấy phép `TP-NCCL-1.0` và ghi công **Tịch Phong (DCS)**.
-- **Nghiêm cấm**: Bán lại, chèn quảng cáo/SDK kiếm tiền, đóng nguồn bản clone, hoặc dùng tên **Yue Browser / Tịch Phong / DCS**, logo, `vn.tp.yue` và worker backend riêng (`*.tichphong.workers.dev`) cho sản phẩm bên thứ ba.
+- **Mã nguồn mở chuẩn OSI (`GPL-3.0`)**: Tự do sử dụng, kiểm chứng, học tập và sửa đổi. Mọi bản fork/sửa đổi khi phân phối **bắt buộc phải mở toàn bộ mã nguồn** theo đúng `GPL-3.0`, không được đóng nguồn hay chèn SDK theo dõi ẩn.
+- **Thương hiệu, Mỹ thuật & Hạ tầng (`All Rights Reserved`)**: Mọi bản fork/clone bắt buộc phải xóa và thay thế tên **Yue Browser / A Yue / Tịch Phong / DCS**, package ID `vn.tp.yue`, bộ icon Nguyệt Quỹ, bộ ảnh nền WebP Cổ Phong độc quyền trong `themes/` và backend riêng (`*.tichphong.workers.dev`) — xem chi tiết tại [TRADEMARK.md](TRADEMARK.md).
+- **Theme `.yth` & Extension `.user.js` cộng đồng**: Là tác phẩm độc lập, **không** bị ép theo `GPL-3.0` (tác giả tự do chọn giấy phép riêng).
+- **Lưu ý phân biệt**: Yue Browser là trình duyệt Android độc lập của hệ sinh thái Tịch Phong (DCS), không liên kết với các dự án phần mềm khác tình cờ chứa từ *"Yue"*.
 
 Chi tiết ghi công thư viện mã nguồn mở và bộ lọc cộng đồng xem tại [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
