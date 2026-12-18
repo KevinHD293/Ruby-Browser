@@ -390,7 +390,11 @@ object YueEcosystemPage {
                 if (i + c < items.size) {
                     val item = items[i + c]
                     val card = buildAppCard(act, palette, item, state.otaResults[item.id], onOpenUrl)
-                    row.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    // A card alone in its row must size to its content: next to a 1 px spacer,
+                    // MATCH_PARENT would shrink it to that spacer's height.
+                    val alone = i + 1 >= items.size
+                    val h = if (alone) LinearLayout.LayoutParams.WRAP_CONTENT else LinearLayout.LayoutParams.MATCH_PARENT
+                    row.addView(card, LinearLayout.LayoutParams(0, h, 1f).apply {
                         if (c == 0) marginEnd = gap / 2 else marginStart = gap / 2
                     })
                 } else {
