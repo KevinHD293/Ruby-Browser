@@ -15,6 +15,7 @@
 - **Trợ lý A Yue AI (dùng key của bạn, ưu tiên gói miễn phí):**
   - Tự chọn model và đổi nguồn khi hết lượt giữa `Gemini`, `Groq`, `Mistral`, `OpenRouter :free`, `NVIDIA`; nhớ hạn mức từng model và báo giờ có lại lượt. `DeepSeek` có tính phí nên chỉ dùng khi bạn chọn. App không kèm sẵn key nào; key của bạn lưu trên máy.
   - Tóm tắt, dịch và hỏi đáp về trang đang mở kể cả trang dài, tìm web, **nghiên cứu nhiều nguồn** có dẫn nguồn, thời tiết, trí nhớ dài hạn và 12 kỹ năng tích hợp sẵn.
+  - **Nhắc việc** bằng lời nói tự nhiên, **theo dõi trang** (chương mới, còn hàng, đổi giá) chạy nền không tốn lượt AI, **lịch âm** chính xác tính ngay trên máy, và **kho kỹ năng** ký số tự cập nhật từ Yue Hub (máy Honor, mua sắm, lịch âm, hệ sinh thái Tịch Phong...).
   - Gọi từ thanh công cụ, trang chủ, nút nổi, phím tắt màn hình chính hoặc đặt làm trợ lý của máy; hỏi bằng giọng nói và nghe trả lời.
   - Điều khiển **Tịch Phong Nhạc Quán** (phát nhạc, hàng chờ, playlist, EQ, hẹn giờ tắt). Một số lệnh cần bản Nhạc Quán mới.
 - **Giao diện Yue UI, Đồng bộ màu trang web & Trình chuyển Tab đa chế độ:**
@@ -66,7 +67,7 @@ Yue tích hợp sẵn trình cập nhật OTA ([`YueOtaUpdater.kt`](android/app/
 
 ```text
 yue-browser/
-├── VERSION                          # Phiên bản đồng bộ toàn dự án (ví dụ: 1.1.3 -> 10103)
+├── VERSION                          # Phiên bản đồng bộ toàn dự án (ví dụ: 1.1.4 -> 10104)
 ├── .github/workflows/android.yml    # CI chạy tay: build Rust + Gradle + 10-Gate, xuất APK dạng artifact
 ├── scripts/
 │   ├── generate_launcher_icons.py   # Sinh bộ icon Nguyệt Quỹ cho 5 mật độ + Adaptive Monochrome
@@ -135,7 +136,7 @@ python3 -B scripts/verify_yue_apk.py
 
 ### Phát hành phiên bản mới (Build trực tiếp trên máy & Upload GitHub Release)
 
-1. Cập nhật số phiên bản trong tệp `VERSION` (ví dụ `1.1.3`) rồi build + kiểm định + đóng gói thư mục `dist/`:
+1. Cập nhật số phiên bản trong tệp `VERSION` (ví dụ `1.1.4`) rồi build + kiểm định + đóng gói thư mục `dist/`:
    ```bash
    cd android && JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./gradlew assembleRelease --no-daemon
    cd .. && python3 -B scripts/verify_yue_apk.py
@@ -144,11 +145,11 @@ python3 -B scripts/verify_yue_apk.py
    cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk "dist/Yue-${VER}-arm64-v8a.apk"
    (cd dist && sha256sum "Yue-${VER}-arm64-v8a.apk" > SHA256SUMS.txt)
    ```
-2. Commit thay đổi và đẩy tag `v1.1.3` lên GitHub:
+2. Commit thay đổi và đẩy tag `v1.1.4` lên GitHub:
    ```bash
    git add -A
-   git commit -m "Release v1.1.3"
-   git tag -a v1.1.3 -m "Release v1.1.3"
+   git commit -m "Release v1.1.4"
+   git tag -a v1.1.4 -m "Release v1.1.4"
    git push origin main --tags
    ```
 3. Mở trang **Releases** trên GitHub cho tag vừa tạo và đính kèm 2 tệp `dist/Yue-<VER>-arm64-v8a.apk` và `dist/SHA256SUMS.txt` để người dùng Yue nhận OTA trực tiếp trong ứng dụng.

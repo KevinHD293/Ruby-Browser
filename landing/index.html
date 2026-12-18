@@ -47,8 +47,8 @@
         "name": "Yue Browser (Nguyệt Sắc)",
         "operatingSystem": "Android 7.0+",
         "applicationCategory": "BrowserApplication",
-        "softwareVersion": "1.1.3",
-        "fileSize": "6.43MB",
+        "softwareVersion": "1.1.4",
+        "fileSize": "6.45MB",
         "url": "https://doccosau.github.io/Yue-Browser/",
         "downloadUrl": "https://github.com/doccosau/Yue-Browser/releases/latest",
         "screenshot": [
@@ -1058,11 +1058,11 @@
     <div class="wrap hero-grid">
       <div>
         <div class="meta-strip">
-          <span id="hero-ver">v1.1.3</span>
+          <span id="hero-ver">v1.1.4</span>
           <span class="dot"></span>
           <span>Android 7.0+</span>
           <span class="dot"></span>
-          <span id="hero-size">6.43 MB</span>
+          <span id="hero-size">6.45 MB</span>
           <span class="dot"></span>
           <span data-i18n="meta_oss">Mã nguồn mở</span>
         </div>
@@ -1226,7 +1226,7 @@
             </li>
             <li>
               <h3 data-i18n="ay_f2_t">Tìm và đọc nhiều nguồn</h3>
-              <p data-i18n="ay_f2_d">Tìm web, đọc nhiều trang rồi trả lời kèm nguồn. Có sẵn 12 kỹ năng và trí nhớ dài hạn.</p>
+              <p data-i18n="ay_f2_d">Tìm web, đọc nhiều trang rồi trả lời kèm nguồn. Biết nhắc việc, theo dõi trang giúp bạn, và có kho kỹ năng tự cập nhật.</p>
             </li>
             <li>
               <h3 data-i18n="ay_f3_t">Gọi lúc nào cũng được</h3>
@@ -1360,9 +1360,9 @@
           <h2 class="h2" data-i18n="dl_title">Tải Yue Browser cho Android</h2>
           <p class="lead-sm" style="margin-top:10px;" data-i18n="dl_desc">Hỗ trợ Android 7.0 trở lên. Ứng dụng tự động thông báo gọn gàng khi có phiên bản mới từ GitHub.</p>
           <div class="dl-meta">
-            <span id="dl-ver">v1.1.3</span>
+            <span id="dl-ver">v1.1.4</span>
             <span>•</span>
-            <span id="dl-size">6.43 MB</span>
+            <span id="dl-size">6.45 MB</span>
             <span>•</span>
             <span data-i18n="dl_free">Miễn phí 100%</span>
           </div>
@@ -1625,7 +1625,7 @@
           ay_f1_t: "Understands the page you are on",
           ay_f1_d: "Summarize, translate and ask questions right on the page, with no copying into another app.",
           ay_f2_t: "Searches and reads many sources",
-          ay_f2_d: "Searches the web, reads several pages and answers with sources. Comes with 12 skills and long-term memory.",
+          ay_f2_d: "Searches the web, reads several pages and answers with sources. Sets reminders, watches pages for you, and gets new skills automatically.",
           ay_f3_t: "There whenever you need it",
           ay_f3_d: "Open it from the toolbar, start page, floating button or home screen, or make it your phone’s default assistant. Voice works too.",
           ay_f4_t: "Built around free plans",
@@ -1739,7 +1739,7 @@
           }
           if (relRes.ok) {
             const rel = await relRes.json();
-            const tag = rel.tag_name || 'v1.1.3';
+            const tag = rel.tag_name || 'v1.1.4';
             document.getElementById('hero-ver').textContent = tag;
             document.getElementById('dl-ver').textContent = tag;
             const assets = Array.isArray(rel.assets) ? rel.assets : [];
