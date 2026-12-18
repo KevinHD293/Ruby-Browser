@@ -1,29 +1,41 @@
 {
   "schemaVersion": 3,
-  "updatedAt": "2026-12-17T18:00:00Z",
+  "updatedAt": "2026-12-18T10:00:00Z",
   "ecosystem": {
     "brand": "Tịch Phong Thiên Sơn",
     "brandEn": "Tich Phong Thien Son",
     "developer": "Tịch Phong (doccosau)",
-    "website": "https://doccosau.github.io/Yue-Browser/",
+    "website": "https://www.tichphongthienson.info.vn",
     "apps": [
       {
         "id": "yue-browser",
         "name": "Yue Browser",
         "role": "Trình duyệt di động siêu nhẹ (~6 MB) kết hợp Kotlin + Rust (libyue_core), có A Yue AI tích hợp.",
-        "highlights": "6 bố cục thanh công cụ tự ẩn, hiệu ứng Kính mờ (Frosted Glass), hệ thống Theme .yth & Kho giao diện, Extension .user.js (Yue Voice Edge TTS, Yue EQ), Shields chặn quảng cáo & chống tap-hijack, YouTube 1080p/MP4 & nghe nền, DoH bảo mật, PiP."
+        "highlights": "6 bố cục thanh công cụ tự ẩn, hiệu ứng Kính mờ (Frosted Glass), hệ thống Theme .yth & Kho giao diện, Extension .user.js (Yue Voice Edge TTS, Yue EQ), Shields chặn quảng cáo & chống tap-hijack, YouTube 1080p/MP4 & nghe nền, DoH bảo mật, PiP. Trang chủ: https://yue.tichphongthienson.info.vn (tải APK tại https://github.com/doccosau/Yue-Browser/releases/latest)."
       },
       {
         "id": "nhac-quan",
         "name": "Tịch Phong Nhạc Quán",
-        "role": "Nền tảng nghe nhạc Cổ Phong & giải trí thuộc hệ sinh thái Tịch Phong Thiên Sơn.",
-        "highlights": "Kho nhạc Cổ Phong chọn lọc, lời song ngữ LRC, phòng nghe & hiệu ứng âm thanh chuyên sâu, trợ lý Tri Âm Đạo Sĩ."
+        "role": "Nền tảng nghe nhạc Cổ Phong và Hi-Res miễn phí: bản web (PWA) và ứng dụng Android.",
+        "highlights": "Kho nhạc Cổ Phong chọn lọc, lời song ngữ LRC, Linh Đài Tọa Thiền phối âm thiên nhiên, Chiếu Âm (video/MV), Tàng Thư, trợ lý Tri Âm Đạo Sĩ; bản Android có âm thanh chuyên sâu (EQ, Bit-Perfect, USB DAC, âm vòm). Trang chủ: https://nhacquan.io.vn"
       },
       {
         "id": "tp-power-intelligence",
         "name": "TP Power Intelligence",
-        "role": "Ứng dụng tối ưu hiệu năng và quản lý năng lượng thông minh cho thiết bị Android.",
-        "highlights": "Theo dõi và cân bằng hiệu năng/pin cho thiết bị."
+        "role": "Ứng dụng Android theo dõi và tối ưu pin bằng AI trên máy, tối ưu cho Honor MagicOS (bản 3.0).",
+        "highlights": "Đo điện áp, dòng sạc/xả và công suất theo thời gian thực, nhận diện sạc HONOR SuperCharge, pin Silicon-Carbon, dự đoán thời lượng pin bằng AI chạy trên máy, 8 widget. Trang chủ: https://tppi.nhacquan.io.vn"
+      },
+      {
+        "id": "tp-honor-toolkit",
+        "name": "TP Honor Toolkit",
+        "role": "Bộ công cụ quản trị điện thoại Honor MagicOS (nhất là máy nội địa Trung Quốc): bản web chạy trên trình duyệt máy tính qua WebUSB ADB và bản PC, kết nối điện thoại bằng cáp và Gỡ lỗi USB.",
+        "highlights": "Kiểm định pin và phần cứng, sửa trễ thông báo, gỡ ứng dụng rác tiếng Trung 1 chạm, khóa 120Hz, cấu hình DNS riêng (DoT), quản lý và trích xuất APK, đổi trợ lý mặc định sang Gemini, chiếu màn hình, tinh chỉnh tính năng ẩn của MagicOS, tra cứu hơn 125 mẫu máy Honor. Trang chủ: https://hntoolkit.nhacquan.io.vn"
+      },
+      {
+        "id": "tich-phong-share",
+        "name": "TichPhong Share",
+        "role": "Ứng dụng chia sẻ file nhanh, miễn phí, mã nguồn mở giữa máy tính (Windows, Linux) và điện thoại.",
+        "highlights": "Tương thích LocalSend trong mạng LAN, Quick Share gửi nhanh từ máy tính sang điện thoại, QR Connect: điện thoại quét mã để nhận file không cần cài app, tự phát Wi-Fi trực tiếp không cần router, gửi cả thư mục, tiếp tục tải khi rớt mạng. Trang chủ: https://tpshare.tichphongthienson.info.vn"
       },
       {
         "id": "tp-theme-extractor",
@@ -32,44 +44,94 @@
         "highlights": "Hỗ trợ trích xuất tài nguyên giao diện phục vụ cộng đồng làm theme."
       },
       {
-        "id": "tich-phong-share",
-        "name": "Tịch Phong Share",
-        "role": "Công cụ chia sẻ dữ liệu và tài nguyên nhanh trong hệ sinh thái Tịch Phong.",
-        "highlights": "Chia sẻ tệp và liên kết gọn nhẹ."
+        "id": "nhan-gian-tiet-khi",
+        "name": "Nhân Gian Tiết Khí",
+        "role": "Trang web lịch 24 tiết khí phương Đông.",
+        "highlights": "Vòng tuần hoàn 24 tiết khí, phong vị bốn mùa và giai điệu âm nhạc theo tiết trời. Trang chủ: https://tietkhi.tichphongthienson.info.vn"
+      },
+      {
+        "id": "tich-phong-thien-son",
+        "name": "Tịch Phong Thiên Sơn (夕風天山)",
+        "role": "Trang chủ của hệ sinh thái: trang văn hóa phương Đông với thơ, văn, nhạc cổ phong, video, reels và live.",
+        "highlights": "Các chuyên mục Bách Hoa Tranh Diễm, Sơn Hà Viễn Khoát, Nhân Sinh Nhất Mộng, Nhạc Khí Thuần Âm, Tịch Phong Nhạc Quán; Góc Tự Sự gửi tâm sự ẩn danh; Xem Ngày Lành (https://thienluan.tichphongthienson.info.vn) và Luận Giải Tử Vi (https://thienmenh.tichphongthienson.info.vn); kênh YouTube Tịch Phong Thiên Sơn. Trang chủ: https://www.tichphongthienson.info.vn"
       }
     ],
     "yueGuides": [
       "Đổi bố cục: Cài đặt -> Giao diện -> Mẫu giao diện (6 bố cục: Yue UI Thanh nổi, Thanh đáy gọn, Thanh trên chuẩn, Hai tầng đối xứng, Cụm kép dưới đáy, Thanh tab ngang).",
       "Đổi Theme & Kính mờ: Cài đặt -> Giao diện -> Kho giao diện & Theme (.yth) -> chọn YueUI Theme, Frosted Glass hoặc bộ Tịch Phong Cổ Phong.",
       "Cài Extension & Đọc truyện/EQ: Menu -> Tiện ích mở rộng -> Kho tiện ích (Yue Voice đọc truyện bằng Edge TTS, Yue EQ chỉnh âm thanh 10 băng tần).",
-      "Cài đặt A Yue làm trợ lý mặc định: Cài đặt Yue -> A Yue AI -> Đặt làm Trợ lý mặc định -> chọn Yue / A Yue."
+      "Cài đặt A Yue làm trợ lý mặc định: Cài đặt Yue -> A Yue AI -> Đặt làm Trợ lý mặc định -> chọn Yue / A Yue.",
+      "Khi người dùng hỏi về hoặc muốn mở, tải một app trong hệ sinh thái: trả lời theo thông tin ở trên và mở đúng trang chủ chính thức bằng `open_in_yue`, không tìm web và không đoán đường dẫn khác."
     ],
-    "changelogSummary": "Những nâng cấp nổi bật của Yue Browser qua các phiên bản (v1.0.2 - v1.1.1): Theme .yth (JSON/ZIP) & 8 theme Tịch Phong Cổ Phong cùng hiệu ứng Kính mờ Frosted Glass (RenderNode/AGSL) trên cả 6 bố cục tự ẩn; Trình tải YouTube 360p-1080p MP4 & gộp DASH; Trình phát video native (vuốt tua kèm thumbnail, phóng tràn GPU, thanh con nhộng nghe nền/hẹn giờ); Yue EQ 10 băng tần + Psycho Bass + LUFS + 14 kiểu 3D; Yue Voice Edge Neural TTS miễn phí (>300 giọng, tự đổi giọng theo ngôn ngữ, lên đảo động Magic Capsule/HyperIsland/Now Bar); Shields (AdGuard Base + EasyList, CNAME uncloak, ANTI_TAP_HIJACK_JS chặn lớp phủ quảng cáo trên player & vượt lỗi Cloudflare); DNS DoH/DoT kèm nhật ký 300 truy vấn; Tải đa luồng 4-8 luồng + HLS/DASH; Dấu trang thư mục & Đọc offline; Kho mật khẩu AES-256-GCM; Chế độ Tablet >= 600dp; Tùy chọn giữ/đóng tab đang mở khi xóa dữ liệu; Tài liệu SDK developers.html (Theme .yth & Extension .user.js); Trợ lý A Yue AI tích hợp hệ sinh thái (tự định vị thời tiết, cầu nối 2 chiều Tịch Phong Nhạc Quán, cầu nối dịch YOYO Honor và pool đa nhà cung cấp AI)."
+    "changelogSummary": "Những nâng cấp nổi bật của Yue Browser qua các phiên bản (v1.0.2 - v1.1.1): Theme .yth (JSON/ZIP) & 8 theme Tịch Phong Cổ Phong cùng hiệu ứng Kính mờ Frosted Glass (RenderNode/AGSL) trên cả 6 bố cục tự ẩn; Trình tải YouTube 360p-1080p MP4 & gộp DASH; Trình phát video native (vuốt tua kèm thumbnail, phóng tràn GPU, thanh con nhộng nghe nền/hẹn giờ); Yue EQ 10 băng tần + Psycho Bass + LUFS + 14 kiểu 3D; Yue Voice Edge Neural TTS miễn phí (>300 giọng, tự đổi giọng theo ngôn ngữ, lên đảo động Magic Capsule/HyperIsland/Now Bar); Shields (AdGuard Base + EasyList, CNAME uncloak, ANTI_TAP_HIJACK_JS chặn lớp phủ quảng cáo trên player); DNS DoH/DoT kèm nhật ký 300 truy vấn; Tải đa luồng 4-8 luồng + HLS/DASH; Dấu trang thư mục & Đọc offline; Kho mật khẩu AES-256-GCM; Chế độ Tablet >= 600dp; Tùy chọn giữ/đóng tab đang mở khi xóa dữ liệu; Tài liệu SDK developers.html (Theme .yth & Extension .user.js); Trợ lý A Yue AI tích hợp hệ sinh thái (tự định vị thời tiết, cầu nối 2 chiều Tịch Phong Nhạc Quán, cầu nối dịch YOYO Honor và pool đa nhà cung cấp AI)."
   },
   "recommendedModels": {
     "gemini": {
-      "fast": ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemma-4-26b-a4b-it"],
-      "smart": ["gemini-4-hydrogen", "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+      "fast": [
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash-preview",
+        "gemma-4-26b-a4b-it"
+      ],
+      "smart": [
+        "gemini-4-hydrogen",
+        "gemini-3-flash-preview",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ]
     },
     "groq": {
-      "fast": ["qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b"],
-      "smart": ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+      "fast": [
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b"
+      ],
+      "smart": [
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b"
+      ]
     },
     "openrouter": {
-      "fast": ["nvidia/nemotron-3.5-lightning:free", "openrouter/free"],
-      "smart": ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"]
+      "fast": [
+        "nvidia/nemotron-3.5-lightning:free",
+        "openrouter/free"
+      ],
+      "smart": [
+        "z-ai/glm-5.3:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter/free"
+      ]
     },
     "nvidia": {
-      "fast": ["z-ai/glm-5.3-flash", "nvidia/nemotron-3.5-lightning-30b-a3b", "qwen/qwen4-35b-a3b"],
-      "smart": ["nvidia/nemotron-3-ultra-550b-a55b", "z-ai/glm-5.3-flash", "qwen/qwen4-35b-a3b"]
+      "fast": [
+        "z-ai/glm-5.3-flash",
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "qwen/qwen4-35b-a3b"
+      ],
+      "smart": [
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "z-ai/glm-5.3-flash",
+        "qwen/qwen4-35b-a3b"
+      ]
     },
     "mistral": {
-      "fast": ["mistral-small-latest"],
-      "smart": ["mistral-small-latest"]
+      "fast": [
+        "mistral-small-latest"
+      ],
+      "smart": [
+        "mistral-small-latest"
+      ]
     },
     "deepseek": {
-      "fast": ["deepseek-flash"],
-      "smart": ["deepseek-flash"]
+      "fast": [
+        "deepseek-flash"
+      ],
+      "smart": [
+        "deepseek-flash"
+      ]
     }
   }
 }
