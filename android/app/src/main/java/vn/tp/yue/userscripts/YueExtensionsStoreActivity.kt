@@ -393,14 +393,17 @@ class YueExtensionsStoreActivity : Activity() {
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { bottomMargin = gap }
                 }
+                val rowCount = minOf(cols, cards.size - idx)
+                val cardHeight = if (rowCount == 1) LinearLayout.LayoutParams.WRAP_CONTENT else LinearLayout.LayoutParams.MATCH_PARENT
+                val spacerHeight = if (rowCount == 1) 1 else LinearLayout.LayoutParams.MATCH_PARENT
                 for (colIdx in 0 until cols) {
                     if (idx + colIdx < cards.size) {
-                        row.addView(cards[idx + colIdx], LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                        row.addView(cards[idx + colIdx], LinearLayout.LayoutParams(0, cardHeight, 1f).apply {
                             if (colIdx > 0) marginStart = gap / 2
                             if (colIdx < cols - 1) marginEnd = gap / 2
                         })
                     } else {
-                        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply {
+                        row.addView(View(this), LinearLayout.LayoutParams(0, spacerHeight, 1f).apply {
                             if (colIdx > 0) marginStart = gap / 2
                             if (colIdx < cols - 1) marginEnd = gap / 2
                         })
