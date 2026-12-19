@@ -90,7 +90,7 @@ object YueAiRouter {
             AiEffort.BALANCED -> "low"
             AiEffort.DEEP -> "medium"
         }
-        model.startsWith("gemini-3") || model.startsWith("gemini-4") ->
+        model.startsWith("gemini-3") || model.startsWith("gemini-4") || model.startsWith("gemini-helium") ->
             if (effort == AiEffort.DEEP && pinnedSmart) "medium" else "low"
         else -> null
     }
