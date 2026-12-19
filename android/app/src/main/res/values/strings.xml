@@ -706,6 +706,7 @@
     <string name="ota_err_pkg_lookup">Could not verify installed app version</string>
     <string name="ota_err_downgrade">Cannot install an older version (%1$d &lt; %2$d)</string>
     <string name="ota_err_cert_mismatch">Update security signature mismatch</string>
+    <string name="ota_err_cert_unreadable">Could not read update package signature</string>
     <string name="pip_bg_audio">Background audio</string>
     <string name="ext_app_phone">Phone / Call</string>
     <string name="http_auth_title">Sign in required</string>

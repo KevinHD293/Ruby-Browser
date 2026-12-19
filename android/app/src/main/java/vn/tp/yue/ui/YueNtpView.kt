@@ -372,7 +372,9 @@ class YueNtpView(
         val customPath = YuePrefsClient.getString(context, YuePrefsClient.KEY_NTP_WALLPAPER, "")
         val skin = if (customPath.isEmpty()) YueThemeEngine.activeSkin(context) else null
         if (customPath.isEmpty() && skin != null) {
-            val wpInfo = YueThemeEngine.loadThemeWallpaper(context, skin, wantWide = false)
+            val cfg = context.resources.configuration
+            val wantWide = cfg.screenWidthDp >= cfg.screenHeightDp * 0.85f
+            val wpInfo = YueThemeEngine.loadThemeWallpaper(context, skin, wantWide = wantWide)
             if (wpInfo != null) {
                 val isLightWp = wpInfo.second
                 val sa = skin.scrimAlpha

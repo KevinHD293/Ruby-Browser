@@ -102,20 +102,24 @@ object YueThemeEngine {
     @Volatile
     private var cachedWpWideBmp: Bitmap? = null
 
+    private val wpLock = Any()
+
     @Volatile
     private var cachedWpWideIsLight: Boolean = false
 
     fun invalidateCache() {
-        cachedThemeId = null
-        cachedSkin = null
-        cachedWpPath = ""
-        cachedWpMtime = 0L
-        cachedWpBmp = null
-        cachedWpIsLight = false
-        cachedWpWidePath = ""
-        cachedWpWideMtime = 0L
-        cachedWpWideBmp = null
-        cachedWpWideIsLight = false
+        synchronized(wpLock) {
+            cachedThemeId = null
+            cachedSkin = null
+            cachedWpPath = ""
+            cachedWpMtime = 0L
+            cachedWpBmp = null
+            cachedWpIsLight = false
+            cachedWpWidePath = ""
+            cachedWpWideMtime = 0L
+            cachedWpWideBmp = null
+            cachedWpWideIsLight = false
+        }
     }
 
     /** Returns the active theme's downsampled wallpaper bitmap (portrait or wide for tablets/foldables). */
@@ -138,31 +142,45 @@ object YueThemeEngine {
                 return cached to cachedWpIsLight
             }
         }
-        val decoded = runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(path, bounds)
-            val dm = ctx.resources.displayMetrics
-            val targetW = if (useWide) max(dm.widthPixels, dm.heightPixels).coerceAtLeast(1280) else dm.widthPixels.coerceAtLeast(720)
-            val targetH = if (useWide) min(dm.widthPixels, dm.heightPixels).coerceAtLeast(720) else dm.heightPixels.coerceAtLeast(1280)
-            var sample = 1
-            while ((bounds.outWidth / (sample * 2)) >= targetW && (bounds.outHeight / (sample * 2)) >= targetH) {
-                sample *= 2
+        synchronized(wpLock) {
+            // Re-check inside lock so concurrent draws never double-decode
+            if (useWide) {
+                val cached = cachedWpWideBmp
+                if (cached != null && !cached.isRecycled && path == cachedWpWidePath && mtime == cachedWpWideMtime) {
+                    return cached to cachedWpWideIsLight
+                }
+            } else {
+                val cached = cachedWpBmp
+                if (cached != null && !cached.isRecycled && path == cachedWpPath && mtime == cachedWpMtime) {
+                    return cached to cachedWpIsLight
+                }
             }
-            BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-        }.getOrNull() ?: return null
-        val light = isBitmapLight(decoded)
-        if (useWide) {
-            cachedWpWidePath = path
-            cachedWpWideMtime = mtime
-            cachedWpWideBmp = decoded
-            cachedWpWideIsLight = light
-        } else {
-            cachedWpPath = path
-            cachedWpMtime = mtime
-            cachedWpBmp = decoded
-            cachedWpIsLight = light
+            val decoded = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                val dm = ctx.resources.displayMetrics
+                val targetW = if (useWide) max(dm.widthPixels, dm.heightPixels).coerceAtLeast(1280) else dm.widthPixels.coerceAtLeast(720)
+                val targetH = if (useWide) min(dm.widthPixels, dm.heightPixels).coerceAtLeast(720) else dm.heightPixels.coerceAtLeast(1280)
+                var sample = 1
+                while ((bounds.outWidth / (sample * 2)) >= targetW && (bounds.outHeight / (sample * 2)) >= targetH) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+            }.getOrNull() ?: return null
+            val light = isBitmapLight(decoded)
+            if (useWide) {
+                cachedWpWidePath = path
+                cachedWpWideMtime = mtime
+                cachedWpWideBmp = decoded
+                cachedWpWideIsLight = light
+            } else {
+                cachedWpPath = path
+                cachedWpMtime = mtime
+                cachedWpBmp = decoded
+                cachedWpIsLight = light
+            }
+            return decoded to light
         }
-        return decoded to light
     }
 
     /**
@@ -180,10 +198,11 @@ object YueThemeEngine {
         strokeColor: Int = 0,
         strokeDp: Float = 0f
     ): Drawable? {
-        val portrait = loadThemeWallpaper(ctx, skin, wantWide = false)
+        val hasPortrait = skin?.ntpImagePath?.isNotEmpty() == true && File(skin.ntpImagePath).isFile
         val hasWide = skin?.ntpWideImagePath?.isNotEmpty() == true && File(skin.ntpWideImagePath).isFile
-        if (portrait == null && !hasWide) return null
-        val wide = if (hasWide) loadThemeWallpaper(ctx, skin, wantWide = true) else null
+        if (!hasPortrait && !hasWide) return null
+        val appCtx = ctx.applicationContext ?: ctx
+        val cfgCtxRef = java.lang.ref.WeakReference(ctx)
         val anchorY = when (skin?.wallpaperAnchor) {
             "bottom" -> 0.80f
             "top" -> 0.20f
@@ -207,9 +226,15 @@ object YueThemeEngine {
                 val vw = b.width().toFloat()
                 val vh = b.height().toFloat()
                 if (vw <= 0f || vh <= 0f) return
-                // Use wide artwork on square-ish unfolded foldables (~1:1) and landscape tablets (16:10)
-                val wantWide = vw >= vh * 0.85f
-                val chosen = (if (wantWide) wide ?: portrait else portrait ?: wide) ?: return
+                // Base wide vs portrait on WINDOW/SCREEN configuration (not short Bottom Sheet / collapsed card height!)
+                // so a portrait phone strictly decodes ONLY the single portrait bitmap across the entire app.
+                val cfg = (cfgCtxRef.get() ?: appCtx).resources.configuration
+                val wantWide = cfg.screenWidthDp >= cfg.screenHeightDp * 0.85f
+                val chosen = (if (wantWide && hasWide) {
+                    loadThemeWallpaper(appCtx, skin, wantWide = true)
+                } else {
+                    loadThemeWallpaper(appCtx, skin, wantWide = false)
+                }) ?: (if (hasWide) loadThemeWallpaper(appCtx, skin, wantWide = true) else null) ?: return
                 val bmp = chosen.first
                 val isLight = chosen.second
                 if (bmp.isRecycled) return
