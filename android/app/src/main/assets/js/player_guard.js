@@ -47,10 +47,14 @@
   }
 
   // On a page with a player a tap on a link opens that link and nothing else with it.
+  // Even without a player, a tap on a real link may not also spawn a cross-site popup.
   function isExtra(url) {
-    if (!playerSeen || !linkHref || Date.now() - linkTapAt > 2500 || window.__yueShieldsDisabled || window.__yuePopupsOk) return false;
+    if (!linkHref || Date.now() - linkTapAt > 2500 || window.__yueShieldsDisabled || window.__yuePopupsOk) return false;
     var u = parse(url || '');
-    return !u || u.href !== linkHref;
+    if (playerSeen) return !u || u.href !== linkHref;
+    if (!u || !/^https?:$/.test(u.protocol) || isAuth(u.href)) return false;
+    var l = parse(linkHref);
+    return outward(u.href) && (!l || siteOf(u.hostname) !== siteOf(l.hostname));
   }
 
   function siteOf(host) {
@@ -251,27 +255,28 @@
 
   function onClick(ev) {
     var t = ev.target;
-    if (!t || t.nodeType !== 1 || !guarding()) return;
+    if (!t || t.nodeType !== 1) return;
     try {
       var a = linkAt(t);
-      if (ev.isTrusted) {
-        if (inRemoved(t)) {
-          // The tap still landed on the sheet: hand it to what is underneath.
-          stop(ev, true);
-          var p = pointOf(ev), below = document.elementFromPoint(p.x, p.y);
-          if (below && !inRemoved(below) && below.click) below.click();
-          return;
-        }
-        // A link that slid under the finger between touch and click.
-        if (a && (outward(a.href) || /^_blank$/i.test(a.target)) && !isRealLink(a, mediaAt(ev.clientX, ev.clientY))) {
-          stop(ev, true);
-          post({ type: 'PLAYER_BLOCK', kind: 'window', url: a.href });
-          return;
-        }
-        keepTap(ev);
-      } else if (a && blockLink(a)) {
-        stop(ev, true);
+      if (!ev.isTrusted) {
+        if (a && blockLink(a)) stop(ev, true);
+        return;
       }
+      if (!guarding()) return;
+      if (inRemoved(t)) {
+        // The tap still landed on the sheet: hand it to what is underneath.
+        stop(ev, true);
+        var p = pointOf(ev), below = document.elementFromPoint(p.x, p.y);
+        if (below && !inRemoved(below) && below.click) below.click();
+        return;
+      }
+      // A link that slid under the finger between touch and click.
+      if (a && (outward(a.href) || /^_blank$/i.test(a.target)) && !isRealLink(a, mediaAt(ev.clientX, ev.clientY))) {
+        stop(ev, true);
+        post({ type: 'PLAYER_BLOCK', kind: 'window', url: a.href });
+        return;
+      }
+      keepTap(ev);
     } catch (_) {}
   }
 
@@ -285,8 +290,9 @@
   }
 
   function blockLink(a) {
-    if (!guarding() || !a.href || a.hasAttribute('download') || !leaves(a.href, a.target) || isAuth(a.href)) return false;
+    if (!a.href || a.hasAttribute('download') || !leaves(a.href, a.target) || isAuth(a.href)) return false;
     if (!/^https?:/i.test(a.href)) return false;
+    if (!guarding() && !isExtra(a.href)) return false;
     post({ type: 'PLAYER_BLOCK', kind: 'window', url: a.href });
     return true;
   }

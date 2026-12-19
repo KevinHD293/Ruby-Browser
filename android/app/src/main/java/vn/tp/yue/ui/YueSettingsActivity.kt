@@ -2087,6 +2087,29 @@ class YueSettingsActivity : Activity() {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_AUTO_PIP, checked)
             setResult(RESULT_OK)
         })
+        val preferBg = YuePrefsClient.getBool(this, YuePrefsClient.KEY_PIP_PREFER_BG_AUDIO, false)
+        val pipThirdOpts = listOf(
+            getString(R.string.pip_third_action_fwd),
+            getString(R.string.pip_bg_audio)
+        )
+        appendToCard(pipCard, buildNavRow(
+            if (preferBg) YueIcons.HEADPHONES else YueIcons.FORWARD_10,
+            getString(R.string.pip_third_action_title),
+            "${pipThirdOpts[if (preferBg) 1 else 0]} — ${getString(R.string.pip_third_action_desc)}"
+        ) {
+            YueDialogs.showSingleChoice(
+                ctx = this,
+                title = getString(R.string.pip_third_action_title),
+                options = pipThirdOpts,
+                selectedIndex = if (preferBg) 1 else 0,
+                iconPath = YueIcons.PIP,
+                palette = palette
+            ) { idx ->
+                YuePrefsClient.putBool(this, YuePrefsClient.KEY_PIP_PREFER_BG_AUDIO, idx == 1)
+                setResult(RESULT_OK)
+                renderCurrentPage(scrollToTop = false)
+            }
+        })
         listCol.addView(pipCard)
 
         addSectionHeader(getString(R.string.media_sec_autoplay))

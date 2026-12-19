@@ -32,6 +32,18 @@ class YuePlayerGuardTest {
         assertFalse(YuePlayerGuard.blocksLinkSwap(page, link, "https://bet.example.net/", 3_000))
     }
 
+    @Test fun extraWindowFromLinkTapBlocked() {
+        val src = "https://motphimt.com/phim/abc/"
+        val link = "https://motphimt.com/xem-phim/abc/tap-01/"
+        assertTrue(YuePlayerGuard.blocksExtraWindow(src, link, "https://attacheatableoverlabor.com/2092831/", 150))
+        assertTrue(YuePlayerGuard.blocksExtraWindow(src, link, "https://uplcm.com/4/7370944", 1_500))
+        assertFalse(YuePlayerGuard.blocksExtraWindow(src, link, "https://motphimt.com/xem-phim/abc/tap-01/", 150))
+        assertFalse(YuePlayerGuard.blocksExtraWindow(src, link, "https://accounts.google.com/o/oauth2/auth", 150))
+        assertFalse(YuePlayerGuard.blocksExtraWindow(src, link, "https://uplcm.com/4/7370944", 2_600))
+        assertFalse(YuePlayerGuard.blocksExtraWindow(src, "", "https://uplcm.com/4/7370944", 150))
+        assertFalse(YuePlayerGuard.blocksExtraWindow(src, "https://github.com/org/repo", "https://github.com/org/repo/issues", 150))
+    }
+
     @Test fun signInStaysAllowedButNotLookalikes() {
         assertFalse(YuePlayerGuard.blocksNavigation(page, "https://accounts.google.com/o/oauth2/auth", 200))
         assertFalse(YuePlayerGuard.blocksNavigation(page, "https://challenges.cloudflare.com/x", 200))

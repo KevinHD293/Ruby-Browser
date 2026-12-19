@@ -26,6 +26,7 @@ object YuePrefsClient {
     const val KEY_SHIELDS_UNCLOAK = "shields_uncloak"
     const val KEY_BG_PLAY = "bg_play"
     const val KEY_AUTO_PIP = "auto_pip"
+    const val KEY_PIP_PREFER_BG_AUDIO = "pip_prefer_bg_audio"
     const val KEY_DNS_ENABLED = "dns_enabled"
     const val KEY_DNS_PROVIDER = "dns_provider"          // "auto", "cloudflare", "google", "adguard", "quad9", "opendns", "cleanbrowsing", "custom"
     const val KEY_DNS_CUSTOM_URL = "dns_custom_url"

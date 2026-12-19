@@ -88,6 +88,15 @@ object YuePlayerGuard {
         link.isNotEmpty() && target != link && !sameSite(link, target) && blocksNavigation(source, target, sinceTap) &&
             sinceTap < LINK_MS
 
+    /**
+     * A new window opened right after a tap on a visible link should go to that link (or same site),
+     * never to an unrelated third-party site.
+     */
+    fun blocksExtraWindow(source: String, link: String, target: String, sinceLinkTap: Long): Boolean =
+        sinceLinkTap in 0 until LINK_MS &&
+            link.isNotEmpty() && isWeb(source) && isWeb(link) && isWeb(target) &&
+            !sameSite(source, target) && !sameSite(link, target) && !isTrustedTarget(target)
+
     private fun isWeb(u: String): Boolean = u.startsWith("http://", true) || u.startsWith("https://", true)
 }
 

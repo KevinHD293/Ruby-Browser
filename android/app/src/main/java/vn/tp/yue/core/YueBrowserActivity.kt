@@ -214,6 +214,8 @@ open class YueBrowserActivity : Activity() {
     @Volatile
     private var autoPipEnabledCache = true
     @Volatile
+    private var pipPreferBgAudioCache = false
+    @Volatile
     private var autoHideToolbarCache = true
     private var scrollHideCooldownUntilMs = 0L
     @Volatile
@@ -332,6 +334,7 @@ open class YueBrowserActivity : Activity() {
         YueNetBypass.sync(this, incognito = isIncognito)
         bgPlayEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_BG_PLAY, true)
         autoPipEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_PIP, true)
+        pipPreferBgAudioCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_PIP_PREFER_BG_AUDIO, false)
         autoHideToolbarCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, true)
         openNewTabOnBlankCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_OPEN_NEW_TAB_ON_BLANK, true)
         edgeGesturesCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_EDGE_GESTURES, true)
@@ -1675,7 +1678,7 @@ open class YueBrowserActivity : Activity() {
                     val linkSwap = !request.isRedirect && tab.playerSeen && YuePlayerGuard.blocksLinkSwap(
                         tab.url, tab.linkTapUrl, reqUrl, System.currentTimeMillis() - tab.linkTapMs
                     )
-                    val reason = if (linkSwap) YuePlayerGuard.Reason.PLAYER else pageHijackReason(tab, reqUrl)
+                    val reason = if (linkSwap) YuePlayerGuard.Reason.PLAYER else pageHijackReason(tab, reqUrl, request.isRedirect)
                     if (reason != null) {
                         view.stopLoading()
                         // The script cancelled the link it raced against: open what was really tapped.
@@ -1802,6 +1805,10 @@ open class YueBrowserActivity : Activity() {
                 if (!YuePlayerGuard.sameSite(tab.url, url)) tab.playerTapMs = 0L
                 tab.playerSeen = false
                 tab.linkTapUrl = ""
+                if (url != "about:blank") {
+                    tab.openerLinkTapUrl = ""
+                    tab.openerLinkTapMs = 0L
+                }
                 tab.url = url
                 tab.isLoading = true
                 tab.progress = 15
@@ -2081,6 +2088,8 @@ open class YueBrowserActivity : Activity() {
                 val popupTab = tabManager.createTab("about:blank", makeActive = !silentHold).apply {
                     pendingFoldBackParentId = if (silentHold) tab.id else -1
                     openerUrl = tab.url
+                    openerLinkTapUrl = tab.linkTapUrl
+                    openerLinkTapMs = tab.linkTapMs
                     manualDesktopOverride = tab.manualDesktopOverride
                 }
                 val popupWv = ensureWebView(popupTab)
@@ -2331,7 +2340,7 @@ open class YueBrowserActivity : Activity() {
             ShieldsManager.isShieldsActiveFor(this, tab.url)
 
     /** Why the page in [tab] must not open [target] in the main frame, or null when it may. */
-    private fun pageHijackReason(tab: TabManager.BrowserTab, target: String): YuePlayerGuard.Reason? {
+    private fun pageHijackReason(tab: TabManager.BrowserTab, target: String, isRedirect: Boolean = false): YuePlayerGuard.Reason? {
         if (!target.startsWith("http://", true) && !target.startsWith("https://", true)) return null
         val isWindow = tab.url.isBlank() || tab.url == "about:blank"
         val source = if (isWindow) tab.openerUrl else tab.url
@@ -2341,6 +2350,10 @@ open class YueBrowserActivity : Activity() {
         if (YuePlayerGuard.blocksNavigation(source, target, System.currentTimeMillis() - tab.playerTapMs)) {
             return YuePlayerGuard.Reason.PLAYER
         }
+        if (isWindow && !isRedirect && YuePlayerGuard.blocksExtraWindow(
+                source, tab.openerLinkTapUrl, target, System.currentTimeMillis() - tab.openerLinkTapMs
+            )
+        ) return YuePlayerGuard.Reason.PLAYER
         if (YuePlayerGuard.isPopDoor(target) && !tab.justTappedLink(target)) return YuePlayerGuard.Reason.FILTER
         // Windows of the same site are asked about too: that is how pop-unders get past the host check.
         if (isWindow && !YuePlayerGuard.isTrustedTarget(target) &&
@@ -3429,6 +3442,7 @@ open class YueBrowserActivity : Activity() {
     private fun refreshRuntimeSettingCaches() {
         bgPlayEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_BG_PLAY, true)
         autoPipEnabledCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_PIP, true)
+        pipPreferBgAudioCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_PIP_PREFER_BG_AUDIO, false)
         autoHideToolbarCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, true)
         openNewTabOnBlankCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_OPEN_NEW_TAB_ON_BLANK, true)
         edgeGesturesCache = YuePrefsClient.getBool(this, YuePrefsClient.KEY_EDGE_GESTURES, true)
@@ -3622,7 +3636,8 @@ open class YueBrowserActivity : Activity() {
             pipVideoH,
             tab.isMediaPlaying || tab.isVideoProtected(),
             autoEnter = autoPipEnabledCache,
-            forCinema = false
+            forCinema = false,
+            preferBgAudio = pipPreferBgAudioCache
         ) ?: return false
         return try {
             pipEnteringFromFullscreen = activeCustomView != null
@@ -3700,11 +3715,13 @@ open class YueBrowserActivity : Activity() {
         val hasVideo = activeCustomView != null || tab?.isVideoProtected() == true
         val allowAutoEnter = autoPipEnabledCache && hasVideo && playing
         // Deduplicate Binder IPC to WindowManagerService to prevent PiP task re-transaction stutter!
-        val key = "$pipVideoW:$pipVideoH:$playing:$allowAutoEnter"
+        val key = "$pipVideoW:$pipVideoH:$playing:$allowAutoEnter:$pipPreferBgAudioCache"
         if (key == lastPipParamsKey) return
         lastPipParamsKey = key
-        val params = PipController.buildParams(this, pipVideoW, pipVideoH, playing, autoEnter = allowAutoEnter, forCinema = false)
-            ?: return
+        val params = PipController.buildParams(
+            this, pipVideoW, pipVideoH, playing,
+            autoEnter = allowAutoEnter, forCinema = false, preferBgAudio = pipPreferBgAudioCache
+        ) ?: return
         try {
             setPictureInPictureParams(params)
         } catch (_: RuntimeException) {

@@ -708,6 +708,9 @@
     <string name="ota_err_cert_mismatch">Update security signature mismatch</string>
     <string name="ota_err_cert_unreadable">Could not read update package signature</string>
     <string name="pip_bg_audio">Background audio</string>
+    <string name="pip_third_action_title">Third PiP button</string>
+    <string name="pip_third_action_desc">On 3-button devices (phones with 4+ slots always show both)</string>
+    <string name="pip_third_action_fwd">Forward +10s</string>
     <string name="ext_app_phone">Phone / Call</string>
     <string name="http_auth_title">Sign in required</string>
     <string name="http_auth_message">%1$s (%2$s) asks for your username and password</string>
