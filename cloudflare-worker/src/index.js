@@ -598,95 +598,105 @@ const THEME_SEEDS = [
     description: "Refractive frosted glass material on toolbars, home cards, menus, and settings.",
     colors: { bg: "#F2F6FA", toolbarBg: "#CCFFFFFF", surface: "#D9FFFFFF", pillBg: "#B3E8F0F8", divider: "#260F172A", textPrimary: "#0F172A", textSecondary: "#475569", accent: "#0EA5E9", accentSoft: "#240EA5E9", danger: "#DC2626" },
     effects: { honorLiquidGlass: true, toolbarAlpha: 204, blurRadius: 36, pillRadiusDp: 22 },
-    ntp: { useLunarHalo: true, pattern: "prism-sheen", patternAlpha: 32, scrimAlpha: 0 }
+    ntp: { useLunarHalo: true, pattern: "prism-sheen", patternAlpha: 24, backgroundImage: "ntp_bg.webp", scrimAlpha: 0 }
   },
   {
     id: "jade-classic",
     name: "Xanh Cổ Phong",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
     isDark: false,
-    description: "Nhạc Quán Jade Classic — thanh nhã sắc ngọc lục bảo trên nền bạch ngọc.",
+    description: "Nhạc Quán Jade Classic — trúc ngọc & tường vân thanh nhã trên nền bạch ngọc.",
     colors: { bg: "#ECFDF5", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#D1FAE5", divider: "#A7F3D0", textPrimary: "#022C22", textSecondary: "#047857", accent: "#059669", accentSoft: "#1F059669", danger: "#DC2626" },
-    ntp: { useLunarHalo: true, pattern: "jade-cloud", patternAlpha: 40, scrimAlpha: 0 }
+    effects: { honorLiquidGlass: false, toolbarAlpha: 255, blurRadius: 0, pillRadiusDp: 20 },
+    ntp: { useLunarHalo: true, pattern: "jade-cloud", patternAlpha: 22, backgroundImage: "ntp_bg.webp", scrimAlpha: 0 }
   },
   {
     id: "ink-wash",
     name: "Thủy Mặc Sơn Thủy",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
     isDark: false,
-    description: "Nhạc Quán Ink Wash — giấy tuyên chỉ ấm áp cùng nét mực thủy mặc trầm tĩnh.",
+    description: "Nhạc Quán Ink Wash — giấy tuyên chỉ ấm áp cùng nét núi mây thủy mặc trầm tĩnh.",
     colors: { bg: "#F8F5F0", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#EFECE6", divider: "#DDD6CC", textPrimary: "#2C353D", textSecondary: "#50616D", accent: "#68B0AB", accentSoft: "#2468B0AB", danger: "#C93756" },
-    ntp: { useLunarHalo: true, pattern: "ink-mountain", patternAlpha: 42, scrimAlpha: 0 }
+    effects: { honorLiquidGlass: false, toolbarAlpha: 255, blurRadius: 0, pillRadiusDp: 20 },
+    ntp: { useLunarHalo: true, pattern: "ink-mountain", patternAlpha: 20, backgroundImage: "ntp_bg.webp", scrimAlpha: 0 }
   },
   {
     id: "imperial-gold",
     name: "Cung Đình Hoàng Kim",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
     isDark: true,
-    description: "Nhạc Quán Imperial Gold — huyền đêm cung đình điểm xuyết vàng kim cổ điển.",
+    description: "Nhạc Quán Imperial Gold — huyền đêm cung đình điểm xuyết mây chỉ vàng cổ điển.",
     colors: { bg: "#161823", toolbarBg: "#1F2133", surface: "#1F2133", pillBg: "#2A2D42", divider: "#363A54", textPrimary: "#F8FAFC", textSecondary: "#CBD5E1", accent: "#EACD76", accentSoft: "#29EACD76", danger: "#F87171" },
-    ntp: { useLunarHalo: true, pattern: "imperial-frame", patternAlpha: 48, scrimAlpha: 0 }
+    effects: { honorLiquidGlass: false, toolbarAlpha: 255, blurRadius: 0, pillRadiusDp: 20 },
+    ntp: { useLunarHalo: true, pattern: "imperial-frame", patternAlpha: 24, backgroundImage: "ntp_bg.webp", scrimAlpha: 0 }
   },
   {
     id: "deep-red",
     name: "Đỏ Trầm",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
-    isDark: false,
-    description: "Tịch Phong Deep Red — sắc chu sa trang nhã trên nền lụa gấm & ấn triện Cổ Phong.",
-    colors: { bg: "#FEF2F2", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#FEE2E2", divider: "#FECACA", textPrimary: "#450A0A", textSecondary: "#991B1B", accent: "#DC2626", accentSoft: "#1FDC2626", danger: "#B91C1C" },
-    ntp: { useLunarHalo: true, pattern: "crimson-seal", patternAlpha: 36, scrimAlpha: 72 }
+    isDark: true,
+    description: "Tịch Phong Deep Red — đêm chu sa trầm lắng trên nền lụa gấm & ấn triện Cổ Phong.",
+    colors: { bg: "#1A0B0D", toolbarBg: "#261013", surface: "#261013", pillBg: "#35171B", divider: "#4A2126", textPrimary: "#FDF2F2", textSecondary: "#E5B4B4", accent: "#EF4444", accentSoft: "#2EEF4444", danger: "#FCA5A5" },
+    effects: { honorLiquidGlass: false, toolbarAlpha: 255, blurRadius: 0, pillRadiusDp: 20 },
+    ntp: { useLunarHalo: true, pattern: "crimson-seal", patternAlpha: 24, backgroundImage: "ntp_bg.webp", scrimAlpha: 28 }
   },
   {
     id: "purple-dream",
     name: "Tím Mộng Mơ",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
-    isDark: false,
-    description: "Tịch Phong Purple Dream — trăng khuyết sương lam và tinh tú Cổ Phong dịu mắt.",
-    colors: { bg: "#FAF5FF", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#F3E8FF", divider: "#E9D5FF", textPrimary: "#3B0764", textSecondary: "#7C3AED", accent: "#8B5CF6", accentSoft: "#248B5CF6", danger: "#DC2626" },
-    ntp: { useLunarHalo: true, pattern: "starlight-mist", patternAlpha: 42, scrimAlpha: 68 }
+    isDark: true,
+    honorLiquidGlass: true,
+    description: "Tịch Phong Purple Dream — đêm tím kính mờ dịu mắt cùng trăng khuyết sương lam & tinh tú.",
+    colors: { bg: "#120F24", toolbarBg: "#1C1736", surface: "#1C1736", pillBg: "#28214B", divider: "#3B316B", textPrimary: "#F5F3FF", textSecondary: "#C4B5FD", accent: "#A78BFA", accentSoft: "#2EA78BFA", danger: "#FCA5A5" },
+    effects: { honorLiquidGlass: true, toolbarAlpha: 214, blurRadius: 30, pillRadiusDp: 22 },
+    ntp: { useLunarHalo: true, pattern: "starlight-mist", patternAlpha: 26, backgroundImage: "ntp_bg.webp", scrimAlpha: 24 }
   },
   {
     id: "zen",
     name: "Zen",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
     isDark: false,
     description: "Tịch Phong Zen — vòng Enso & cát thiền tĩnh lặng tập trung.",
     colors: { bg: "#FAFAF9", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#F5F5F4", divider: "#E7E5E4", textPrimary: "#1C1917", textSecondary: "#78716C", accent: "#525252", accentSoft: "#1F525252", danger: "#DC2626" },
-    ntp: { useLunarHalo: true, pattern: "zen-ripple", patternAlpha: 34, scrimAlpha: 0 }
+    effects: { honorLiquidGlass: false, toolbarAlpha: 255, blurRadius: 0, pillRadiusDp: 20 },
+    ntp: { useLunarHalo: true, pattern: "zen-ripple", patternAlpha: 24, backgroundImage: "ntp_bg.webp", scrimAlpha: 0 }
   },
   {
     id: "tet-holiday",
     name: "Tết Nguyên Đán",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
     isDark: false,
-    description: "Nhạc Quán Tết Nguyên Đán — đỏ thắm mai vàng rực rỡ không khí xuân.",
+    description: "Nhạc Quán Tết Nguyên Đán — mai vàng sắc xuân trên nền giấy lụa ấm áp.",
     colors: { bg: "#FFFBEB", toolbarBg: "#FFFFFF", surface: "#FFFFFF", pillBg: "#FEF3C7", divider: "#FDE68A", textPrimary: "#450A0A", textSecondary: "#7F1D1D", accent: "#991B1B", accentSoft: "#1F991B1B", danger: "#DC2626" },
-    ntp: { useLunarHalo: true, pattern: "tet-blossom", patternAlpha: 46, scrimAlpha: 0 }
+    effects: { honorLiquidGlass: false, toolbarAlpha: 255, blurRadius: 0, pillRadiusDp: 20 },
+    ntp: { useLunarHalo: true, pattern: "tet-blossom", patternAlpha: 22, backgroundImage: "ntp_bg.webp", scrimAlpha: 0 }
   },
   {
     id: "tich-phong-dark",
     name: "Tịch Phong Dark",
     author: "Yue Browser Official Team",
-    version: "1.0.1",
+    version: "1.0.2",
     category: "nhacquan",
     isDark: true,
-    description: "Tịch Phong Dark — đêm nguyệt thực ngọc lam dịu mắt cho đọc truyện và lướt web ban đêm.",
+    honorLiquidGlass: true,
+    description: "Tịch Phong Dark — kính mờ đêm nguyệt thực ngọc lam dịu mắt cho đọc truyện ban đêm.",
     colors: { bg: "#0F172A", toolbarBg: "#1E293B", surface: "#1E293B", pillBg: "#273549", divider: "#334155", textPrimary: "#F1F5F9", textSecondary: "#94A3B8", accent: "#14B8A6", accentSoft: "#2914B8A6", danger: "#F87171" },
-    ntp: { useLunarHalo: true, pattern: "lunar-orbit", patternAlpha: 42, scrimAlpha: 64 }
+    effects: { honorLiquidGlass: true, toolbarAlpha: 214, blurRadius: 32, pillRadiusDp: 22 },
+    ntp: { useLunarHalo: true, pattern: "lunar-orbit", patternAlpha: 26, backgroundImage: "ntp_bg.webp", scrimAlpha: 24 }
   }
 ];
 
