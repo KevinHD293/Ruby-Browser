@@ -68,21 +68,33 @@ class YueTabSwitcherView(
         currentTabs = tabs
         currentActiveIndex = activeIndex
         val canvasBg = YueTheme.settingsCanvas(palette)
-        val tintedWash = blendColors(canvasBg, palette.accent, if (palette.isDark) 0.14f else 0.08f)
-        val bgGrad = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(tintedWash, canvasBg, canvasBg)
-        )
-        val moonWatermark = YueIcons.brandEmblem(
+        val activeSkin = if (incognito) null else YueThemeEngine.activeSkin(context)
+        val wpBg = YueThemeEngine.createThemeWallpaperDrawable(
             context,
-            palette.accent,
-            168f
-        ).apply {
-            alpha = if (palette.isDark) 20 else 15
-        }
-        background = android.graphics.drawable.LayerDrawable(arrayOf(bgGrad, moonWatermark)).apply {
-            setLayerGravity(1, Gravity.TOP or Gravity.END)
-            setLayerInset(1, 0, YueTheme.dp(context, 42f), YueTheme.dp(context, -22f), 0)
+            palette,
+            activeSkin,
+            veilColor = canvasBg,
+            veilAlpha = if (palette.isDark) 104 else 112
+        )
+        if (wpBg != null) {
+            background = wpBg
+        } else {
+            val tintedWash = blendColors(canvasBg, palette.accent, if (palette.isDark) 0.14f else 0.08f)
+            val bgGrad = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(tintedWash, canvasBg, canvasBg)
+            )
+            val moonWatermark = YueIcons.brandEmblem(
+                context,
+                palette.accent,
+                168f
+            ).apply {
+                alpha = if (palette.isDark) 20 else 15
+            }
+            background = android.graphics.drawable.LayerDrawable(arrayOf(bgGrad, moonWatermark)).apply {
+                setLayerGravity(1, Gravity.TOP or Gravity.END)
+                setLayerInset(1, 0, YueTheme.dp(context, 42f), YueTheme.dp(context, -22f), 0)
+            }
         }
         visibility = View.VISIBLE
         renderHeader(tabs.size)

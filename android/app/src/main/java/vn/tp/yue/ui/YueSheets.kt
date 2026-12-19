@@ -113,6 +113,16 @@ object YueSheets {
             val skin = YueThemeEngine.activeSkin(act)
             val isGlass = skin?.honorLiquidGlass == true
             if (!HonorLiquidGlassCompat.applyDialogCardGlass(act, this, cardBg, palette.isDark, 24f)) {
+                val wpBg = YueThemeEngine.createThemeWallpaperDrawable(
+                    act,
+                    palette,
+                    skin,
+                    veilColor = cardBg,
+                    veilAlpha = if (palette.isDark) 132 else 146,
+                    cornerRadiusDp = 24f,
+                    strokeColor = if (palette.isDark) palette.divider else 0,
+                    strokeDp = if (palette.isDark) 0.8f else 0f
+                )
                 val base = YueTheme.rounded(
                     cardBg,
                     24f,
@@ -121,10 +131,10 @@ object YueSheets {
                     if (palette.isDark) 0.8f else 0f
                 )
                 val pat = skin?.pattern.orEmpty()
-                background = if (pat.isNotEmpty()) {
-                    YueThemePatternDrawable(act, palette, pat, ((skin?.patternAlpha ?: 36) * 0.55f).toInt().coerceIn(10, 26), base)
-                } else {
-                    base
+                background = when {
+                    wpBg != null -> wpBg
+                    pat.isNotEmpty() -> YueThemePatternDrawable(act, palette, pat, ((skin?.patternAlpha ?: 36) * 0.55f).toInt().coerceIn(10, 26), base)
+                    else -> base
                 }
             }
             clipToOutline = true

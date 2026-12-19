@@ -902,8 +902,18 @@ class YueAiChatActivity : Activity() {
         if (expanded) {
             cardBase = null
             sheetCard.foreground = null
+            val wpBg = if (!isGlass) {
+                YueThemeEngine.createThemeWallpaperDrawable(
+                    this,
+                    palette,
+                    skin,
+                    veilColor = canvasBg,
+                    veilAlpha = if (palette.isDark) 108 else 120
+                )
+            } else null
             sheetCard.background = when {
                 isGlass -> null
+                wpBg != null -> wpBg
                 pat.isNotEmpty() -> YueThemePatternDrawable(
                     this,
                     palette,
@@ -920,23 +930,36 @@ class YueAiChatActivity : Activity() {
             } else {
                 YueTheme.withAlpha(palette.surface, if (palette.isDark) 240 else 246)
             }
+            val strokeCol = YueTheme.withAlpha(palette.accent, if (palette.isDark) 82 else 60)
             val baseBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = cardRadiusPx
                 setColor(surfaceBase)
-                setStroke(dp(1f), YueTheme.withAlpha(palette.accent, if (palette.isDark) 82 else 60))
+                setStroke(dp(1f), strokeCol)
             }
             cardBase = baseBg
-            sheetCard.background = if (pat.isNotEmpty() && !isGlass) {
-                YueThemePatternDrawable(
+            val wpBg = if (!isGlass) {
+                YueThemeEngine.createThemeWallpaperDrawable(
+                    this,
+                    palette,
+                    skin,
+                    veilColor = palette.surface,
+                    veilAlpha = if (palette.isDark) 142 else 156,
+                    cornerRadiusDp = cardRadius,
+                    strokeColor = strokeCol,
+                    strokeDp = 1f
+                )
+            } else null
+            sheetCard.background = when {
+                wpBg != null -> wpBg
+                pat.isNotEmpty() && !isGlass -> YueThemePatternDrawable(
                     this,
                     palette,
                     pat,
                     ((skin?.patternAlpha ?: 36) * 0.45f).toInt().coerceIn(8, 20),
                     baseBg
                 )
-            } else {
-                baseBg
+                else -> baseBg
             }
             sheetCard.foreground = if (isGlass && android.os.Build.VERSION.SDK_INT >= 23) {
                 HonorLiquidGlassCompat.rimDrawable(this, cardRadius)
