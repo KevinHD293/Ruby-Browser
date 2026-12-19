@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "updatedAt": "2026-12-19T16:28:00Z",
+  "updatedAt": "2026-12-19T16:33:00Z",
   "ecosystem": {
     "brand": "Tịch Phong Thiên Sơn",
     "brandEn": "Tich Phong Thien Son",
@@ -74,6 +74,7 @@
         "gemma-4-26b-a4b-it"
       ],
       "smart": [
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-3-flash-preview",
         "gemini-3.8-flash",

@@ -14,6 +14,10 @@ Bản vá tập trung **chống popup quảng cáo khi bấm xem phim** (điển
   - Trên máy hỗ trợ `>= 4` nút PiP: vẫn giữ đủ **`[-10s] [Play/Pause] [+10s] [Nghe nền]`**.
   - Trên máy giới hạn `3` nút (đa số máy Android): đổi mặc định sang **`[-10s] [Play/Pause] [+10s]`** để khắc phục lỗi chỉ có tua lùi mà không có tua tới; đồng thời thêm mục **Cài đặt → Media / PiP → Nút thứ 3 trên PiP** cho phép chuyển giữa **Tua tới +10s** và **Nghe nền** bất cứ lúc nào.
   - Thêm `KEY_PIP_PREFER_BG_AUDIO`, `pipPreferBgAudioCache` (đưa vào `lastPipParamsKey` để cập nhật PiP tức thời), chuỗi song ngữ EN/VI và unit test `PipControllerTest`.
+- **Ưu tiên `gemini-helium` cho A Yue (`YueAiConfig`, `YueAiRouter`, `ai-manifest.json`):**
+  - Đưa **`gemini-helium`** lên đầu danh sách model `smart` (trước `gemini-4-hydrogen`) cả trên app lẫn `yue-hub-worker` live (`/ai-manifest.json`).
+  - Hỗ trợ `thinkingLevel` (`low` / `medium`) cho `gemini-helium` thay vì để mặc định `high`, giúp phản hồi nhanh hơn và tiết kiệm token suy luận.
+  - Cập nhật unit test `YueAiClientTest.slowStrongModelIsSkippedThenRested` theo thứ tự model `smart` mới.
 
 ---
 

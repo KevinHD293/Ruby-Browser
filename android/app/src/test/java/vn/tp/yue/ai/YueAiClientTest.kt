@@ -209,15 +209,15 @@ class YueAiClientTest {
 
     @Test fun slowStrongModelIsSkippedThenRested() {
         handler = { m, _, _ ->
-            if (m == "gemini-4-hydrogen") Thread.sleep(9_000)
+            if (m == "gemini-helium") Thread.sleep(9_000)
             Reply(200, gem("từ $m"))
         }
         val t = System.currentTimeMillis()
-        assertEquals("từ gemini-3-flash-preview", ask("viết code python đọc file csv"))
+        assertEquals("từ gemini-4-hydrogen", ask("viết code python đọc file csv"))
         assertTrue(System.currentTimeMillis() - t < 8_800)
         requests.clear()
-        assertEquals("từ gemini-3-flash-preview", ask("viết code python đọc file json"))
-        assertEquals(listOf("gemini-3-flash-preview"), models())
+        assertEquals("từ gemini-4-hydrogen", ask("viết code python đọc file json"))
+        assertEquals(listOf("gemini-4-hydrogen"), models())
     }
 
     @Test fun busyModelsAreRetriedWhenNothingElseIsOpen() {
