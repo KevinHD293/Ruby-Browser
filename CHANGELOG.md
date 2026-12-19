@@ -1,5 +1,21 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.9`
+
+Bản vá độ tin cậy cho **Trình cập nhật OTA (`YueOtaUpdater`)** và tối ưu hệ thống toàn diện cho **9 theme `.yth` & Kính mờ** (đặc biệt `Tím Mộng Mơ`, `Tịch Phong Dark`, `Frosted Glass`) — giữ nguyên chất lượng artwork và độ mượt **`6.68 MB`** (trần `7.00 MB`).
+
+- **Sửa lỗi kiểm tra chữ ký OTA (`YueOtaUpdater`):**
+  - Đánh dấu tệp APK tải về chỉ đọc (`setReadOnly()`) trước khi `PackageManager.getPackageArchiveInfo()` phân tích gói (thân thiện Android 14–17).
+  - Gọi riêng `GET_SIGNING_CERTIFICATES` (chuẩn AOSP) qua `PackageInfoFlags.of(...)` trên API 33+, fallback riêng `GET_SIGNATURES` cho ROM hãng trả `signingInfo` rỗng.
+  - Sửa `extractCertHashes()` kiểm tra `isNotEmpty()` qua cả `apkContentsSigners` → `signingCertificateHistory` → `signatures` (tránh trường hợp mảng rỗng `[]` không fallback).
+  - Tách riêng thông báo **"Không đọc được chữ ký bảo mật của tệp cập nhật"** khỏi **"Chữ ký bảo mật bản cập nhật không khớp"**; nếu đã khớp SHA-256 từ GitHub Releases mà ROM vẫn trả rỗng thì giao cho `PackageInstaller` của Android tự kiểm tra và chặn nếu khác key.
+- **Tối ưu hệ thống cho toàn bộ 9 theme & Kính mờ:**
+  - `YueThemeEngine`: chọn ảnh dọc/ngang theo **cấu hình cửa sổ/màn hình** (tránh Bottom Sheet / A Yue thu gọn trên điện thoại dọc nạp thêm bitmap ngang `1920×1200`), giảm ~50% RAM; thêm khóa `wpLock` chống decode trùng khi nhiều view vẽ cùng lúc.
+  - `HonorLiquidGlassCompat`: thêm cờ `backdropDirty` + nhớ tọa độ để không quay lại `RenderNode` khi đứng yên, duyệt cây `containsLiveWeb` đúng **1 lần/frame**, nâng cấp shader `REFRACTION_AGSL` từ **7-tap RGB dispersion → 1-tap khúc xạ quang học sạch** (kèm chặn `NaN` ở tâm/biên, nhẹ GPU 7×), tái sử dụng `saturateEffect()`, trần `blurDp` `11dp` và hạ `FLAG_BLUR_BEHIND` Cài đặt về `24px`.
+  - `YueThemePatternDrawable`: loại bỏ toàn bộ cấp phát thừa mỗi frame (`RectF` trong `drawStarlightMist` của `Tím Mộng Mơ`, `LinearGradient` cache trong `drawInkMountains` và `drawPrismSheen`).
+
+---
+
 ## `v1.1.8`
 
 Tối ưu toàn diện **Hệ thống Theme `.yth` & Kính mờ (`Frosted Glass`)**: nâng cấp bộ artwork mới sắc nét cho cả **điện thoại (`1080×2400`) lẫn máy gập / máy tính bảng (`1920×1200`)**, đồng bộ nền ảnh xuyên suốt mọi màn hình, hết giật khi vào trang web và sửa lỗi cập nhật theme từ trang Chi tiết — vẫn gọn **`6.68 MB`** (trần `7.00 MB`).

@@ -145,7 +145,7 @@ object HonorLiquidGlassCompat {
         } else {
             (effAlpha * if (isDark) 1.04f else 1.08f).coerceIn(0.80f, 0.94f)
         }
-        val effBlurDp = (blurRadius.coerceIn(6, 48) / 3f).coerceIn(4f, 16f)
+        val effBlurDp = (blurRadius.coerceIn(6, 48) / 3.5f).coerceIn(4f, 11f)
         val clearOverlay = makeOverlayDrawable(ctx, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
         val staticFallback = makeOverlayDrawable(
             ctx,
@@ -284,7 +284,7 @@ object HonorLiquidGlassCompat {
         if (skin?.honorLiquidGlass != true) return false
         val rPx = YueTheme.dpF(act, cornerRadiusDp)
         val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
-        val effBlurDp = (skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3f
+        val effBlurDp = ((skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3.5f).coerceIn(4f, 11f)
         val tintAlpha = (effAlpha * if (isDark) 0.50f else 0.44f).coerceIn(0.28f, 0.62f)
         val clearOverlay = makeOverlayDrawable(act, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
         val staticFallback = makeOverlayDrawable(
@@ -304,7 +304,7 @@ object HonorLiquidGlassCompat {
                 staticGlass = staticFallback,
                 radius = rPx,
                 density = act.resources.displayMetrics.density,
-                blurDp = effBlurDp.coerceIn(6f, 16f)
+                blurDp = effBlurDp
             )
         } else {
             target.background = staticFallback
@@ -420,6 +420,7 @@ private object LiquidSync {
         lastFire = SystemClock.uptimeMillis()
         for ((host, drawable) in targets) {
             if (host.isAttachedToWindow && host.isShown && drawable.needsLiveScrollRefresh()) {
+                drawable.markBackdropDirty()
                 host.invalidate()
             }
         }
@@ -477,6 +478,9 @@ private class LiquidBackdropDrawable(
     private var effectW = -1
     private var effectH = -1
     private var webBehind = false
+    private var backdropDirty = true
+    private var lastLocX = Int.MIN_VALUE
+    private var lastLocY = Int.MIN_VALUE
     private var lensShader: RuntimeShader? = null
     private var highlightShader: RuntimeShader? = null
 
@@ -508,6 +512,7 @@ private class LiquidBackdropDrawable(
         rimRect.set(bounds)
         effectW = -1
         effectH = -1
+        backdropDirty = true
         overlay.setBounds(bounds)
         staticGlass.setBounds(bounds)
         if (isLiquid && w > 0 && h > 0) {
@@ -533,11 +538,17 @@ private class LiquidBackdropDrawable(
         val r = effectiveRadius(w, h)
         val save = canvas.save()
         if (r > 0f) canvas.clipPath(clip)
-        if (canvas.isHardwareAccelerated && !isWebBehind()) {
+        if (canvas.isHardwareAccelerated) {
+            val list = resolveSources()
+            val hasWeb = list.isEmpty() || list.any { containsLiveWeb(it, 0) }
+            if (webBehind && !hasWeb) backdropDirty = true
+            webBehind = hasWeb
             var drew = false
-            try {
-                drew = drawBackdrop(canvas, w, h, r)
-            } catch (_: Throwable) {}
+            if (!hasWeb) {
+                try {
+                    drew = drawBackdrop(canvas, list, w, h, r)
+                } catch (_: Throwable) {}
+            }
             if (drew) overlay.draw(canvas) else staticGlass.draw(canvas)
         } else {
             staticGlass.draw(canvas)
@@ -551,15 +562,20 @@ private class LiquidBackdropDrawable(
         canvas.restoreToCount(save)
     }
 
-    private fun drawBackdrop(canvas: Canvas, w: Int, h: Int, r: Float): Boolean {
-        val list = resolveSources()
+    private fun drawBackdrop(canvas: Canvas, list: List<View>, w: Int, h: Int, r: Float): Boolean {
         if (list.isEmpty()) return false
 
-        // Double-check live WebView right before recording so we never capture a transitioning WebView into a RenderNode.
-        if (list.any { containsLiveWeb(it, 0) }) return false
-
         host.getLocationInWindow(loc)
-        if (w != effectW || h != effectH) rebuildEffect(w, h, r)
+        val needEffect = w != effectW || h != effectH
+        if (needEffect) rebuildEffect(w, h, r)
+        val moved = loc[0] != lastLocX || loc[1] != lastLocY
+        if (!backdropDirty && !needEffect && !moved && node.hasDisplayList()) {
+            canvas.drawRenderNode(node)
+            return true
+        }
+        lastLocX = loc[0]
+        lastLocY = loc[1]
+        backdropDirty = false
 
         node.setPosition(0, 0, w, h)
         LiquidSync.isRecording = true
@@ -602,11 +618,10 @@ private class LiquidBackdropDrawable(
         effectW = w
         effectH = h
         val blurPx = (blurDp * density).coerceAtLeast(0.5f)
-        val saturate = android.graphics.ColorMatrix().apply { setSaturation(1.5f) }
         val frost = RenderEffect.createBlurEffect(
             blurPx,
             blurPx,
-            RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(saturate)),
+            MeeTubeGlassShaders.saturateEffect(),
             Shader.TileMode.CLAMP
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isLiquid) {
@@ -617,6 +632,10 @@ private class LiquidBackdropDrawable(
         }
     }
 
+    fun markBackdropDirty() {
+        backdropDirty = true
+    }
+
     fun needsLiveScrollRefresh(): Boolean = !isWebBehind()
 
     private fun isWebBehind(): Boolean {
@@ -624,6 +643,7 @@ private class LiquidBackdropDrawable(
         if (list.isEmpty()) return true
         // Never serve a stale `false` across NTP -> WebView transitions (causes initial page-load jank).
         val nowWeb = list.any { containsLiveWeb(it, 0) }
+        if (webBehind && !nowWeb) backdropDirty = true
         webBehind = nowWeb
         return nowWeb
     }
@@ -896,10 +916,9 @@ uniform float radius;
 uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depthEffect;
-uniform float chromaticAberration;
 """ + ROUNDED_RECT_SDF + """
 float circleMap(float x) {
-    return 1.0 - sqrt(1.0 - x * x);
+    return 1.0 - sqrt(max(0.0, 1.0 - x * x));
 }
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
@@ -911,39 +930,10 @@ half4 main(float2 coord) {
     sd = min(sd, 0.0);
     float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius)
-        + depthEffect * normalize(centeredCoord));
-    float2 refractedCoord = coord + d * grad;
-    float dispersionIntensity = chromaticAberration
-        * ((centeredCoord.x * centeredCoord.y) / (halfSize.x * halfSize.y));
-    float2 dispersedCoord = d * grad * dispersionIntensity;
-    half4 color = half4(0.0);
-    half4 red = content.eval(refractedCoord + dispersedCoord);
-    color.r += red.r / 3.5;
-    color.a += red.a / 7.0;
-    half4 orange = content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));
-    color.r += orange.r / 3.5;
-    color.g += orange.g / 7.0;
-    color.a += orange.a / 7.0;
-    half4 yellow = content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));
-    color.r += yellow.r / 3.5;
-    color.g += yellow.g / 3.5;
-    color.a += yellow.a / 7.0;
-    half4 green = content.eval(refractedCoord);
-    color.g += green.g / 3.5;
-    color.a += green.a / 7.0;
-    half4 cyan = content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));
-    color.g += cyan.g / 3.5;
-    color.b += cyan.b / 3.0;
-    color.a += cyan.a / 7.0;
-    half4 blue = content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));
-    color.b += blue.b / 3.0;
-    color.a += blue.a / 7.0;
-    half4 purple = content.eval(refractedCoord - dispersedCoord);
-    color.r += purple.r / 7.0;
-    color.b += purple.b / 3.0;
-    color.a += purple.a / 7.0;
-    return color;
+    float2 dir = centeredCoord / max(length(centeredCoord), 0.001);
+    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius) + depthEffect * dir);
+    // Clean single-tap optical refraction (7x lighter on GPU than 7-tap RGB dispersion, smoother 120Hz glass)
+    return content.eval(coord + d * grad);
 }
 """
 
@@ -968,6 +958,16 @@ half4 main(float2 coord) {
 
     @Volatile
     private var sNoise: android.graphics.Bitmap? = null
+
+    @Volatile
+    private var sSaturate: RenderEffect? = null
+
+    fun saturateEffect(): RenderEffect {
+        sSaturate?.let { return it }
+        val cm = android.graphics.ColorMatrix().apply { setSaturation(1.35f) }
+        return RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(cm))
+            .also { sSaturate = it }
+    }
 
     fun noiseBitmap(): android.graphics.Bitmap {
         sNoise?.let { return it }
@@ -998,8 +998,7 @@ half4 main(float2 coord) {
         lens.setFloatUniform("radius", radius)
         lens.setFloatUniform("refractionHeight", refrH)
         lens.setFloatUniform("refractionAmount", refrA)
-        lens.setFloatUniform("depthEffect", 0.6f)
-        lens.setFloatUniform("chromaticAberration", 0.28f)
+        lens.setFloatUniform("depthEffect", 0.55f)
         return RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(lens, "content"), frost)
     }
 

@@ -34,6 +34,14 @@ class YueThemePatternDrawable(
     }
     private val path = Path()
     private val rect = RectF()
+    private var cachedPrismW = -1f
+    private var cachedPrismH = -1f
+    private var cachedPrismCol = 0
+    private var cachedPrismShader: LinearGradient? = null
+    private var cachedInkH = -1f
+    private var cachedInkAccent = 0
+    private var cachedInkSec = 0
+    private val cachedInkShaders = arrayOfNulls<LinearGradient>(4)
 
     override fun draw(canvas: Canvas) {
         val b = bounds
@@ -122,7 +130,15 @@ class YueThemePatternDrawable(
             Triple(0.82f, 0.13f, YueTheme.withAlpha(palette.textSecondary, 34)),
             Triple(0.90f, 0.09f, YueTheme.withAlpha(palette.textPrimary, 26))
         )
-        layers.forEachIndexed { idx, (baseY, amp, col) ->
+        if (cachedInkH != h || cachedInkAccent != accent || cachedInkSec != sec) {
+            cachedInkH = h
+            cachedInkAccent = accent
+            cachedInkSec = sec
+            layers.forEachIndexed { idx, (baseY, amp, col) ->
+                cachedInkShaders[idx] = LinearGradient(0f, h * (baseY - amp), 0f, h * (baseY + 0.18f), col, 0x00000000, Shader.TileMode.CLAMP)
+            }
+        }
+        layers.forEachIndexed { idx, (baseY, amp, _) ->
             path.reset()
             path.moveTo(0f, h)
             path.lineTo(0f, h * baseY)
@@ -137,7 +153,7 @@ class YueThemePatternDrawable(
             }
             path.lineTo(w, h)
             path.close()
-            fillPaint.shader = LinearGradient(0f, h * (baseY - amp), 0f, h * (baseY + 0.18f), col, 0x00000000, Shader.TileMode.CLAMP)
+            fillPaint.shader = cachedInkShaders[idx]
             c.drawPath(path, fillPaint)
             fillPaint.shader = null
         }
@@ -225,8 +241,10 @@ class YueThemePatternDrawable(
         // Dreamy crescent moon + 4-point twinkling stars + soft mist arcs
         strokePaint.color = sec
         strokePaint.strokeWidth = 1.2f * dp
-        c.drawArc(RectF(w * 0.58f, h * 0.08f, w * 0.92f, h * 0.24f), 20f, 160f, false, strokePaint)
-        c.drawArc(RectF(w * 0.08f, h * 0.72f, w * 0.44f, h * 0.90f), 190f, 150f, false, strokePaint)
+        rect.set(w * 0.58f, h * 0.08f, w * 0.92f, h * 0.24f)
+        c.drawArc(rect, 20f, 160f, false, strokePaint)
+        rect.set(w * 0.08f, h * 0.72f, w * 0.44f, h * 0.90f)
+        c.drawArc(rect, 190f, 150f, false, strokePaint)
 
         fillPaint.color = accent
         val pts = floatArrayOf(
@@ -319,12 +337,22 @@ class YueThemePatternDrawable(
     }
 
     private fun drawPrismSheen(c: Canvas, w: Float, h: Float, dp: Float, accent: Int) {
-        fillPaint.shader = LinearGradient(
-            0f, 0f, w, h,
-            intArrayOf(accent, 0x00FFFFFF, YueTheme.withAlpha(0xFFFFFFFF.toInt(), 28), 0x00FFFFFF),
-            floatArrayOf(0f, 0.35f, 0.65f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        val sh = if (cachedPrismShader != null && w == cachedPrismW && h == cachedPrismH && accent == cachedPrismCol) {
+            cachedPrismShader
+        } else {
+            LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(accent, 0x00FFFFFF, YueTheme.withAlpha(0xFFFFFFFF.toInt(), 28), 0x00FFFFFF),
+                floatArrayOf(0f, 0.35f, 0.65f, 1f),
+                Shader.TileMode.CLAMP
+            ).also {
+                cachedPrismW = w
+                cachedPrismH = h
+                cachedPrismCol = accent
+                cachedPrismShader = it
+            }
+        }
+        fillPaint.shader = sh
         c.drawRect(0f, 0f, w, h, fillPaint)
         fillPaint.shader = null
     }

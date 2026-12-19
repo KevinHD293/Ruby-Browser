@@ -256,7 +256,7 @@ class YueSettingsActivity : Activity() {
         if (isGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { setTranslucent(true) }
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, skin?.blurRadius?.takeIf { it > 0 } ?: 36)
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, (skin?.blurRadius?.takeIf { it > 0 } ?: 24).coerceAtMost(24))
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 runCatching { setTranslucent(false) }
