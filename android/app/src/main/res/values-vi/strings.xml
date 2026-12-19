@@ -1354,4 +1354,9 @@
     <string name="media_convert_failed">Chuyển đổi âm thanh thất bại.</string>
     <string name="media_convert_lossy_note">Lưu ý: chuyển từ M4A/Opus sang MP3 giúp tương thích tốt hơn nhưng không tăng chất lượng gốc.</string>
     <string name="media_xhs_watermark_note">Đã lấy luồng gốc không gắn logo tải về của nền tảng.</string>
+    <string name="glass_quality_title">Chất lượng kính mờ</string>
+    <string name="glass_quality_auto">Tự động (khuyên dùng)</string>
+    <string name="glass_quality_full">Đầy đủ (blur &amp; khúc xạ)</string>
+    <string name="glass_quality_lite">Nhẹ mượt (tiết kiệm pin)</string>
+    <string name="glass_quality_desc">Tự điều chỉnh theo GPU của máy để luôn mượt.</string>
 </resources>

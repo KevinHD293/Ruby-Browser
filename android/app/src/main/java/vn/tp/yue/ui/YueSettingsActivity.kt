@@ -252,7 +252,7 @@ class YueSettingsActivity : Activity() {
         val canvasBg = YueTheme.settingsCanvas(palette)
 
         val skin = YueThemeEngine.activeSkin(this)
-        val isGlass = skin?.honorLiquidGlass == true
+        val isGlass = skin?.honorLiquidGlass == true && HonorLiquidGlassCompat.shouldUseWindowBlur(this)
         if (isGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { setTranslucent(true) }
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -1013,7 +1013,35 @@ class YueSettingsActivity : Activity() {
                 })
             }
         }
-        if (activeSkin?.honorLiquidGlass != true) {
+        if (activeSkin?.honorLiquidGlass == true) {
+            val curQuality = YuePrefsClient.getInt(this, YuePrefsClient.KEY_GLASS_QUALITY, HonorLiquidGlassCompat.QUALITY_AUTO)
+            val qLabels = arrayOf(
+                getString(R.string.glass_quality_auto),
+                getString(R.string.glass_quality_full),
+                getString(R.string.glass_quality_lite)
+            )
+            appendToCard(themeCard, buildActionRow(
+                YueIcons.AI_SPARK,
+                getString(R.string.glass_quality_title),
+                "${qLabels[curQuality.coerceIn(0, 2)]} — ${getString(R.string.glass_quality_desc)}",
+                danger = false
+            ) {
+                YueDialogs.showSingleChoice(
+                    ctx = this,
+                    title = getString(R.string.glass_quality_title),
+                    options = qLabels.toList(),
+                    selectedIndex = curQuality.coerceIn(0, 2),
+                    iconPath = YueIcons.AI_SPARK,
+                    palette = palette
+                ) { idx ->
+                    YuePrefsClient.putInt(this, YuePrefsClient.KEY_GLASS_QUALITY, idx)
+                    HonorLiquidGlassCompat.resetAutoTier(this)
+                    setResult(RESULT_OK)
+                    rebuildShell()
+                    renderCurrentPage(scrollToTop = false)
+                }
+            })
+        } else {
             appendToCard(themeCard, buildSwitchRow(
                 YueIcons.MOSAIC,
                 getString(R.string.dynamic_tab_color_title),
@@ -2373,7 +2401,7 @@ class YueSettingsActivity : Activity() {
 
     internal fun startCardGroup(): LinearLayout {
         val skin = YueThemeEngine.activeSkin(this)
-        val isGlass = skin?.honorLiquidGlass == true
+        val isGlass = skin?.honorLiquidGlass == true && HonorLiquidGlassCompat.shouldUseWindowBlur(this)
         val hasWp = !isGlass && skin?.ntpImagePath?.isNotEmpty() == true
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

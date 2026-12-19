@@ -1,5 +1,25 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.2.0`
+
+Nâng cấp kiến trúc **Kính mờ thích ứng 3 bậc (`HonorLiquidGlassCompat`)** bao trọn mọi thiết bị Android (từ máy cũ Android 7, máy tầm trung 8 GB RAM chip `Mali-G52` / `mt6768`, đến flagship 120 Hz) — loại bỏ tận gốc lỗi nghẽn `RenderThread` / Skia Vulkan (`issueDrawCommands` giảm mạnh, `SW Path Mask` về `0 B`, `Scratch Surface` giảm từ `45 MB` → `2 MB`), vẫn giữ trọn **`6.68 MB`** (trần `7.00 MB`).
+
+- **Dọn sạch lỗi gốc Skia Vulkan trên 100% máy:**
+  - Xóa hẳn `BlurMaskFilter(0.25f * density)`, `BlendMode.PLUS`, `canvas.clipPath(clip)` và `HIGHLIGHT_AGSL` trên stroke (thay bằng hardware outline + specular `LinearGradient` sắc nét).
+  - Tái dùng `saturateEffect()` ở `DialogLiquidBackdropDrawable`, cache `hasWeb` 250ms kèm `notifySceneChanged()`, bỏ hẳn `noisePaint`/tree-walk/overdraw khi đang xem WebView/video.
+  - Phẳng hóa kính lồng nhau trên Trang chủ (`YueNtpView`: `searchPill` và `telemetryCard` dùng `applyCardGlassIfActive` thay vì lồng `RenderEffect` trong `YueSwipeRefreshLayout.sourceNode`; bỏ vẽ `YueThemePatternDrawable` thừa dưới ảnh nền kín).
+  - Trả lại margin chuẩn cho toolbar khi mở WebView (giảm alpha-blending xuyên dưới thanh công cụ), giảm `BACKDROP_BLUR` A Yue từ `60` xuống `32`.
+- **Phân tầng kính tự thích ứng 3 bậc + `FrameMetrics` tự hạ bậc:**
+  - `FULL` *(API 33+, không tiết kiệm pin, không low-RAM, mượt)*: blur (≤ 8.5dp) + lens khúc xạ nhẹ trên pill bo tròn + `FLAG_BLUR_BEHIND` (≤ 32px) + Cài đặt kính trong suốt.
+  - `BALANCED` *(API 31–32 hoặc hạ bậc 1)*: 1 pass blur nhẹ (≤ 5.5dp), tắt AGSL lens / `noisePaint` / `setTranslucent` full-screen ở Cài đặt (hiện artwork đồng bộ cực mượt).
+  - `LITE` *(API < 31, low-RAM, tiết kiệm pin, hoặc hạ bậc 2)*: kính tĩnh bán trong suốt + trọn vẹn ảnh nền gốc + viền sáng sắc nét (`0 RenderEffect`, `0 FLAG_BLUR_BEHIND`).
+  - Tự đo `DRAW_DURATION + COMMAND_ISSUE_DURATION` qua `FrameMetrics` (không hardcode blacklist chip); nếu ≥ 18/30 frame vượt `13.5 ms`, tự hạ bậc `FULL → BALANCED → LITE`.
+- **Công tắc mới trong Cài đặt Giao diện:**
+  - Thêm mục **Chất lượng kính mờ** (`Tự động` / `Đầy đủ` / `Nhẹ mượt`) khi đang dùng theme kính.
+- **Lưu ý nâng cấp OTA:** Người dùng đang ở `v1.1.7` / `v1.1.8` vui lòng tải APK `v1.2.0` cài đè thủ công **1 lần duy nhất** (cùng chứng chỉ `6c36b9e2...`, không mất dữ liệu) để nhận bộ kiểm tra chữ ký OTA mới đã vá từ `v1.1.9`.
+
+---
+
 ## `v1.1.9`
 
 Bản vá độ tin cậy cho **Trình cập nhật OTA (`YueOtaUpdater`)** và tối ưu hệ thống toàn diện cho **9 theme `.yth` & Kính mờ** (đặc biệt `Tím Mộng Mơ`, `Tịch Phong Dark`, `Frosted Glass`) — giữ nguyên chất lượng artwork và độ mượt **`6.68 MB`** (trần `7.00 MB`).

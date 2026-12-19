@@ -2,13 +2,13 @@ package vn.tp.yue.ui
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Outline
-import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
@@ -21,7 +21,9 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import android.view.FrameMetrics
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
@@ -29,6 +31,7 @@ import android.view.Window
 import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.FrameLayout
+import vn.tp.yue.data.YuePrefsClient
 import java.util.WeakHashMap
 
 /**
@@ -55,8 +58,153 @@ object HonorLiquidGlassCompat {
     private const val CLS_TRANSPARENCY_COMPAT = "com.hihonor.uikit.transparency.TransparencyCompat"
 
     enum class GlassStyle {
-        LIQUID, // AGSL refractive lens + RGB dispersion + specular rim
+        LIQUID, // AGSL refractive lens + specular rim (FULL tier only; falls back cleanly on BALANCED/LITE)
         FROST   // Frosted translucent surface
+    }
+
+    enum class GlassTier(val level: Int) {
+        FULL(0),      // API 33+, smooth GPU/RenderThread: blur + subtle lens refraction + window blur
+        BALANCED(1),  // API 31+ or mid-range: single light blur pass, no lens shader, no translucent Settings
+        LITE(2)       // API < 31, low-RAM, battery saver, or auto-stepped down: crisp static tinted glass (0 RenderEffect)
+    }
+
+    const val QUALITY_AUTO = 0
+    const val QUALITY_FULL = 1
+    const val QUALITY_LITE = 2
+
+    @Volatile
+    private var cachedAutoTier: Int = -1
+    @Volatile
+    private var cachedVerCode: Long = -1L
+    @Volatile
+    private var cachedIsLowRam: Boolean? = null
+
+    private fun appVersionCode(ctx: Context): Long {
+        if (cachedVerCode >= 0L) return cachedVerCode
+        val vc = runCatching {
+            val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        }.getOrDefault(0L)
+        cachedVerCode = vc
+        return vc
+    }
+
+    private fun isLowRam(ctx: Context): Boolean {
+        cachedIsLowRam?.let { return it }
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val low = am?.isLowRamDevice == true
+        cachedIsLowRam = low
+        return low
+    }
+
+    private fun readAutoStepdownTier(ctx: Context): Int {
+        val ver = appVersionCode(ctx)
+        if (cachedAutoTier >= 0) return cachedAutoTier
+        val savedVer = YuePrefsClient.getLong(ctx, YuePrefsClient.KEY_GLASS_AUTO_VER, -1L)
+        val saved = if (savedVer == ver) {
+            YuePrefsClient.getInt(ctx, YuePrefsClient.KEY_GLASS_AUTO_TIER, 0).coerceIn(0, 2)
+        } else {
+            0
+        }
+        cachedAutoTier = saved
+        return saved
+    }
+
+    fun resetAutoTier(ctx: Context) {
+        cachedAutoTier = 0
+        YuePrefsClient.putInt(ctx, YuePrefsClient.KEY_GLASS_AUTO_TIER, 0)
+        YuePrefsClient.putLong(ctx, YuePrefsClient.KEY_GLASS_AUTO_VER, appVersionCode(ctx))
+        LiquidSync.notifySceneChanged()
+    }
+
+    /**
+     * Resolves the active glass rendering tier across all Android devices (API 24–37+):
+     * combines OS capability, battery saver, low-RAM flag, user preference, and FrameMetrics auto-stepdown.
+     */
+    fun resolveTier(ctx: Context): GlassTier {
+        val quality = YuePrefsClient.getInt(ctx, YuePrefsClient.KEY_GLASS_QUALITY, QUALITY_AUTO)
+        if (quality == QUALITY_LITE) return GlassTier.LITE
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return GlassTier.LITE
+        val base = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) GlassTier.FULL else GlassTier.BALANCED
+        if (quality == QUALITY_FULL) return base
+        val power = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (power?.isPowerSaveMode == true || isLowRam(ctx)) return GlassTier.LITE
+        val stepped = readAutoStepdownTier(ctx)
+        return when (maxOf(base.level, stepped)) {
+            0 -> GlassTier.FULL
+            1 -> GlassTier.BALANCED
+            else -> GlassTier.LITE
+        }
+    }
+
+    fun shouldUseLiveBackdrop(ctx: Context): Boolean = resolveTier(ctx) != GlassTier.LITE
+
+    fun shouldUseWindowBlur(ctx: Context): Boolean = resolveTier(ctx) == GlassTier.FULL
+
+    fun notifySceneChanged() {
+        LiquidSync.notifySceneChanged()
+    }
+
+    private val frameListeners = WeakHashMap<Activity, Window.OnFrameMetricsAvailableListener>()
+
+    /**
+     * Lightweight O(1) FrameMetrics monitor that automatically steps down glass tier
+     * (FULL → BALANCED → LITE) when sustained RenderThread draw+issue jank is detected on any SoC/GPU.
+     */
+    fun attachFrameMonitor(act: Activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        if (frameListeners.containsKey(act)) return
+        if (YueThemeEngine.activeSkin(act)?.honorLiquidGlass != true) return
+        if (YuePrefsClient.getInt(act, YuePrefsClient.KEY_GLASS_QUALITY, QUALITY_AUTO) != QUALITY_AUTO) return
+        if (resolveTier(act) == GlassTier.LITE) return
+
+        val appCtx = act.applicationContext ?: act
+        val window = act.window ?: return
+        var warmup = 15
+        var windowCount = 0
+        var slowCount = 0
+        val listener = Window.OnFrameMetricsAvailableListener { _, metrics, _ ->
+            if (warmup > 0) {
+                warmup--
+                return@OnFrameMetricsAvailableListener
+            }
+            val totalNs = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            // Ignore extreme app-switch / resume / GC spikes
+            if (totalNs <= 0L || totalNs > 500_000_000L) return@OnFrameMetricsAvailableListener
+            val drawNs = metrics.getMetric(FrameMetrics.DRAW_DURATION)
+            val issueNs = metrics.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION)
+            val drawIssueMs = (drawNs + issueNs) / 1_000_000.0
+            windowCount++
+            if (drawIssueMs > 13.5) slowCount++
+            if (windowCount >= 30) {
+                val triggered = slowCount >= 18
+                windowCount = 0
+                slowCount = 0
+                if (triggered) {
+                    val cur = resolveTier(appCtx)
+                    if (cur != GlassTier.LITE) {
+                        val nextLevel = (cur.level + 1).coerceAtMost(GlassTier.LITE.level)
+                        cachedAutoTier = nextLevel
+                        YuePrefsClient.putInt(appCtx, YuePrefsClient.KEY_GLASS_AUTO_TIER, nextLevel)
+                        YuePrefsClient.putLong(appCtx, YuePrefsClient.KEY_GLASS_AUTO_VER, appVersionCode(appCtx))
+                        LiquidSync.notifySceneChanged()
+                        if (nextLevel >= GlassTier.LITE.level) {
+                            detachFrameMonitor(act)
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            window.addOnFrameMetricsAvailableListener(listener, Handler(Looper.getMainLooper()))
+            frameListeners[act] = listener
+        }
+    }
+
+    fun detachFrameMonitor(act: Activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val listener = frameListeners.remove(act) ?: return
+        runCatching { act.window?.removeOnFrameMetricsAvailableListener(listener) }
     }
 
     data class Capability(
@@ -133,19 +281,21 @@ object HonorLiquidGlassCompat {
             target.foreground = null
         }
         val rPx = if (cornerRadiusDp > 0f) YueTheme.dpF(ctx, cornerRadiusDp) else 0f
-        val isLiquid = style == GlassStyle.LIQUID
+        val tier = resolveTier(ctx)
+        val isLiquid = style == GlassStyle.LIQUID && tier == GlassTier.FULL
         val effAlpha = alpha.coerceIn(110, 255) / 255f
         val tintAlpha = if (isLiquid) {
             (effAlpha * if (isDark) 0.44f else 0.36f).coerceIn(0.18f, 0.56f)
         } else {
-            (effAlpha * if (isDark) 0.54f else 0.46f).coerceIn(0.24f, 0.68f)
+            (effAlpha * if (isDark) 0.56f else 0.48f).coerceIn(0.24f, 0.68f)
         }
         val staticAlpha = if (isLiquid) {
-            (effAlpha * if (isDark) 1.00f else 1.04f).coerceIn(0.74f, 0.90f)
+            (effAlpha * if (isDark) 1.00f else 1.04f).coerceIn(0.76f, 0.90f)
         } else {
-            (effAlpha * if (isDark) 1.04f else 1.08f).coerceIn(0.80f, 0.94f)
+            (effAlpha * if (isDark) 1.04f else 1.08f).coerceIn(0.82f, 0.95f)
         }
-        val effBlurDp = (blurRadius.coerceIn(6, 48) / 3.5f).coerceIn(4f, 11f)
+        val maxBlur = if (tier == GlassTier.FULL) 8.5f else 5.5f
+        val effBlurDp = (blurRadius.coerceIn(6, 48) / 3.8f).coerceIn(3.5f, maxBlur)
         val clearOverlay = makeOverlayDrawable(ctx, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
         val staticFallback = makeOverlayDrawable(
             ctx,
@@ -156,7 +306,7 @@ object HonorLiquidGlassCompat {
             withStroke = cornerRadiusDp > 0f
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tier != GlassTier.LITE) {
             target.background = LiquidBackdropDrawable(
                 host = target,
                 overlay = clearOverlay,
@@ -164,7 +314,8 @@ object HonorLiquidGlassCompat {
                 radius = rPx,
                 density = ctx.resources.displayMetrics.density,
                 blurDp = effBlurDp,
-                isLiquid = isLiquid
+                isLiquid = isLiquid,
+                tier = tier
             )
         } else {
             target.background = staticFallback
@@ -216,42 +367,61 @@ object HonorLiquidGlassCompat {
         return true
     }
 
+    /**
+     * Lightweight crisp frosted glass surface for cards sitting INSIDE a GlassBackdropSource (e.g. NTP cards).
+     * Avoids nested RenderEffect FBO churn while preserving the translucent glass look + specular rim.
+     */
+    fun applyCardGlassIfActive(
+        ctx: Context,
+        target: View,
+        baseColor: Int,
+        isDark: Boolean,
+        cornerRadiusDp: Float = 20f
+    ): Boolean {
+        val skin = YueThemeEngine.activeSkin(ctx)
+        if (skin?.honorLiquidGlass != true) return false
+        val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
+        val cardAlpha = (effAlpha * if (isDark) 0.86f else 0.92f).coerceIn(0.68f, 0.86f)
+        target.background = makeOverlayDrawable(
+            ctx = ctx,
+            baseColor = baseColor,
+            cornerRadiusDp = cornerRadiusDp,
+            isDark = isDark,
+            opacity = cardAlpha,
+            withStroke = true
+        )
+        if (Build.VERSION.SDK_INT >= 23) {
+            target.foreground = null
+        }
+        target.clipToOutline = cornerRadiusDp > 0f
+        return true
+    }
+
+    /** Crisp hardware-accelerated specular rim (zero BlurMaskFilter / zero BlendMode.PLUS / zero AGSL). */
     fun rimDrawable(ctx: Context, cornerRadiusDp: Float): Drawable {
         val density = ctx.resources.displayMetrics.density
         val cornerPx = cornerRadiusDp * density
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             style = android.graphics.Paint.Style.STROKE
-            strokeWidth = density
-            maskFilter = android.graphics.BlurMaskFilter(0.25f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                blendMode = android.graphics.BlendMode.PLUS
-            }
+            strokeWidth = (0.9f * density).coerceAtLeast(1f)
         }
         val rect = RectF()
-        val hlShader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            MeeTubeGlassShaders.createHighlight()
-        } else null
         return object : Drawable() {
             override fun onBoundsChange(bounds: Rect) {
                 rect.set(bounds)
-                val w = bounds.width()
+                val inset = paint.strokeWidth * 0.5f
+                rect.inset(inset, inset)
                 val h = bounds.height()
-                if (w <= 0 || h <= 0) {
+                if (bounds.width() <= 0 || h <= 0) {
                     paint.shader = null
                     return
                 }
-                val r = minOf(cornerPx, minOf(w, h) / 2f)
-                paint.shader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && hlShader != null) {
-                    MeeTubeGlassShaders.updateHighlight(hlShader, w, h, r)
-                    hlShader
-                } else {
-                    android.graphics.LinearGradient(
-                        0f, 0f, 0f, h.toFloat(),
-                        intArrayOf(0x66FFFFFF, 0x14FFFFFF, 0x0AFFFFFF, 0x2EFFFFFF),
-                        floatArrayOf(0f, 0.35f, 0.7f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                }
+                paint.shader = LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    intArrayOf(0x66FFFFFF, 0x16FFFFFF, 0x0AFFFFFF, 0x2EFFFFFF),
+                    floatArrayOf(0f, 0.35f, 0.7f, 1f),
+                    Shader.TileMode.CLAMP
+                )
             }
 
             override fun draw(canvas: Canvas) {
@@ -282,9 +452,11 @@ object HonorLiquidGlassCompat {
     ): Boolean {
         val skin = YueThemeEngine.activeSkin(act)
         if (skin?.honorLiquidGlass != true) return false
+        val tier = resolveTier(act)
         val rPx = YueTheme.dpF(act, cornerRadiusDp)
         val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
-        val effBlurDp = ((skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3.5f).coerceIn(4f, 11f)
+        val maxBlur = if (tier == GlassTier.FULL) 8.5f else 5.5f
+        val effBlurDp = ((skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3.8f).coerceIn(3.5f, maxBlur)
         val tintAlpha = (effAlpha * if (isDark) 0.50f else 0.44f).coerceIn(0.28f, 0.62f)
         val clearOverlay = makeOverlayDrawable(act, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
         val staticFallback = makeOverlayDrawable(
@@ -292,10 +464,10 @@ object HonorLiquidGlassCompat {
             baseColor,
             cornerRadiusDp,
             isDark,
-            if (isDark) 0.80f else 0.86f,
+            if (isDark) 0.84f else 0.88f,
             withStroke = true
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tier != GlassTier.LITE) {
             val contentRoot = act.findViewById<View>(android.R.id.content) ?: act.window?.decorView
             target.background = DialogLiquidBackdropDrawable(
                 host = target,
@@ -304,7 +476,8 @@ object HonorLiquidGlassCompat {
                 staticGlass = staticFallback,
                 radius = rPx,
                 density = act.resources.displayMetrics.density,
-                blurDp = effBlurDp
+                blurDp = effBlurDp,
+                tier = tier
             )
         } else {
             target.background = staticFallback
@@ -329,11 +502,12 @@ object HonorLiquidGlassCompat {
 
     fun applyWindowGlassIfSupported(window: Window?, enable: Boolean, blurRadius: Int = 32) {
         if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val allow = enable && shouldUseWindowBlur(window.context)
         try {
-            if (enable) {
+            if (allow) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                 window.attributes = window.attributes.apply {
-                    blurBehindRadius = blurRadius.coerceIn(8, 80)
+                    blurBehindRadius = blurRadius.coerceIn(8, 32)
                 }
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -438,6 +612,15 @@ private object LiquidSync {
     fun detach(host: View) {
         targets.remove(host)
     }
+
+    fun notifySceneChanged() {
+        for ((host, drawable) in targets) {
+            if (host.isAttachedToWindow) {
+                drawable.invalidateScene()
+                host.invalidate()
+            }
+        }
+    }
 }
 
 @SuppressLint("NewApi")
@@ -448,29 +631,27 @@ private class LiquidBackdropDrawable(
     private val radius: Float,
     private val density: Float,
     private val blurDp: Float,
-    private val isLiquid: Boolean
+    private val isLiquid: Boolean,
+    private val tier: HonorLiquidGlassCompat.GlassTier
 ) : Drawable() {
 
     private val node = RenderNode("yue-liquid")
-    private val clip = Path()
     private val loc = IntArray(2)
     private val srcLoc = IntArray(2)
     private val rimRect = RectF()
-    private val noisePaint = android.graphics.Paint().apply {
-        shader = android.graphics.BitmapShader(
-            MeeTubeGlassShaders.noiseBitmap(),
-            Shader.TileMode.REPEAT,
-            Shader.TileMode.REPEAT
-        )
-        alpha = 10
-    }
+    private val noisePaint = if (isLiquid && tier == HonorLiquidGlassCompat.GlassTier.FULL && radius > 0f) {
+        android.graphics.Paint().apply {
+            shader = android.graphics.BitmapShader(
+                MeeTubeGlassShaders.noiseBitmap(),
+                Shader.TileMode.REPEAT,
+                Shader.TileMode.REPEAT
+            )
+            alpha = 10
+        }
+    } else null
     private val rimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
-        strokeWidth = density
-        maskFilter = android.graphics.BlurMaskFilter(0.25f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            blendMode = android.graphics.BlendMode.PLUS
-        }
+        strokeWidth = (0.9f * density).coerceAtLeast(1f)
     }
 
     private var sources: List<View> = emptyList()
@@ -478,11 +659,11 @@ private class LiquidBackdropDrawable(
     private var effectW = -1
     private var effectH = -1
     private var webBehind = false
+    private var lastWebCheckMs = 0L
     private var backdropDirty = true
     private var lastLocX = Int.MIN_VALUE
     private var lastLocY = Int.MIN_VALUE
     private var lensShader: RuntimeShader? = null
-    private var highlightShader: RuntimeShader? = null
 
     private val attachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
@@ -506,28 +687,23 @@ private class LiquidBackdropDrawable(
         super.onBoundsChange(bounds)
         val w = bounds.width()
         val h = bounds.height()
-        val r = effectiveRadius(w, h)
-        clip.reset()
-        clip.addRoundRect(RectF(bounds), r, r, Path.Direction.CW)
         rimRect.set(bounds)
+        val inset = rimPaint.strokeWidth * 0.5f
+        rimRect.inset(inset, inset)
         effectW = -1
         effectH = -1
         backdropDirty = true
         overlay.setBounds(bounds)
         staticGlass.setBounds(bounds)
-        if (isLiquid && w > 0 && h > 0) {
-            rimPaint.shader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val hl = highlightShader ?: MeeTubeGlassShaders.createHighlight().also { highlightShader = it }
-                MeeTubeGlassShaders.updateHighlight(hl, w, h, r)
-                hl
-            } else {
-                android.graphics.LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    intArrayOf(0x66FFFFFF, 0x14FFFFFF, 0x0AFFFFFF, 0x2EFFFFFF),
-                    floatArrayOf(0f, 0.35f, 0.7f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
+        if (isLiquid && radius > 0f && w > 0 && h > 0) {
+            rimPaint.shader = LinearGradient(
+                0f, 0f, 0f, h.toFloat(),
+                intArrayOf(0x66FFFFFF, 0x16FFFFFF, 0x0AFFFFFF, 0x2EFFFFFF),
+                floatArrayOf(0f, 0.35f, 0.7f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        } else {
+            rimPaint.shader = null
         }
     }
 
@@ -535,31 +711,39 @@ private class LiquidBackdropDrawable(
         val w = bounds.width()
         val h = bounds.height()
         if (w <= 0 || h <= 0) return
-        val r = effectiveRadius(w, h)
-        val save = canvas.save()
-        if (r > 0f) canvas.clipPath(clip)
-        if (canvas.isHardwareAccelerated) {
-            val list = resolveSources()
-            val hasWeb = list.isEmpty() || list.any { containsLiveWeb(it, 0) }
-            if (webBehind && !hasWeb) backdropDirty = true
-            webBehind = hasWeb
-            var drew = false
-            if (!hasWeb) {
-                try {
-                    drew = drawBackdrop(canvas, list, w, h, r)
-                } catch (_: Throwable) {}
-            }
-            if (drew) overlay.draw(canvas) else staticGlass.draw(canvas)
-        } else {
+        val liveAllowed = HonorLiquidGlassCompat.shouldUseLiveBackdrop(host.context)
+        if (!liveAllowed || !canvas.isHardwareAccelerated) {
             staticGlass.draw(canvas)
+            return
         }
-        if (isLiquid) {
-            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), noisePaint)
+        val list = resolveSources()
+        val now = SystemClock.uptimeMillis()
+        val hasWeb = if (now - lastWebCheckMs >= 250L || lastWebCheckMs == 0L) {
+            lastWebCheckMs = now
+            val detected = list.isEmpty() || list.any { containsLiveWeb(it, 0) }
+            if (webBehind && !detected) backdropDirty = true
+            webBehind = detected
+            detected
+        } else {
+            webBehind
+        }
+        // Fast zero-overhead path while browsing WebView / playing video: no RenderNode, no noise, no rim shader
+        if (hasWeb) {
+            staticGlass.draw(canvas)
+            return
+        }
+        val r = effectiveRadius(w, h)
+        var drew = false
+        try {
+            drew = drawBackdrop(canvas, list, w, h, r)
+        } catch (_: Throwable) {}
+        if (drew) overlay.draw(canvas) else staticGlass.draw(canvas)
+        if (isLiquid && r > 0f) {
+            noisePaint?.let { canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), it) }
             if (rimPaint.shader != null) {
                 canvas.drawRoundRect(rimRect, r, r, rimPaint)
             }
         }
-        canvas.restoreToCount(save)
     }
 
     private fun drawBackdrop(canvas: Canvas, list: List<View>, w: Int, h: Int, r: Float): Boolean {
@@ -618,13 +802,21 @@ private class LiquidBackdropDrawable(
         effectW = w
         effectH = h
         val blurPx = (blurDp * density).coerceAtLeast(0.5f)
-        val frost = RenderEffect.createBlurEffect(
-            blurPx,
-            blurPx,
-            MeeTubeGlassShaders.saturateEffect(),
-            Shader.TileMode.CLAMP
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isLiquid) {
+        val frost = if (tier == HonorLiquidGlassCompat.GlassTier.FULL) {
+            RenderEffect.createBlurEffect(
+                blurPx,
+                blurPx,
+                MeeTubeGlassShaders.saturateEffect(),
+                Shader.TileMode.CLAMP
+            )
+        } else {
+            RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            tier == HonorLiquidGlassCompat.GlassTier.FULL &&
+            isLiquid &&
+            r > 0f
+        ) {
             val lens = lensShader ?: MeeTubeGlassShaders.createLens().also { lensShader = it }
             node.setRenderEffect(MeeTubeGlassShaders.chainLens(lens, frost, w, h, r, density))
         } else {
@@ -636,7 +828,13 @@ private class LiquidBackdropDrawable(
         backdropDirty = true
     }
 
-    fun needsLiveScrollRefresh(): Boolean = !isWebBehind()
+    fun invalidateScene() {
+        lastWebCheckMs = 0L
+        backdropDirty = true
+    }
+
+    fun needsLiveScrollRefresh(): Boolean =
+        HonorLiquidGlassCompat.shouldUseLiveBackdrop(host.context) && !isWebBehind()
 
     private fun isWebBehind(): Boolean {
         val list = resolveSources()
@@ -709,36 +907,23 @@ private class DialogLiquidBackdropDrawable(
     private val staticGlass: Drawable,
     private val radius: Float,
     private val density: Float,
-    private val blurDp: Float
+    private val blurDp: Float,
+    private val tier: HonorLiquidGlassCompat.GlassTier
 ) : Drawable() {
 
     private val node = RenderNode("yue-dialog-liquid")
-    private val clip = Path()
     private val loc = IntArray(2)
     private val srcLoc = IntArray(2)
     private val rimRect = RectF()
-    private val noisePaint = android.graphics.Paint().apply {
-        shader = android.graphics.BitmapShader(
-            MeeTubeGlassShaders.noiseBitmap(),
-            Shader.TileMode.REPEAT,
-            Shader.TileMode.REPEAT
-        )
-        alpha = 10
-    }
     private val rimPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
-        strokeWidth = density
-        maskFilter = android.graphics.BlurMaskFilter(0.25f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            blendMode = android.graphics.BlendMode.PLUS
-        }
+        strokeWidth = (0.9f * density).coerceAtLeast(1f)
     }
 
     private var effectW = -1
     private var effectH = -1
     private var recorded = false
     private var lensShader: RuntimeShader? = null
-    private var highlightShader: RuntimeShader? = null
 
     private fun effectiveRadius(w: Int, h: Int): Float =
         minOf(radius, minOf(w, h) / 2f)
@@ -747,28 +932,21 @@ private class DialogLiquidBackdropDrawable(
         super.onBoundsChange(bounds)
         val w = bounds.width()
         val h = bounds.height()
-        val r = effectiveRadius(w, h)
-        clip.reset()
-        clip.addRoundRect(RectF(bounds), r, r, Path.Direction.CW)
         rimRect.set(bounds)
+        val inset = rimPaint.strokeWidth * 0.5f
+        rimRect.inset(inset, inset)
         effectW = -1
         effectH = -1
         recorded = false
         overlay.setBounds(bounds)
         staticGlass.setBounds(bounds)
         if (w > 0 && h > 0) {
-            rimPaint.shader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val hl = highlightShader ?: MeeTubeGlassShaders.createHighlight().also { highlightShader = it }
-                MeeTubeGlassShaders.updateHighlight(hl, w, h, r)
-                hl
-            } else {
-                android.graphics.LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    intArrayOf(0x66FFFFFF, 0x14FFFFFF, 0x0AFFFFFF, 0x2EFFFFFF),
-                    floatArrayOf(0f, 0.35f, 0.7f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
+            rimPaint.shader = LinearGradient(
+                0f, 0f, 0f, h.toFloat(),
+                intArrayOf(0x66FFFFFF, 0x16FFFFFF, 0x0AFFFFFF, 0x2EFFFFFF),
+                floatArrayOf(0f, 0.35f, 0.7f, 1f),
+                Shader.TileMode.CLAMP
+            )
         }
     }
 
@@ -777,11 +955,10 @@ private class DialogLiquidBackdropDrawable(
         val h = bounds.height()
         if (w <= 0 || h <= 0) return
         val r = effectiveRadius(w, h)
-        val save = canvas.save()
-        if (r > 0f) canvas.clipPath(clip)
         val root = sourceRoot
+        val liveAllowed = HonorLiquidGlassCompat.shouldUseLiveBackdrop(host.context)
         val hasWeb = root != null && containsVisibleWebView(root, 0)
-        if (!hasWeb && canvas.isHardwareAccelerated && root != null && root.isAttachedToWindow && root.width > 0 && root.height > 0) {
+        if (liveAllowed && !hasWeb && canvas.isHardwareAccelerated && root != null && root.isAttachedToWindow && root.width > 0 && root.height > 0) {
             var ok = recorded
             if (!recorded || w != effectW || h != effectH) {
                 ok = recordSnapshot(root, w, h, r)
@@ -796,11 +973,9 @@ private class DialogLiquidBackdropDrawable(
         } else {
             staticGlass.draw(canvas)
         }
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), noisePaint)
-        if (rimPaint.shader != null) {
+        if (rimPaint.shader != null && r > 0f) {
             canvas.drawRoundRect(rimRect, r, r, rimPaint)
         }
-        canvas.restoreToCount(save)
     }
 
     private fun recordSnapshot(root: View, w: Int, h: Int, r: Float): Boolean {
@@ -809,14 +984,20 @@ private class DialogLiquidBackdropDrawable(
                 effectW = w
                 effectH = h
                 val blurPx = (blurDp * density).coerceAtLeast(0.5f)
-                val saturate = android.graphics.ColorMatrix().apply { setSaturation(1.5f) }
-                val frost = RenderEffect.createBlurEffect(
-                    blurPx,
-                    blurPx,
-                    RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(saturate)),
-                    Shader.TileMode.CLAMP
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val frost = if (tier == HonorLiquidGlassCompat.GlassTier.FULL) {
+                    RenderEffect.createBlurEffect(
+                        blurPx,
+                        blurPx,
+                        MeeTubeGlassShaders.saturateEffect(),
+                        Shader.TileMode.CLAMP
+                    )
+                } else {
+                    RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    tier == HonorLiquidGlassCompat.GlassTier.FULL &&
+                    r > 0f
+                ) {
                     val lens = lensShader ?: MeeTubeGlassShaders.createLens().also { lensShader = it }
                     node.setRenderEffect(MeeTubeGlassShaders.chainLens(lens, frost, w, h, r, density))
                 } else {

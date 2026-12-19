@@ -759,7 +759,11 @@ class YueAiChatActivity : Activity() {
     private fun expandedCanvas(): Int {
         val skin = YueThemeEngine.activeSkin(this)
         val canvasBg = YueTheme.settingsCanvas(palette)
-        return if (skin?.honorLiquidGlass == true) YueTheme.withAlpha(canvasBg, skin.toolbarAlpha) else canvasBg
+        return if (skin?.honorLiquidGlass == true && HonorLiquidGlassCompat.shouldUseWindowBlur(this)) {
+            YueTheme.withAlpha(canvasBg, skin.toolbarAlpha)
+        } else {
+            canvasBg
+        }
     }
 
     private var blurNow = 0
@@ -771,8 +775,10 @@ class YueAiChatActivity : Activity() {
         runCatching { window.setBackgroundBlurRadius(radius) }
     }
 
-    private fun backdropBlurGoal(): Int =
-        if (!isExpandedFullscreen || YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true) BACKDROP_BLUR else 0
+    private fun backdropBlurGoal(): Int {
+        if (!HonorLiquidGlassCompat.shouldUseWindowBlur(this)) return 0
+        return if (!isExpandedFullscreen || YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true) BACKDROP_BLUR else 0
+    }
 
     @Suppress("DEPRECATION")
     private fun layoutEdgeToEdge() {
@@ -896,13 +902,14 @@ class YueAiChatActivity : Activity() {
         val skin = YueThemeEngine.activeSkin(this)
         val pat = skin?.pattern.orEmpty()
         val isGlass = skin?.honorLiquidGlass == true
+        val isGlassWindow = isGlass && HonorLiquidGlassCompat.shouldUseWindowBlur(this)
         val cardRadius = (skin?.pillRadiusDp ?: 26f).coerceIn(18f, 28f)
         cardRadiusPx = YueTheme.dpF(this, cardRadius)
 
         if (expanded) {
             cardBase = null
             sheetCard.foreground = null
-            val wpBg = if (!isGlass) {
+            val wpBg = if (!isGlassWindow) {
                 YueThemeEngine.createThemeWallpaperDrawable(
                     this,
                     palette,
@@ -912,7 +919,7 @@ class YueAiChatActivity : Activity() {
                 )
             } else null
             sheetCard.background = when {
-                isGlass -> null
+                isGlassWindow -> null
                 wpBg != null -> wpBg
                 pat.isNotEmpty() -> YueThemePatternDrawable(
                     this,
@@ -938,7 +945,7 @@ class YueAiChatActivity : Activity() {
                 setStroke(dp(1f), strokeCol)
             }
             cardBase = baseBg
-            val wpBg = if (!isGlass) {
+            val wpBg = if (!isGlassWindow) {
                 YueThemeEngine.createThemeWallpaperDrawable(
                     this,
                     palette,
@@ -2344,7 +2351,7 @@ class YueAiChatActivity : Activity() {
     companion object {
         private const val OPEN_MS = 680L
         private const val CLOSE_MS = 260L
-        private const val BACKDROP_BLUR = 60
+        private const val BACKDROP_BLUR = 32
         private val LINEAR = android.view.animation.LinearInterpolator()
 
         private const val REQ_MIC_PERMISSION = 9201
