@@ -708,6 +708,9 @@
     <string name="ota_err_cert_mismatch">Chữ ký bảo mật bản cập nhật không khớp</string>
     <string name="ota_err_cert_unreadable">Không đọc được chữ ký bảo mật của tệp cập nhật</string>
     <string name="pip_bg_audio">Nghe nền</string>
+    <string name="pip_third_action_title">Nút thứ 3 trên PiP</string>
+    <string name="pip_third_action_desc">Áp dụng cho máy tối đa 3 nút (máy 4+ nút luôn hiện cả hai)</string>
+    <string name="pip_third_action_fwd">Tua tới +10s</string>
     <string name="ext_app_phone">Điện thoại / Gọi</string>
     <string name="http_auth_title">Yêu cầu đăng nhập</string>
     <string name="http_auth_message">%1$s (%2$s) yêu cầu tên đăng nhập và mật khẩu</string>

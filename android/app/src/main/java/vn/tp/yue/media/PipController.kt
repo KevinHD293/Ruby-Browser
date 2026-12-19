@@ -38,13 +38,21 @@ object PipController {
         }
     }
 
+    /** Action order for browser PiP controls; 3-slot devices default to [-10s, Toggle, +10s]. */
+    fun browserActionIds(maxActions: Int, preferBgAudio: Boolean): List<String> = when {
+        maxActions >= 4 -> listOf(ACTION_BROWSER_REW, ACTION_BROWSER_TOGGLE, ACTION_BROWSER_FWD, ACTION_BROWSER_BG_AUDIO)
+        preferBgAudio -> listOf(ACTION_BROWSER_REW, ACTION_BROWSER_TOGGLE, ACTION_BROWSER_BG_AUDIO)
+        else -> listOf(ACTION_BROWSER_REW, ACTION_BROWSER_TOGGLE, ACTION_BROWSER_FWD)
+    }
+
     fun buildParams(
         activity: Activity,
         videoW: Int,
         videoH: Int,
         playing: Boolean,
         autoEnter: Boolean,
-        forCinema: Boolean
+        forCinema: Boolean,
+        preferBgAudio: Boolean = false
     ): PictureInPictureParams? {
         if (Build.VERSION.SDK_INT < 26) return null
         val rewAct = if (forCinema) ACTION_CINEMA_REW else ACTION_BROWSER_REW
@@ -69,20 +77,13 @@ object PipController {
         val playTitle = activity.getString(vn.tp.yue.R.string.media_action_play)
         val bgTitle = activity.getString(vn.tp.yue.R.string.pip_bg_audio)
         val actions = if (!forCinema) {
-            if (maxActions >= 4) {
-                listOf(
-                    mkAction(rewAct, baseCode + 1, YueIcons.REWIND_10, "-10s"),
-                    mkAction(togAct, baseCode + 2, if (playing) YueIcons.PAUSE else YueIcons.PLAY, if (playing) pauseTitle else playTitle),
-                    mkAction(fwdAct, baseCode + 3, YueIcons.FORWARD_10, "+10s"),
-                    mkAction(ACTION_BROWSER_BG_AUDIO, baseCode + 4, YueIcons.HEADPHONES, bgTitle)
-                )
-            } else {
-                // On 3-action phones: [-10s] [Play/Pause] [Headphones -> Background Audio] (YouTube Premium style!)
-                listOf(
-                    mkAction(rewAct, baseCode + 1, YueIcons.REWIND_10, "-10s"),
-                    mkAction(togAct, baseCode + 2, if (playing) YueIcons.PAUSE else YueIcons.PLAY, if (playing) pauseTitle else playTitle),
-                    mkAction(ACTION_BROWSER_BG_AUDIO, baseCode + 4, YueIcons.HEADPHONES, bgTitle)
-                )
+            browserActionIds(maxActions, preferBgAudio).map { id ->
+                when (id) {
+                    ACTION_BROWSER_REW -> mkAction(rewAct, baseCode + 1, YueIcons.REWIND_10, "-10s")
+                    ACTION_BROWSER_TOGGLE -> mkAction(togAct, baseCode + 2, if (playing) YueIcons.PAUSE else YueIcons.PLAY, if (playing) pauseTitle else playTitle)
+                    ACTION_BROWSER_FWD -> mkAction(fwdAct, baseCode + 3, YueIcons.FORWARD_10, "+10s")
+                    else -> mkAction(ACTION_BROWSER_BG_AUDIO, baseCode + 4, YueIcons.HEADPHONES, bgTitle)
+                }
             }
         } else {
             listOf(

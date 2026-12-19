@@ -45,6 +45,9 @@ class TabManager(
         var pendingFoldBackParentId: Int = -1,
         /** Address of the page that opened this window; only meaningful until its own first page loads. */
         var openerUrl: String = "",
+        /** Snapshot of the link the person just tapped in the opener tab when this window was created. */
+        var openerLinkTapUrl: String = "",
+        var openerLinkTapMs: Long = 0L,
         /** When the person last tapped a player in this tab, 0 once they tapped something else. */
         @Volatile var playerTapMs: Long = 0L,
         /** The page now in this tab has a player. */

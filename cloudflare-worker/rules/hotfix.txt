@@ -27,3 +27,11 @@
 ~shopee.vn,~s.shopee.vn##.ads_insert_shop
 ~shopee.vn,~s.shopee.vn##.ad_info
 ~shopee.vn,~s.shopee.vn##.nt-ads
+
+! --- motphimt.com / WordPress popup-protect ad popups ---
+||motphimt.com/wp-content/plugins/popup-protect/popup.js$script
+/wp-content/plugins/popup-protect/popup.js$script
+||attacheatableoverlabor.com^$popup
+||attacheatableoverlabor.com^$third-party
+||uplcm.com^$popup
+||uplcm.com^$third-party

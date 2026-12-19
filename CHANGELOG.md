@@ -1,5 +1,22 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.2.1`
+
+Bản vá tập trung **chống popup quảng cáo khi bấm xem phim** (điển hình `motphimt.com` và các site WordPress dùng plugin `popup-protect`) và **bổ sung nút tua tới `+10s` trên cửa sổ PiP** — vẫn giữ trọn **`6.68 MB`** (trần `7.00 MB`).
+
+- **Chặn popup quảng cáo khi bấm link / xem phim (`player_guard.js`, `YuePlayerGuard`, `YueBrowserActivity`):**
+  - Mở rộng `isExtra(url)` trong `player_guard.js` để chặn cả popup cross-site mở kèm khi người dùng vừa bấm một link thật khác (kể cả trên trang danh sách/chi tiết chưa có `<video>`), vẫn giữ nguyên same-site, OAuth và link tải xuống (`download`).
+  - Cho `blockLink(a)` (chặn synthetic `a.click()` / `dispatchEvent(click)`) và nhánh `!ev.isTrusted` trong `onClick` kiểm tra `isExtra(a.href)` thay vì chỉ khi đang trong cửa sổ `guarding()` sau cú chạm player.
+  - Bổ sung `YuePlayerGuard.blocksExtraWindow(source, link, target, sinceLinkTap)` ở tầng native và snapshot `openerLinkTapUrl` / `openerLinkTapMs` lúc mở `popupTab` (chống mất dấu khi tab gốc chuyển trang), dọn sạch khi load trang mới và bỏ qua server-side redirect (`request.isRedirect`).
+  - Thêm bộ lọc `Yue Hotfix` chặn trực tiếp `/wp-content/plugins/popup-protect/popup.js`, `attacheatableoverlabor.com` và `uplcm.com` (đã đẩy live lên Yue Hub worker).
+  - Thêm unit test `extraWindowFromLinkTapBlocked` trong `YuePlayerGuardTest`.
+- **Tùy chọn "Nút thứ 3 trên PiP" (`PipController`, `YueSettingsActivity`):**
+  - Trên máy hỗ trợ `>= 4` nút PiP: vẫn giữ đủ **`[-10s] [Play/Pause] [+10s] [Nghe nền]`**.
+  - Trên máy giới hạn `3` nút (đa số máy Android): đổi mặc định sang **`[-10s] [Play/Pause] [+10s]`** để khắc phục lỗi chỉ có tua lùi mà không có tua tới; đồng thời thêm mục **Cài đặt → Media / PiP → Nút thứ 3 trên PiP** cho phép chuyển giữa **Tua tới +10s** và **Nghe nền** bất cứ lúc nào.
+  - Thêm `KEY_PIP_PREFER_BG_AUDIO`, `pipPreferBgAudioCache` (đưa vào `lastPipParamsKey` để cập nhật PiP tức thời), chuỗi song ngữ EN/VI và unit test `PipControllerTest`.
+
+---
+
 ## `v1.2.0`
 
 Nâng cấp kiến trúc **Kính mờ thích ứng 3 bậc (`HonorLiquidGlassCompat`)** bao trọn mọi thiết bị Android (từ máy cũ Android 7, máy tầm trung 8 GB RAM chip `Mali-G52` / `mt6768`, đến flagship 120 Hz) — loại bỏ tận gốc lỗi nghẽn `RenderThread` / Skia Vulkan (`issueDrawCommands` giảm mạnh, `SW Path Mask` về `0 B`, `Scratch Surface` giảm từ `45 MB` → `2 MB`), vẫn giữ trọn **`6.68 MB`** (trần `7.00 MB`).
