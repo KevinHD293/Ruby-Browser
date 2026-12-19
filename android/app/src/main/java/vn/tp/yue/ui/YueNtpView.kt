@@ -89,18 +89,22 @@ class YueNtpView(
             (skin?.useLunarHalo != false)
 
         val usingCustomWp = YuePrefsClient.getString(context, YuePrefsClient.KEY_NTP_WALLPAPER, "").isNotEmpty()
-        val baseBg = if (showHalo) YueTheme.lunarSkyBackground(context, palette) else null
-        val pat = skin?.pattern.orEmpty()
-        if (pat.isNotEmpty()) {
-            background = YueThemePatternDrawable(context, palette, pat, skin?.patternAlpha ?: 36, baseBg)
-        } else if (baseBg != null) {
-            background = baseBg
-        } else {
-            setBackgroundColor(palette.bg)
-        }
         loadWallpaperIfConfigured()
         val hasWallpaper = wallpaperIv.visibility == View.VISIBLE &&
             (usingCustomWp || (skin?.scrimAlpha ?: 0) > 0 || appliedAutoScrim)
+        if (wallpaperIv.visibility == View.VISIBLE) {
+            setBackgroundColor(palette.bg)
+        } else {
+            val baseBg = if (showHalo) YueTheme.lunarSkyBackground(context, palette) else null
+            val pat = skin?.pattern.orEmpty()
+            if (pat.isNotEmpty()) {
+                background = YueThemePatternDrawable(context, palette, pat, skin?.patternAlpha ?: 36, baseBg)
+            } else if (baseBg != null) {
+                background = baseBg
+            } else {
+                setBackgroundColor(palette.bg)
+            }
+        }
         val wpPrimary = if (hasWallpaper) 0xFFF8FAFC.toInt() else palette.textPrimary
         val wpSecondary = if (hasWallpaper) 0xFFDDE5EE.toInt() else palette.textSecondary
 
@@ -199,7 +203,7 @@ class YueNtpView(
             val searchPill = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 26f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+                if (!HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 26f)) {
                     background = YueTheme.ripple(context, palette.surface, 26f, palette.isDark, palette.divider, 0.75f)
                 }
                 outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -300,7 +304,7 @@ class YueNtpView(
             val telemetryCard = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 20f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+                if (!HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 20f)) {
                     background = YueTheme.rounded(palette.surface, 20f, context, palette.divider, 0.6f)
                 }
                 elevation = YueTheme.dpF(context, if (palette.isDark) 1f else 1.5f)

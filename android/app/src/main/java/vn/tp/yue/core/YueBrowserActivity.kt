@@ -3474,6 +3474,7 @@ open class YueBrowserActivity : Activity() {
         super.onResume()
         isActivityResumed = true
         launchingInternalActivity = false
+        vn.tp.yue.ui.HonorLiquidGlassCompat.attachFrameMonitor(this)
         YueNetBypass.sync(this, incognito = isIncognito)
         val curGen = YuePrefsClient.getLong(this, YuePrefsClient.KEY_SHIELDS_GENERATION, 0L)
         if (seenShieldsGen < 0L) {
@@ -3568,6 +3569,7 @@ open class YueBrowserActivity : Activity() {
     override fun onPause() {
         super.onPause()
         isActivityResumed = false
+        vn.tp.yue.ui.HonorLiquidGlassCompat.detachFrameMonitor(this)
         ShieldsManager.flushPendingStatsSync(this)
         // Gesture-bar quick-switch / Recents / split-screen can bypass onUserLeaveHint():
         // ALWAYS arm background playback + MediaSession right here on onPause() (unless navigating inside Yue)!
@@ -3710,6 +3712,7 @@ open class YueBrowserActivity : Activity() {
     }
 
     override fun onDestroy() {
+        vn.tp.yue.ui.HonorLiquidGlassCompat.detachFrameMonitor(this)
         backReg?.release()
         MediaPlaybackService.commandListener = null
         try { unregisterReceiver(browserPipReceiver) } catch (_: RuntimeException) {}
@@ -4079,12 +4082,22 @@ open class YueBrowserActivity : Activity() {
 
     private fun canAutoHideCurrentBars(): Boolean = autoHideToolbarCache
 
+    private var lastMarginIsNtp = true
+
     private fun syncBrowserFrameMargins(@Suppress("UNUSED_PARAMETER") animate: Boolean = false) {
         val lp = swipeRefresh.layoutParams as? FrameLayout.LayoutParams ?: return
         val topH = if (topChromeGroup.visibility == View.VISIBLE) topChromeGroup.height else 0
         val botH = if (toolbarHost.bottomSlot.visibility == View.VISIBLE) toolbarHost.bottomSlot.height else 0
         val isFloatingZen = currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
-        val isGlass = !isIncognito && vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
+        val activeIsNtp = if (::tabManager.isInitialized) tabManager.activeTab()?.isNtp != false else true
+        if (activeIsNtp != lastMarginIsNtp) {
+            lastMarginIsNtp = activeIsNtp
+            vn.tp.yue.ui.HonorLiquidGlassCompat.notifySceneChanged()
+        }
+        val isGlass = !isIncognito &&
+            activeIsNtp &&
+            vn.tp.yue.ui.HonorLiquidGlassCompat.shouldUseLiveBackdrop(this) &&
+            vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
         val hiddenByScroll = toolbarHost.isScrollHidden()
         val wantTop = if (isGlass || hiddenByScroll) 0 else topH
         val wantBot = if (isFloatingZen || isGlass || hiddenByScroll) 0 else botH

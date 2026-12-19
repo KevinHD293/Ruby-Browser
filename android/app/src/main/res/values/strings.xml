@@ -1354,4 +1354,9 @@
     <string name="media_convert_failed">Audio conversion failed.</string>
     <string name="media_convert_lossy_note">Note: converting from M4A/Opus to MP3 improves compatibility but does not raise source quality.</string>
     <string name="media_xhs_watermark_note">Original stream without platform download watermark.</string>
+    <string name="glass_quality_title">Glass quality</string>
+    <string name="glass_quality_auto">Auto (recommended)</string>
+    <string name="glass_quality_full">Full blur &amp; refraction</string>
+    <string name="glass_quality_lite">Lite &amp; smooth</string>
+    <string name="glass_quality_desc">Auto-adapts to your device GPU for smooth scrolling.</string>
 </resources>

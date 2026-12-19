@@ -98,6 +98,9 @@ object YuePrefsClient {
     const val KEY_VOLUME_KEY_SCROLL = "volume_key_scroll"
     const val KEY_LIVE_UPDATES = "live_updates"          // status bar island / Live Updates
     const val KEY_ACTIVE_THEME_ID = "active_theme_id"    // "" = built-in Tịch Phong default
+    const val KEY_GLASS_QUALITY = "glass_quality"        // 0=auto, 1=full, 2=lite
+    const val KEY_GLASS_AUTO_TIER = "glass_auto_tier"    // cached auto-stepdown (0=full, 1=balanced, 2=lite)
+    const val KEY_GLASS_AUTO_VER = "glass_auto_ver"      // app versionCode tied to cached auto tier
 
     private val incognitoSiteOverrides = ConcurrentHashMap<String, SiteSetting>()
 
