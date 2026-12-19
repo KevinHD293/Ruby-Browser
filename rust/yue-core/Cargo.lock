@@ -1276,6 +1276,7 @@ dependencies = [
  "aes",
  "arc-swap",
  "cbc",
+ "cc",
  "getrandom",
  "jni",
  "libc",

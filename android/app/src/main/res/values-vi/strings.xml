@@ -646,6 +646,8 @@
     <string name="download_err_network">Mất kết nối mạng</string>
     <string name="download_err_no_space">Không đủ bộ nhớ trống</string>
     <string name="download_err_link_expired">Link tải đã hết hạn</string>
+    <string name="download_err_forbidden">Máy chủ chặn tải (lỗi 403)</string>
+    <string name="download_err_auth">Cần đăng nhập để tải (lỗi 401)</string>
     <string name="download_err_server">Máy chủ từ chối tải</string>
     <string name="download_err_server_code">Máy chủ từ chối tải (lỗi %1$d)</string>
     <string name="download_err_changed">Tệp trên máy chủ đã thay đổi, cần tải lại từ đầu</string>
@@ -1336,4 +1338,19 @@
     <string name="ai_repeat_monthly">Hàng tháng</string>
     <string name="ai_repeat_ai">Lịch AI</string>
     <string name="ai_compare_tabs_chip">So sánh các tab</string>
+    <string name="media_audio_only_m4a">Chỉ tải tiếng (M4A)</string>
+    <string name="media_download_mp3">Tải &amp; chuyển MP3 (192 kbps)</string>
+    <string name="media_download_options">Tùy chọn tải xuống</string>
+    <string name="download_action_extract_m4a">Tách âm thanh (M4A)</string>
+    <string name="download_action_remux_opus">Đóng gói sang OPUS (gốc)</string>
+    <string name="download_action_convert_mp3">Chuyển sang MP3 (192 kbps)</string>
+    <string name="media_convert_progress">Đang chuyển đổi (%1$d%%)...</string>
+    <string name="media_convert_started">Đang xử lý âm thanh ở chế độ nền...</string>
+    <string name="media_convert_done">Đã lưu vào Music/Yue: %1$s</string>
+    <string name="media_convert_no_audio">Tệp này không có âm thanh.</string>
+    <string name="media_convert_not_opus">Tệp này không chứa luồng âm thanh Opus.</string>
+    <string name="media_convert_unsupported">Định dạng này không tách trực tiếp sang M4A được, hãy chọn chuyển sang MP3.</string>
+    <string name="media_convert_failed">Chuyển đổi âm thanh thất bại.</string>
+    <string name="media_convert_lossy_note">Lưu ý: chuyển từ M4A/Opus sang MP3 giúp tương thích tốt hơn nhưng không tăng chất lượng gốc.</string>
+    <string name="media_xhs_watermark_note">Đã lấy luồng gốc không gắn logo tải về của nền tảng.</string>
 </resources>

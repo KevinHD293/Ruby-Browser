@@ -1,5 +1,26 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.7`
+
+Nâng cấp lớn cho **Trình tải xuống & Bóc tách Media**: tải trực tiếp **YouTube M4A / Ogg Opus gốc / MP3 (192 kbps)**, tách tiếng video trên máy, tải **Xiaohongshu / RedNote không logo**, và sửa triệt để lỗi bị chặn `403` / báo sai hết hạn link trên các trang trung gian tải video — vẫn gọn **`6.68 MB`** (trần `7.00 MB`).
+
+- **Trình tải xuống đa năng ổn định hơn (`DownloadHeaders`):**
+  - Tự chọn bộ header thông minh (`Origin`, `Referer` đúng nền tảng, `Accept`, `Accept-Language`, User-Agent thật từ WebView) và tự động thử chuỗi dự phòng (kèm bỏ `Range` khi cần) nếu gặp lỗi `400/401/403/405/416` hoặc trang HTML lỗi giả dạng file.
+  - Bỏ bước `HEAD` dò trước trên URL ký số / trang trung gian (`dlpanda`, `snaptik`, `xhscdn`...) để tránh đốt token dùng 1 lần hoặc kích hoạt chặn bot `403`.
+  - Phân biệt rõ thông báo lỗi **403 (bị chặn)**, **401 (cần đăng nhập)** và **410 (link hết hạn)** thay vì gộp chung; tự dọn các file `.pending-` rỗng `0 byte` khi tải lỗi hẳn.
+- **Tải âm thanh YouTube & Đóng gói `.opus` chuẩn (Ogg/Opus):**
+  - Tách riêng luồng âm thanh **`M4A` (AAC gốc)** và **`OPUS` gốc** ngay trong tab **Âm thanh** của trình bắt media kèm hiển thị bitrate.
+  - Tự kiểm tra `Range: bytes=0-0` trước khi xuất link (bỏ qua client `IOS` bị `403`, ưu tiên `VISIONOS` kèm nhận diện tag mã hóa `c=EgVo2aDSNQ`).
+  - Tích hợp bộ đóng gói lại **`OpusOggMuxer`** chuẩn RFC 3533 / RFC 7845 (`+0 KB` thư viện ngoài): tự remux luồng WebM/Opus gốc của YouTube sang file **`.opus` (Ogg/Opus)** nguyên bản (không mã hóa lại, không giảm chất lượng), lưu thẳng vào **`Music/Yue`** để các ứng dụng nghe nhạc Android quét và tua mượt mà; thêm nút **Đóng gói sang OPUS (gốc)** trong menu Tải xuống cho file `.webm` cũ.
+- **Tách tiếng video (`.m4a`) & Chuyển đổi MP3 (`192 kbps`) ngay trên máy:**
+  - Thêm **Tách âm thanh (M4A)** cho video đã tải (`MediaExtractor` + `MediaMuxer`, `+0 KB`) và tùy chọn **Chỉ tải tiếng (M4A)** cho luồng HLS/DASH.
+  - Tích hợp **MP3 (`192 kbps`)** siêu nhẹ (`MediaCodec` giải mã PCM + **`libmp3lame 3.100`** LGPL-2.0+ tối giản chỉ **`+111.3 KiB`** trong `libyue_core.so`, không dùng FFmpeg), hỗ trợ cả **Tải & chuyển MP3** trực tiếp từ trình bắt media lẫn **Chuyển sang MP3 (192 kbps)** từ danh sách Tải xuống, lưu vào **`Music/Yue`**.
+- **Tải trực tiếp Xiaohongshu / RedNote không logo (`XhsExtractor`):**
+  - Đọc trực tiếp `window.__INITIAL_STATE__` trên cả bản **desktop** (`noteDetailMap`) và **mobile web** (`noteData.data.noteData`) cho các domain `xiaohongshu.com`, `xhslink.com`, `rednote.com`, `rednote.io`.
+  - Ưu tiên trích xuất **`video.consumer.originVideoKey`** (badge **`NO WM`**, video gốc sạch không gắn logo tải về của nền tảng) cùng album ảnh sạch ưu tiên `WB_DFT`. Lưu ý: không thể xóa logo do người đăng tự ghép cứng vào khung hình gốc.
+
+---
+
 ## `v1.1.6`
 
 Bản nâng cấp toàn diện cho **Trợ lý A Yue** từ trí tuệ suy luận, kho kỹ năng, giao diện hiển thị Rich Widget cho tới giọng nói diễn cảm — vẫn giữ **~6.5 MB siêu nhẹ**, zero telemetry và tối ưu không hao token.

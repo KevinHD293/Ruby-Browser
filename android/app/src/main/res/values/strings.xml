@@ -646,6 +646,8 @@
     <string name="download_err_network">Network connection lost</string>
     <string name="download_err_no_space">Not enough free space</string>
     <string name="download_err_link_expired">Download link expired</string>
+    <string name="download_err_forbidden">Server blocked download (error 403)</string>
+    <string name="download_err_auth">Sign-in required to download (error 401)</string>
     <string name="download_err_server">The server refused the download</string>
     <string name="download_err_server_code">The server refused the download (error %1$d)</string>
     <string name="download_err_changed">The file changed on the server, download it again</string>
@@ -1336,4 +1338,19 @@
     <string name="ai_repeat_monthly">Monthly</string>
     <string name="ai_repeat_ai">AI Routine</string>
     <string name="ai_compare_tabs_chip">Compare tabs</string>
+    <string name="media_audio_only_m4a">Audio only (M4A)</string>
+    <string name="media_download_mp3">Download as MP3 (192 kbps)</string>
+    <string name="media_download_options">Download options</string>
+    <string name="download_action_extract_m4a">Extract audio (M4A)</string>
+    <string name="download_action_remux_opus">Repackage as OPUS (lossless)</string>
+    <string name="download_action_convert_mp3">Convert to MP3 (192 kbps)</string>
+    <string name="media_convert_progress">Converting (%1$d%%)...</string>
+    <string name="media_convert_started">Started audio conversion in background...</string>
+    <string name="media_convert_done">Saved to Music/Yue: %1$s</string>
+    <string name="media_convert_no_audio">This file has no audio track.</string>
+    <string name="media_convert_not_opus">This file does not contain an Opus audio track.</string>
+    <string name="media_convert_unsupported">Cannot extract directly to M4A; please convert to MP3.</string>
+    <string name="media_convert_failed">Audio conversion failed.</string>
+    <string name="media_convert_lossy_note">Note: converting from M4A/Opus to MP3 improves compatibility but does not raise source quality.</string>
+    <string name="media_xhs_watermark_note">Original stream without platform download watermark.</string>
 </resources>

@@ -31,6 +31,8 @@ object YueMediaSnifferSheet {
     interface Callbacks {
         fun onPlay(item: MediaSnifferRegistry.MediaItem)
         fun onDownload(item: MediaSnifferRegistry.MediaItem)
+        fun onDownloadAudioOnly(item: MediaSnifferRegistry.MediaItem) {}
+        fun onDownloadMp3(item: MediaSnifferRegistry.MediaItem) {}
         fun onCopy(item: MediaSnifferRegistry.MediaItem)
         fun onOpenExternal(item: MediaSnifferRegistry.MediaItem)
         fun onClearAll()
@@ -167,7 +169,11 @@ object YueMediaSnifferSheet {
             out.getOrPut(key) { mutableListOf() }.add(it)
         }
         return out.values.map { g ->
-            g.sortedWith(compareByDescending<MediaSnifferRegistry.MediaItem> { height(it) }.thenByDescending { size(it) })
+            g.sortedWith(
+                compareByDescending<MediaSnifferRegistry.MediaItem> { if (it.priority >= 95) it.priority else 0 }
+                    .thenByDescending { height(it) }
+                    .thenByDescending { size(it) }
+            )
                 // The same file under two links (extra query string) is one choice, not two.
                 .distinctBy { v -> size(v).let { if (it > 0) "${height(v)}:$it" else v.url } }
         }
@@ -190,10 +196,11 @@ object YueMediaSnifferSheet {
         return if (t >= 3600) String.format("%d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60) else String.format("%d:%02d", t / 60, t % 60)
     }
 
-    /** "1080p • 3:21 • 45.2 MB" from whatever is known so far. */
+    /** "1080p • 3:21 • 45.2 MB" or "OPUS • 160 kbps • 3:21 • 4.2 MB" from whatever is known so far. */
     private fun detailLine(item: MediaSnifferRegistry.MediaItem): String {
         val parts = mutableListOf(item.badge)
         height(item).takeIf { it > 0 }?.let { parts += "${it}p" }
+        item.bitrateKbps.takeIf { it > 0 }?.let { parts += "$it kbps" }
         durationSec(item).takeIf { it >= 1.0 }?.let { parts += formatDuration(it) }
         size(item).takeIf { it > 0 }?.let { parts += vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
         parts += YueNative.nativeExtractHost(item.url)
@@ -206,7 +213,12 @@ object YueMediaSnifferSheet {
         if (title.isEmpty()) return item.filename
         // A stream (HLS/DASH) is saved as one MP4/M4A file, not as its playlist.
         val ext = item.filename.substringAfterLast('.', "").lowercase().takeIf { it.length in 2..5 && it != "m3u8" && it != "mpd" }
-            ?: if (item.category == 2) "m4a" else "mp4"
+            ?: when {
+                item.category == 2 && item.badge == "OPUS" -> "opus"
+                item.category == 2 && item.badge == "MP3" -> "mp3"
+                item.category == 2 -> "m4a"
+                else -> "mp4"
+            }
         return vn.tp.yue.downloads.DownloadCoordinator.sanitizeFileName("${title.take(90)}.$ext")
     }
 
@@ -350,21 +362,41 @@ object YueMediaSnifferSheet {
         val dlBtn = smallBtn(YueIcons.DOWNLOAD, act.getString(R.string.media_download), true) {
             download(item)
         }
-        if (group.size > 1) {
+        val hasExtraAudioOpts = item.isHls || item.audioUrl.isNotEmpty() || item.category == 1 ||
+            (item.category == 2 && item.badge != "MP3")
+        if (group.size > 1 || hasExtraAudioOpts) {
             dlBtn.setOnLongClickListener {
+                val menuItems = mutableListOf<YueDialogs.MenuItem>()
+                for (v in group) {
+                    val h = height(v)
+                    val label = listOfNotNull(
+                        if (h > 0) "${h}p" else v.badge,
+                        v.bitrateKbps.takeIf { it > 0 }?.let { "$it kbps" },
+                        size(v).takeIf { it > 0 }?.let { vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
+                    ).joinToString(" \u2022 ")
+                    menuItems += YueDialogs.MenuItem(label, YueIcons.DOWNLOAD) {
+                        dialog?.dismiss()
+                        download(v)
+                    }
+                }
+                if (item.isHls || item.audioUrl.isNotEmpty()) {
+                    menuItems += YueDialogs.MenuItem(act.getString(R.string.media_audio_only_m4a), YueIcons.AUDIO) {
+                        dialog?.dismiss()
+                        callbacks.onDownloadAudioOnly(prepared(item))
+                    }
+                }
+                if (item.isHls || item.audioUrl.isNotEmpty() || item.category == 1 || (item.category == 2 && item.badge != "MP3")) {
+                    menuItems += YueDialogs.MenuItem(act.getString(R.string.media_download_mp3), YueIcons.AUDIO) {
+                        dialog?.dismiss()
+                        callbacks.onDownloadMp3(prepared(item))
+                    }
+                }
                 YueDialogs.showActionMenu(
                     ctx = act,
-                    title = act.getString(R.string.media_pick_quality),
-                    iconPath = YueIcons.VIDEO,
+                    title = if (group.size > 1) act.getString(R.string.media_pick_quality) else act.getString(R.string.media_download_options),
+                    iconPath = if (item.category == 2) YueIcons.AUDIO else YueIcons.VIDEO,
                     palette = palette,
-                    items = group.map { v ->
-                        val h = height(v)
-                        val label = listOfNotNull(
-                            if (h > 0) "${h}p" else v.badge,
-                            size(v).takeIf { it > 0 }?.let { vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
-                        ).joinToString(" \u2022 ")
-                        YueDialogs.MenuItem(label, YueIcons.DOWNLOAD) { download(v) }
-                    }
+                    items = menuItems
                 )
                 true
             }

@@ -3766,13 +3766,13 @@ open class YueBrowserActivity : Activity() {
             } catch (_: RuntimeException) {
             }
         }
-        wv.setDownloadListener { url, _, contentDisposition, mimeType, contentLength ->
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             val rawName = DownloadCoordinator.resolveSmartFileName(url, contentDisposition, mimeType ?: "", "")
             if (UserscriptAssetStore.isUserscriptUrlCandidate(url, rawName, mimeType ?: "")) {
                 promptInstallUserscriptInBrowser(url)
                 return@setDownloadListener
             }
-            promptOrStartDownload(tab, wv, url, rawName, mimeType ?: "", contentLength)
+            promptOrStartDownload(tab, wv, url, rawName, mimeType ?: "", contentLength, userAgent.orEmpty())
         }
     }
 
@@ -3904,11 +3904,13 @@ open class YueBrowserActivity : Activity() {
                 tab.webView?.let { probeTabThemeColor(tab, it, url) }
                 bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
                 vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, url, mediaSnifferRegistry)
+                vn.tp.yue.media.XhsExtractor.probeWebView(tab.id, tab.webView, url, mediaSnifferRegistry)
             }
         }, 280L)
         tab.webView?.postDelayed({
             if (!isFinishing && !isDestroyed && tab.url == url) {
                 bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
+                vn.tp.yue.media.XhsExtractor.probeWebView(tab.id, tab.webView, url, mediaSnifferRegistry)
             }
         }, 1200L)
     }
@@ -3916,6 +3918,7 @@ open class YueBrowserActivity : Activity() {
     protected open fun onPageNavigationFinished(tab: TabManager.BrowserTab, wv: WebView, url: String) {
         bgMediaController.injectFallbackIfNeeded(wv)
         vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, url, mediaSnifferRegistry)
+        vn.tp.yue.media.XhsExtractor.probeWebView(tab.id, wv, url, mediaSnifferRegistry)
         if (!isInPictureInPictureMode) {
             bgMediaController.sendControl(wv, "FS_PIP", "{active:false,resume:false}")
         }
@@ -4832,6 +4835,7 @@ open class YueBrowserActivity : Activity() {
         val tab = tabManager.activeTab() ?: return
         bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
         vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, tab.url, mediaSnifferRegistry)
+        vn.tp.yue.media.XhsExtractor.probeWebView(tab.id, tab.webView, tab.url, mediaSnifferRegistry)
         YueMediaSnifferSheet.show(
             this,
             palette,
@@ -4854,7 +4858,46 @@ open class YueBrowserActivity : Activity() {
                     } else if (item.isHls) {
                         promptAndStartHlsDownload(item.url, item.filename, item.pageUrl, item.thumbUrl)
                     } else {
-                        DownloadCoordinator.startDirectDownload(this@YueBrowserActivity, item.url, item.filename, item.pageUrl, "*/*", isIncognito, item.thumbUrl)
+                        val tabUa = runCatching { tab.webView?.settings?.userAgentString.orEmpty() }.getOrDefault("")
+                        DownloadCoordinator.startDirectDownload(this@YueBrowserActivity, item.url, item.filename, item.pageUrl, item.contentType.ifBlank { "*/*" }, isIncognito, item.thumbUrl, tabUa)
+                    }
+                }
+                override fun onDownloadAudioOnly(item: MediaSnifferRegistry.MediaItem) {
+                    val m4aName = vn.tp.yue.media.MediaAudioTool.replaceExtension(item.filename, "m4a")
+                    when {
+                        item.audioUrl.isNotEmpty() -> {
+                            val tabUa = runCatching { tab.webView?.settings?.userAgentString.orEmpty() }.getOrDefault("")
+                            DownloadCoordinator.startDirectDownload(
+                                this@YueBrowserActivity, item.audioUrl, m4aName, item.pageUrl, "audio/mp4", isIncognito, item.thumbUrl, tabUa
+                            )
+                        }
+                        item.isHls -> {
+                            DownloadCoordinator.startHlsDownload(
+                                this@YueBrowserActivity, item.url, m4aName, item.pageUrl, isIncognito, audioOnly = true, thumbUrl = item.thumbUrl
+                            )
+                        }
+                    }
+                }
+                override fun onDownloadMp3(item: MediaSnifferRegistry.MediaItem) {
+                    val tabUa = runCatching { tab.webView?.settings?.userAgentString.orEmpty() }.getOrDefault("")
+                    when {
+                        item.audioUrl.isNotEmpty() -> {
+                            val m4aName = vn.tp.yue.media.MediaAudioTool.replaceExtension(item.filename, "m4a")
+                            DownloadCoordinator.startDirectDownload(
+                                this@YueBrowserActivity, item.audioUrl, m4aName, item.pageUrl, "audio/mp4", isIncognito, item.thumbUrl, tabUa, convertToMp3 = true
+                            )
+                        }
+                        item.isHls -> {
+                            val m4aName = vn.tp.yue.media.MediaAudioTool.replaceExtension(item.filename, "m4a")
+                            DownloadCoordinator.startHlsDownload(
+                                this@YueBrowserActivity, item.url, m4aName, item.pageUrl, isIncognito, audioOnly = true, thumbUrl = item.thumbUrl, convertToMp3 = true
+                            )
+                        }
+                        else -> {
+                            DownloadCoordinator.startDirectDownload(
+                                this@YueBrowserActivity, item.url, item.filename, item.pageUrl, item.contentType.ifBlank { "*/*" }, isIncognito, item.thumbUrl, tabUa, convertToMp3 = true
+                            )
+                        }
                     }
                 }
                 override fun onCopy(item: MediaSnifferRegistry.MediaItem) = copyToClipboard(item.url)
@@ -4889,10 +4932,12 @@ open class YueBrowserActivity : Activity() {
         url: String,
         initialName: String,
         mimeType: String,
-        contentLength: Long
+        contentLength: Long,
+        userAgent: String = ""
     ) {
         ensureNotificationPermissionForMedia()
         val isHls = url.lowercase().contains(".m3u8")
+        val effUa = userAgent.ifBlank { runCatching { wv?.settings?.userAgentString.orEmpty() }.getOrDefault("") }
         val executeDownload: (String) -> Unit = { chosenName ->
             val safeName = DownloadCoordinator.sanitizeFileName(chosenName.ifBlank { initialName })
             when {
@@ -4906,7 +4951,7 @@ open class YueBrowserActivity : Activity() {
                     promptAndStartHlsDownload(url, safeName, tab.url)
                 }
                 else -> {
-                    DownloadCoordinator.startDirectDownload(this, url, safeName, tab.url, mimeType.ifBlank { "*/*" }, isIncognito)
+                    DownloadCoordinator.startDirectDownload(this, url, safeName, tab.url, mimeType.ifBlank { "*/*" }, isIncognito, userAgent = effUa)
                 }
             }
         }
@@ -4947,9 +4992,11 @@ open class YueBrowserActivity : Activity() {
         metaCard.addView(infoTv)
         body.addView(metaCard)
 
-        if (contentLength <= 0L && (url.startsWith("http://") || url.startsWith("https://")) && !isHls) {
+        if (contentLength <= 0L && (url.startsWith("http://") || url.startsWith("https://")) && !isHls &&
+            !vn.tp.yue.downloads.DownloadHeaders.isSensitiveOrSignedUrl(url)
+        ) {
             activityScope.launch(Dispatchers.IO) {
-                val probe = DownloadCoordinator.probeRemoteMetaQuick(this@YueBrowserActivity, url, tab.url, isIncognito)
+                val probe = DownloadCoordinator.probeRemoteMetaQuick(this@YueBrowserActivity, url, tab.url, isIncognito, effUa)
                 if (probe != null) {
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
