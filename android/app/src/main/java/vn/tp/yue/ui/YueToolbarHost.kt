@@ -118,8 +118,8 @@ class YueToolbarHost(
                     baseColor = palette.toolbarBg,
                     isDark = palette.isDark,
                     alpha = skin?.toolbarAlpha ?: 204,
-                    cornerRadiusDp = 16f,
-                    blurRadius = 24,
+                    cornerRadiusDp = 0f,
+                    blurRadius = skin?.blurRadius?.takeIf { it > 0 } ?: 36,
                     style = HonorLiquidGlassCompat.GlassStyle.LIQUID
                 )
             } else {
@@ -318,14 +318,15 @@ class YueToolbarHost(
                         isDark = palette.isDark,
                         alpha = skin.toolbarAlpha,
                         cornerRadiusDp = 26f,
-                        blurRadius = 6,
+                        blurRadius = skin.blurRadius.takeIf { it > 0 } ?: 36,
                         style = HonorLiquidGlassCompat.GlassStyle.LIQUID
                     )
+                    elevation = YueTheme.dpF(ctx, 4f)
                 } else {
                     val pillFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 235 else 242)
                     background = YueTheme.rounded(pillFill, 26f, ctx, palette.divider, 0.85f)
+                    elevation = YueTheme.dpF(ctx, 10f)
                 }
-                elevation = YueTheme.dpF(ctx, 10f)
             }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, YueTheme.dp(ctx, heightDp)).apply {
                 if (floating) {
@@ -651,10 +652,14 @@ class YueToolbarHost(
         val track = progressTrack ?: return
         val fill = progressFill ?: return
         if (isLoading && progress in 1..99) {
-            track.visibility = View.VISIBLE
+            if (track.visibility != View.VISIBLE) track.visibility = View.VISIBLE
             track.post {
                 val w = (track.width * (progress / 100f)).toInt().coerceAtLeast(1)
-                fill.layoutParams = FrameLayout.LayoutParams(w, FrameLayout.LayoutParams.MATCH_PARENT)
+                val flp = fill.layoutParams
+                if (flp.width != w) {
+                    flp.width = w
+                    fill.layoutParams = flp
+                }
             }
         } else {
             track.visibility = if (preset == BrowserLayoutPreset.TICH_PHONG_ZEN) View.GONE else View.INVISIBLE

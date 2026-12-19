@@ -67,6 +67,7 @@ class YueThemeStoreActivity : Activity() {
     private var searchQuery: String = ""
     private var filterCat: String = "all"
     private var isFetching: Boolean = false
+    private var isInstalling: Boolean = false
     private var fetchJob: Job? = null
     private var lastScreenWidthDp: Int = 0
 
@@ -94,7 +95,29 @@ class YueThemeStoreActivity : Activity() {
 
         rootCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(palette.bg)
+            val skin = YueThemeEngine.activeSkin(this@YueThemeStoreActivity)
+            val wpBg = YueThemeEngine.createThemeWallpaperDrawable(
+                this@YueThemeStoreActivity,
+                palette,
+                skin,
+                veilColor = palette.bg,
+                veilAlpha = if (palette.isDark) 110 else 124
+            )
+            if (wpBg != null) {
+                background = wpBg
+            } else {
+                val pat = skin?.pattern.orEmpty()
+                if (pat.isNotEmpty()) {
+                    background = YueThemePatternDrawable(
+                        this@YueThemeStoreActivity,
+                        palette,
+                        pat,
+                        ((skin?.patternAlpha ?: 36) * 0.45f).toInt().coerceIn(8, 22)
+                    )
+                } else {
+                    setBackgroundColor(palette.bg)
+                }
+            }
         }
         WindowInsetsControllerCompat.applySystemInsets(rootCol, applyTop = true, applyBottom = true)
 
@@ -258,6 +281,10 @@ class YueThemeStoreActivity : Activity() {
         if (requestCode == REQ_PICK_YTH && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             importYthUri(uri)
+        } else if (requestCode == REQ_DETAIL && resultCode == RESULT_OK) {
+            // Refresh Store UI & propagate RESULT_OK back to Settings/Browser when a theme is applied or updated from Detail.
+            setResult(RESULT_OK)
+            recreate()
         }
     }
 
@@ -287,7 +314,7 @@ class YueThemeStoreActivity : Activity() {
         renderAll()
         fetchJob = activityScope.launch {
             val cacheFile = File(filesDir, "themes_catalog_cache.json")
-            if (!forceRefresh && cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() < 6 * 3600 * 1000L) {
+            if (!forceRefresh && cacheFile.exists() && System.currentTimeMillis() - cacheFile.lastModified() < 30 * 60 * 1000L) {
                 val cached = withContext(Dispatchers.IO) { parseCatalog(cacheFile.readText(Charsets.UTF_8)) }
                 if (cached.isNotEmpty()) {
                     remoteThemes = cached
@@ -367,9 +394,10 @@ class YueThemeStoreActivity : Activity() {
         }
 
         // 1. Active Theme Hero Card with live swatch preview
-        val activeBg = activeSkin?.palette?.bg ?: palette.bg
-        val activeToolbar = activeSkin?.palette?.toolbarBg ?: palette.toolbarBg
-        val activeAccent = activeSkin?.palette?.accent ?: palette.accent
+        val useLivePalette = activeSkin == null || activeSkin.useBaseUiColors
+        val activeBg = if (useLivePalette) palette.bg else activeSkin!!.palette.bg
+        val activeToolbar = if (useLivePalette) palette.toolbarBg else activeSkin!!.palette.toolbarBg
+        val activeAccent = if (useLivePalette) palette.accent else activeSkin!!.palette.accent
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1178,6 +1206,7 @@ class YueThemeStoreActivity : Activity() {
     }
 
     private fun installAndApplyRemote(t: RemoteTheme, forceDownload: Boolean = false) {
+        if (isInstalling) return
         if (!forceDownload && YueThemeEngine.isInstalled(this, t.id)) {
             YueThemeEngine.setActiveThemeId(this, t.id)
             setResult(RESULT_OK)
@@ -1185,14 +1214,22 @@ class YueThemeStoreActivity : Activity() {
             recreate()
             return
         }
+        isInstalling = true
         activityScope.launch {
             val res = withContext(Dispatchers.IO) {
                 var installed: Result<YueThemeEngine.ThemeSkin>? = null
                 if (t.downloadUrl.startsWith("https://")) {
+                    val urlWithVer = if (t.version.isNotEmpty() && !t.downloadUrl.contains("?")) {
+                        "${t.downloadUrl}?v=${Uri.encode(t.version)}"
+                    } else t.downloadUrl
                     installed = runCatching {
-                        val conn = (URL(t.downloadUrl).openConnection() as HttpURLConnection).apply {
+                        val conn = (URL(urlWithVer).openConnection() as HttpURLConnection).apply {
                             connectTimeout = 10000
                             readTimeout = 15000
+                            useCaches = false
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "YueBrowser")
+                            setRequestProperty("Cache-Control", "no-cache")
                         }
                         try {
                             if (conn.responseCode in 200..299) {
@@ -1205,8 +1242,13 @@ class YueThemeStoreActivity : Activity() {
                         }
                     }.getOrNull()
                 }
-                installed ?: YueThemeEngine.installFromJsonText(this@YueThemeStoreActivity, t.payloadJson, t.id)
+                installed ?: if (t.payloadJson.isNotBlank()) {
+                    YueThemeEngine.installFromJsonText(this@YueThemeStoreActivity, t.payloadJson, t.id)
+                } else {
+                    Result.failure(IllegalStateException("Theme download failed"))
+                }
             }
+            isInstalling = false
             res.onSuccess { skin ->
                 YueThemeEngine.setActiveThemeId(this@YueThemeStoreActivity, skin.id)
                 setResult(RESULT_OK)

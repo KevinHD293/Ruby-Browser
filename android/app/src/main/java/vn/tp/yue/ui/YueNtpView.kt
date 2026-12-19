@@ -63,6 +63,8 @@ class YueNtpView(
     private var cachedWpPath: String = ""
     private var cachedWpModified: Long = 0L
     private var cachedWpBitmap: android.graphics.Bitmap? = null
+    private var cachedWpIsLight: Boolean = false
+    private var appliedAutoScrim: Boolean = false
 
     init {
         addView(wallpaperIv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -97,7 +99,8 @@ class YueNtpView(
             setBackgroundColor(palette.bg)
         }
         loadWallpaperIfConfigured()
-        val hasWallpaper = wallpaperIv.visibility == View.VISIBLE && (usingCustomWp || (skin?.scrimAlpha ?: 0) > 0)
+        val hasWallpaper = wallpaperIv.visibility == View.VISIBLE &&
+            (usingCustomWp || (skin?.scrimAlpha ?: 0) > 0 || appliedAutoScrim)
         val wpPrimary = if (hasWallpaper) 0xFFF8FAFC.toInt() else palette.textPrimary
         val wpSecondary = if (hasWallpaper) 0xFFDDE5EE.toInt() else palette.textSecondary
 
@@ -360,6 +363,7 @@ class YueNtpView(
     }
 
     private fun loadWallpaperIfConfigured() {
+        appliedAutoScrim = false
         if (incognito) {
             wallpaperIv.visibility = View.GONE
             scrimView.visibility = View.GONE
@@ -367,6 +371,36 @@ class YueNtpView(
         }
         val customPath = YuePrefsClient.getString(context, YuePrefsClient.KEY_NTP_WALLPAPER, "")
         val skin = if (customPath.isEmpty()) YueThemeEngine.activeSkin(context) else null
+        if (customPath.isEmpty() && skin != null) {
+            val wpInfo = YueThemeEngine.loadThemeWallpaper(context, skin, wantWide = false)
+            if (wpInfo != null) {
+                val isLightWp = wpInfo.second
+                val sa = skin.scrimAlpha
+                val veilColor = when {
+                    sa > 0 -> 0xFF000000.toInt()
+                    palette.isDark && isLightWp -> palette.bg
+                    !palette.isDark && !isLightWp -> palette.bg
+                    else -> palette.bg
+                }
+                val veilAlpha = when {
+                    sa > 0 -> sa
+                    palette.isDark && isLightWp -> 186
+                    !palette.isDark && !isLightWp -> 150
+                    else -> 0
+                }
+                if (palette.isDark && isLightWp && sa == 0) appliedAutoScrim = true
+                val drawable = YueThemeEngine.createThemeWallpaperDrawable(
+                    context, palette, skin, veilColor = veilColor, veilAlpha = veilAlpha
+                )
+                if (drawable != null) {
+                    wallpaperIv.scaleType = ImageView.ScaleType.FIT_XY
+                    wallpaperIv.setImageDrawable(drawable)
+                    wallpaperIv.visibility = View.VISIBLE
+                    scrimView.visibility = View.GONE
+                    return
+                }
+            }
+        }
         val path = if (customPath.isNotEmpty()) customPath else skin?.ntpImagePath.orEmpty()
         val file = if (path.isNotEmpty()) File(path) else null
         if (file != null && file.isFile) {
@@ -378,32 +412,45 @@ class YueNtpView(
                 cachedWpPath = path
                 cachedWpModified = mtime
                 cachedWpBitmap = decoded
+                cachedWpIsLight = decoded?.let { isBitmapLight(it) } ?: false
                 decoded
             }
             if (bmp != null) {
+                wallpaperIv.scaleType = ImageView.ScaleType.CENTER_CROP
                 wallpaperIv.setImageBitmap(bmp)
                 wallpaperIv.visibility = View.VISIBLE
-                if (customPath.isNotEmpty()) {
-                    scrimView.setBackgroundColor(0x55000000)
-                    scrimView.visibility = View.VISIBLE
-                } else {
-                    val sa = skin?.scrimAlpha ?: 0
-                    if (sa > 0) {
-                        scrimView.setBackgroundColor(YueTheme.withAlpha(0xFF000000.toInt(), sa))
-                        scrimView.visibility = View.VISIBLE
-                    } else {
-                        scrimView.visibility = View.GONE
-                    }
-                }
+                scrimView.setBackgroundColor(0x55000000)
+                scrimView.visibility = View.VISIBLE
                 return
             }
         }
         cachedWpPath = ""
         cachedWpModified = 0L
         cachedWpBitmap = null
+        cachedWpIsLight = false
         wallpaperIv.setImageDrawable(null)
         wallpaperIv.visibility = View.GONE
         scrimView.visibility = View.GONE
+    }
+
+    private fun isBitmapLight(bmp: android.graphics.Bitmap): Boolean {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return false
+        var sum = 0.0
+        var count = 0
+        val steps = 8
+        for (iy in 0 until steps) {
+            val y = ((iy + 0.5f) * h / steps).toInt().coerceIn(0, h - 1)
+            for (ix in 0 until steps) {
+                val x = ((ix + 0.5f) * w / steps).toInt().coerceIn(0, w - 1)
+                val px = bmp.getPixel(x, y)
+                val lum = (0.2126 * Color.red(px) + 0.7152 * Color.green(px) + 0.0722 * Color.blue(px)) / 255.0
+                sum += lum
+                count++
+            }
+        }
+        return count > 0 && (sum / count) >= 0.55
     }
 
     private fun decodeDownsampledWallpaper(path: String): android.graphics.Bitmap? = runCatching {

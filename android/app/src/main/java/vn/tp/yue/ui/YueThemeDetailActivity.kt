@@ -27,6 +27,7 @@ import java.net.URL
 class YueThemeDetailActivity : Activity() {
 
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var isInstalling = false
     private lateinit var palette: YueTheme.Palette
 
     override fun attachBaseContext(newBase: Context) {
@@ -53,7 +54,15 @@ class YueThemeDetailActivity : Activity() {
 
         val rootCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(palette.bg)
+            val skin = YueThemeEngine.activeSkin(this@YueThemeDetailActivity)
+            val wpBg = YueThemeEngine.createThemeWallpaperDrawable(
+                this@YueThemeDetailActivity,
+                palette,
+                skin,
+                veilColor = palette.bg,
+                veilAlpha = if (palette.isDark) 110 else 124
+            )
+            if (wpBg != null) background = wpBg else setBackgroundColor(palette.bg)
         }
         WindowInsetsControllerCompat.applySystemInsets(rootCol, applyTop = true, applyBottom = true)
 
@@ -203,6 +212,7 @@ class YueThemeDetailActivity : Activity() {
         payloadJson: String,
         forceDownload: Boolean = false
     ) {
+        if (isInstalling) return
         if (!forceDownload && YueThemeEngine.isInstalled(this, id)) {
             YueThemeEngine.setActiveThemeId(this, id)
             setResult(RESULT_OK)
@@ -210,14 +220,23 @@ class YueThemeDetailActivity : Activity() {
             finish()
             return
         }
+        isInstalling = true
         activityScope.launch {
             val res = withContext(Dispatchers.IO) {
                 var installed: Result<YueThemeEngine.ThemeSkin>? = null
                 if (downloadUrl.startsWith("https://")) {
+                    val ver = intent.getStringExtra(EXTRA_VERSION).orEmpty()
+                    val urlWithVer = if (ver.isNotEmpty() && !downloadUrl.contains("?")) {
+                        "$downloadUrl?v=${android.net.Uri.encode(ver)}"
+                    } else downloadUrl
                     installed = runCatching {
-                        val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                        val conn = (URL(urlWithVer).openConnection() as HttpURLConnection).apply {
                             connectTimeout = 10000
                             readTimeout = 15000
+                            useCaches = false
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "YueBrowser")
+                            setRequestProperty("Cache-Control", "no-cache")
                         }
                         try {
                             if (conn.responseCode in 200..299) {
@@ -230,8 +249,13 @@ class YueThemeDetailActivity : Activity() {
                         }
                     }.getOrNull()
                 }
-                installed ?: YueThemeEngine.installFromJsonText(this@YueThemeDetailActivity, payloadJson, id)
+                installed ?: if (payloadJson.isNotBlank()) {
+                    YueThemeEngine.installFromJsonText(this@YueThemeDetailActivity, payloadJson, id)
+                } else {
+                    Result.failure(IllegalStateException("Theme download failed"))
+                }
             }
+            isInstalling = false
             res.onSuccess { skin ->
                 YueThemeEngine.setActiveThemeId(this@YueThemeDetailActivity, skin.id)
                 setResult(RESULT_OK)

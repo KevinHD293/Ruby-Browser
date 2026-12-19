@@ -256,16 +256,30 @@ class YueSettingsActivity : Activity() {
         if (isGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { setTranslucent(true) }
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, 36)
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, skin?.blurRadius?.takeIf { it > 0 } ?: 36)
         } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                runCatching { setTranslucent(false) }
+            }
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(canvasBg))
             HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, false, 0)
         }
 
         val pat = if (!isGlass) skin?.pattern.orEmpty() else ""
+        val wpBg = if (!isGlass) {
+            YueThemeEngine.createThemeWallpaperDrawable(
+                this@YueSettingsActivity,
+                palette,
+                skin,
+                veilColor = canvasBg,
+                veilAlpha = if (palette.isDark) 96 else 108
+            )
+        } else null
         rootView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             when {
                 isGlass -> setBackgroundColor(YueTheme.withAlpha(canvasBg, if (palette.isDark) 128 else 140))
+                wpBg != null -> background = wpBg
                 pat.isNotEmpty() -> background = YueThemePatternDrawable(
                     this@YueSettingsActivity,
                     palette,
@@ -909,8 +923,9 @@ class YueSettingsActivity : Activity() {
             tIdx += tabCols
         }
 
-        if (activeSkin == null) {
-            // 3. Cổ Phong Accent Palette Visual Swatch Bar (YueUI default theme only)
+        val allowBaseUiPickers = activeSkin == null || activeSkin.useBaseUiColors
+        if (allowBaseUiPickers) {
+            // 3. Cổ Phong Accent Palette Visual Swatch Bar (YueUI default & base-UI glass themes)
             addSectionHeader(getString(R.string.accent_color))
             val curAccent = YuePrefsClient.getInt(this, YuePrefsClient.KEY_ACCENT_PALETTE, YueTheme.ACCENT_TP_TEAL)
             val accents = listOf(
@@ -988,7 +1003,7 @@ class YueSettingsActivity : Activity() {
             Triple(YueTheme.MODE_TP_INK, 0xFF142236.toInt(), getString(R.string.theme_tp_ink))
         )
         val themeCard = startCardGroup()
-        if (activeSkin == null) {
+        if (allowBaseUiPickers) {
             for ((mode, previewColor, label) in themes) {
                 appendToCard(themeCard, buildColorRadioRow(previewColor, label, mode == curTheme) {
                     YuePrefsClient.putInt(this, YuePrefsClient.KEY_THEME_MODE, mode)
@@ -2357,7 +2372,9 @@ class YueSettingsActivity : Activity() {
     }
 
     internal fun startCardGroup(): LinearLayout {
-        val isGlass = YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
+        val skin = YueThemeEngine.activeSkin(this)
+        val isGlass = skin?.honorLiquidGlass == true
+        val hasWp = !isGlass && skin?.ntpImagePath?.isNotEmpty() == true
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             if (isGlass) {
@@ -2366,6 +2383,9 @@ class YueSettingsActivity : Activity() {
                 if (Build.VERSION.SDK_INT >= 23) {
                     foreground = HonorLiquidGlassCompat.rimDrawable(this@YueSettingsActivity, 20f)
                 }
+            } else if (hasWp) {
+                val fill = YueTheme.withAlpha(YueTheme.settingsCard(palette), if (palette.isDark) 216 else 224)
+                background = YueTheme.rounded(fill, 20f, this@YueSettingsActivity, palette.divider, 0.6f)
             } else {
                 background = YueTheme.rounded(YueTheme.settingsCard(palette), 20f, this@YueSettingsActivity)
             }

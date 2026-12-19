@@ -1,5 +1,25 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.1.8`
+
+Tối ưu toàn diện **Hệ thống Theme `.yth` & Kính mờ (`Frosted Glass`)**: nâng cấp bộ artwork mới sắc nét cho cả **điện thoại (`1080×2400`) lẫn máy gập / máy tính bảng (`1920×1200`)**, đồng bộ nền ảnh xuyên suốt mọi màn hình, hết giật khi vào trang web và sửa lỗi cập nhật theme từ trang Chi tiết — vẫn gọn **`6.68 MB`** (trần `7.00 MB`).
+
+- **Đồng bộ Theme & Artwork trên toàn bộ giao diện:**
+  - Nạp đúng ảnh nền `.yth` (hỗ trợ cả `"backgroundImage"` lẫn `"wallpaper"` và chuẩn hóa cả 9 gói `.yth` về chung `theme.json` + `ntp_bg.webp` + `ntp_bg_wide.webp`).
+  - Dùng chung 1 bitmap cache duy nhất trong `YueThemeEngine` để hiển thị đồng bộ ảnh nền artwork kèm lớp phủ veil dịu trên **Trang chủ, Cài đặt** (card bán trong suốt), **Menu / Bottom Sheet**, **A Yue AI**, **Kho giao diện**, **Chi tiết theme** và **Trình chuyển Tab** (giữ nguyên nền tối riêng của Ẩn danh).
+  - Bổ sung **9 ảnh nền ngang `1920×1200 WebP`** kèm `anchor` (`bottom` / `center`): điện thoại dọc giữ nguyên ảnh dọc `1080×2400`, còn **máy gập mở ra (~1:1)** & **tablet ngang (16:10)** tự động chuyển sang ảnh ngang sắc nét không bị cắt artwork.
+- **Nâng cấp bộ 9 Theme Cổ Phong & Kính mờ:**
+  - Vẽ lại 4 artwork `1080×2400` + `1920×1200` chi tiết cho **Xanh Cổ Phong** (trúc ngọc & tường vân), **Thủy Mặc Sơn Thủy** (núi mây *shanshui* trên giấy tuyên chỉ), **Cung Đình Hoàng Kim** (mây chỉ vàng trên nền huyền đêm) và **Tết Nguyên Đán** (hoa mai vàng nơ đỏ trên lụa xuân).
+  - Đồng nhất tone tối sang cho **Đỏ Trầm** (`isDark: true`), bổ sung chất liệu **Kính mờ nhuộm màu** cho **Tím Mộng Mơ** (`isDark: true`) và **Tịch Phong Dark**.
+- **Sửa lỗi & Tối ưu mượt cho Kính mờ (`Frosted Glass`):**
+  - Hết giật lúc mới vào trang web: bỏ cache trễ `200ms` ở `isWebBehind()`, chặn trực tiếp `drawBackdrop()` khi có `WebView`, cho `LiquidSync` bỏ qua view ẩn/`WebView` và dọn listener khi `clearGlass()`.
+  - Thanh công cụ dính mép bỏ bo góc `16dp` gây hở khe ở 4 góc màn hình; thanh nổi `TICH_PHONG_ZEN` giảm bóng đổ cho mặt kính trong hơn; tinh chỉnh khúc xạ AGSL & tán sắc RGB nhẹ mắt hơn; đọc đúng `toolbarAlpha` / `blurRadius` từ `.yth`.
+  - Tự phủ scrim dịu khi dùng theme `useBaseUiColors` (như `Frosted Glass`) với ảnh nền sáng ở chế độ Tối; mở lại bộ chọn Sáng/Tối & Màu nhấn trong Cài đặt; gọi `setTranslucent(false)` & khôi phục màu nền cửa sổ khi rời theme kính; tắt chụp tĩnh chồng trên `WebView` ở dialog/sheet.
+- **Sửa lỗi cập nhật theme từ Kho giao diện:**
+  - Xử lý `REQ_DETAIL` trong `YueThemeStoreActivity.onActivityResult()` để cập nhật giao diện Kho ngay khi quay lại từ trang Chi tiết và truyền `RESULT_OK` về Cài đặt/Trình duyệt; thêm `?v=<version>`, `useCaches = false`, chống bấm đúp và hạ cache catalog từ `6 tiếng` xuống `30 phút`.
+
+---
+
 ## `v1.1.7`
 
 Nâng cấp lớn cho **Trình tải xuống & Bóc tách Media**: tải trực tiếp **YouTube M4A / Ogg Opus gốc / MP3 (192 kbps)**, tách tiếng video trên máy, tải **Xiaohongshu / RedNote không logo**, và sửa triệt để lỗi bị chặn `403` / báo sai hết hạn link trên các trang trung gian tải video — vẫn gọn **`6.68 MB`** (trần `7.00 MB`).
