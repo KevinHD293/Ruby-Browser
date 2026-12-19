@@ -28,7 +28,9 @@ class MediaSnifferRegistry {
         val durationSec: Double = 0.0,
         val contentType: String = "",
         /** Separate audio track to merge in (DASH pages such as Bilibili); blank for whole files. */
-        val audioUrl: String = ""
+        val audioUrl: String = "",
+        /** Audio bitrate in kbps when known from an extractor (e.g. YouTube adaptiveFormats). */
+        val bitrateKbps: Int = 0
     )
 
     /** Cover and title of the page itself, the fallback for links that came without their own. */
@@ -128,6 +130,70 @@ class MediaSnifferRegistry {
                 pageUrl = pageUrl, isHls = false, title = title, width = width, height = height,
                 durationSec = durationSec, contentType = "video/mp4", audioUrl = audioUrl
             )
+            while (map.size > MAX_PER_TAB) {
+                val oldestKey = map.entries.firstOrNull()?.key ?: break
+                map.remove(oldestKey)
+            }
+        }
+        onChangedListener?.invoke(tabId)
+        return true
+    }
+
+    /**
+     * Standalone audio stream reported directly by a page extractor (e.g. YouTube M4A/Opus).
+     * Keeps the exact container badge, extension, and bitrate without relying on URL heuristics.
+     */
+    fun recordAudio(
+        tabId: Int,
+        pageUrl: String,
+        url: String,
+        badge: String,
+        ext: String,
+        contentType: String,
+        title: String,
+        thumbUrl: String = "",
+        durationSec: Double = 0.0,
+        bitrateKbps: Int = 0,
+        priority: Int = 92
+    ): Boolean {
+        if (SniffRules.shouldIgnore(pageUrl, url, durationSec)) return false
+        val map = byTab.computeIfAbsent(tabId) { LinkedHashMap() }
+        synchronized(map) {
+            if (map.containsKey(url)) return false
+            val base = vn.tp.yue.downloads.DownloadCoordinator.sanitizeFileName(
+                title.ifBlank { "audio_${badge.lowercase()}" }.take(90)
+            )
+            map[url] = MediaItem(
+                url = url,
+                category = 2,
+                badge = badge,
+                priority = priority,
+                filename = "$base.$ext",
+                pageUrl = pageUrl,
+                isHls = false,
+                thumbUrl = thumbUrl,
+                title = title,
+                durationSec = durationSec,
+                contentType = contentType,
+                bitrateKbps = bitrateKbps
+            )
+            while (map.size > MAX_PER_TAB) {
+                val oldestKey = map.entries.firstOrNull()?.key ?: break
+                map.remove(oldestKey)
+            }
+        }
+        onChangedListener?.invoke(tabId)
+        return true
+    }
+
+    /** Records an already-classified item from a dedicated site extractor (e.g. XHS). */
+    fun recordExtracted(tabId: Int, item: MediaItem): Boolean {
+        if (SniffRules.shouldIgnore(item.pageUrl, item.url, item.durationSec)) return false
+        val map = byTab.computeIfAbsent(tabId) { LinkedHashMap() }
+        synchronized(map) {
+            val existing = map[item.url]
+            if (existing != null && existing.priority >= item.priority) return false
+            map[item.url] = item
             while (map.size > MAX_PER_TAB) {
                 val oldestKey = map.entries.firstOrNull()?.key ?: break
                 map.remove(oldestKey)

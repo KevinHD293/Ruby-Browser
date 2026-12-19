@@ -78,6 +78,11 @@ class YueDownloadService : Service() {
         @Volatile var partPath: String,
         val audioUrl: String = "",
         val audioOnly: Boolean = false,
+        val userAgent: String = "",
+        val convertToMp3: Boolean = false,
+        @Volatile var resolvedName: String = "",
+        @Volatile var resolvedMime: String = "",
+        @Volatile var resolvedTotal: Long = 0L,
         val cancelFlag: AtomicBoolean = AtomicBoolean(false),
         @Volatile var pauseRequested: Boolean = false,
         @Volatile var cancelRequested: Boolean = false,
@@ -307,6 +312,8 @@ class YueDownloadService : Service() {
                 val partPath = intent.getStringExtra(EXTRA_PART_PATH).orEmpty()
                 val audioUrl = intent.getStringExtra(EXTRA_AUDIO_URL).orEmpty()
                 val audioOnly = intent.getBooleanExtra(EXTRA_AUDIO_ONLY, false)
+                val userAgent = intent.getStringExtra(EXTRA_UA).orEmpty()
+                val convertToMp3 = intent.getBooleanExtra(EXTRA_CONVERT_MP3, false)
                 activeTasks[taskId]?.let { parked ->
                     if (!parked.waiting) return@let
                     if (DownloadNetwork.blockReason(this) == DownloadNetwork.ERR_NONE) {
@@ -324,7 +331,7 @@ class YueDownloadService : Service() {
                 }
                 if (taskId != 0L && url.isNotEmpty() && !activeTasks.containsKey(taskId)) {
                     cancelTaskStateNotif(taskId)
-                    val ctrl = TaskControl(taskId, url, filename, referer, mime, incognito, isHls, partPath, audioUrl, audioOnly)
+                    val ctrl = TaskControl(taskId, url, filename, referer, mime, incognito, isHls, partPath, audioUrl, audioOnly, userAgent, convertToMp3)
                     activeTasks[taskId] = ctrl
                     acquireWakeLock()
                     DownloadCoordinator.updateLiveProgress(
@@ -407,7 +414,7 @@ class YueDownloadService : Service() {
         }
         partFile.parentFile?.mkdirs()
         var metaFile = metaFileFor(this, partFile)
-        val ua = UserAgentManager.cleanMobileUserAgent(applicationContext)
+        val ua = ctrl.userAgent.ifBlank { UserAgentManager.cleanMobileUserAgent(applicationContext) }
 
         var resolvedUrl = ctrl.url
         var finalName = ctrl.filename
@@ -433,7 +440,14 @@ class YueDownloadService : Service() {
                 park(ctrl, block, recordNow(DownloadCoordinator.STATUS_WAITING))
                 return
             }
-            val rec = recordNow(DownloadCoordinator.STATUS_FAILED, code)
+            // Remove empty MediaStore .pending ghost files on permanent failure so Download/ stays clean.
+            val curBytes = currentDownloadedBytes(partFile, activeSegs)
+            if (curBytes == 0L && DirectStore.isDirect(this, partFile)) {
+                cleanupPartFiles(partFile)
+            }
+            val rec = recordNow(DownloadCoordinator.STATUS_FAILED, code).let {
+                if (curBytes == 0L && !partFile.exists()) it.copy(partPath = "") else it
+            }
             DownloadCoordinator.recordOrUpsert(applicationContext, rec, ctrl.incognito)
             postPausedOrFailedNotification(ctrl.taskId, finalName, totalBytes, rec.downloadedBytes, isFailed = true, errorCode = code)
         }
@@ -468,9 +482,9 @@ class YueDownloadService : Service() {
                 etag = loadedMeta.etag
                 savedSegments = loadedMeta.segments
                 acceptRanges = loadedMeta.segments.isNotEmpty()
-            } else {
-                // Probe remote metadata (redirects, size, Accept-Ranges, real filename)
-                val probe = probeRemote(ctrl, ctrl.url, ctrl.refererUrl, ctrl.incognito, ua)
+            } else if (!DownloadHeaders.isSensitiveOrSignedUrl(ctrl.url)) {
+                // Probe clean static files for size/Accept-Ranges; skip HEAD on signed/proxy URLs so tokens aren't burned.
+                val probe = probeRemote(ctrl.url, ctrl.refererUrl, ctrl.incognito, ua)
                 if (probe != null) {
                     resolvedUrl = probe.finalUrl
                     totalBytes = probe.totalBytes
@@ -540,8 +554,11 @@ class YueDownloadService : Service() {
             }
 
             if (!success && !rangedProgressKept && !ctrl.cancelFlag.get()) {
-                // Clean fallback to reliable single HTTP stream (supports Range resume too)
+                // Clean fallback to reliable single HTTP stream with smart header-profile ladder
                 success = runSingleStreamDownload(ctrl, resolvedUrl, finalName, finalMime, partFile, metaFile, totalBytes, acceptRanges, etag, ua)
+                if (ctrl.resolvedName.isNotBlank()) finalName = ctrl.resolvedName
+                if (ctrl.resolvedMime.isNotBlank()) finalMime = ctrl.resolvedMime
+                if (ctrl.resolvedTotal > 0L) totalBytes = ctrl.resolvedTotal
             }
 
             if (ctrl.cancelRequested) {
@@ -570,25 +587,46 @@ class YueDownloadService : Service() {
             if (success && partFile.exists() && (totalBytes == 0L || partFile.length() > 0L)) {
                 val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(applicationContext, ctrl.taskId, partFile, finalName, finalMime, ctrl.incognito)
                 val direct = DirectStore.isDirect(this, partFile)
-                val exported = if (direct) {
+                val wantsOpus = finalName.endsWith(".opus", ignoreCase = true) ||
+                    ctrl.mimeType.equals("audio/opus", ignoreCase = true)
+                val mp3Out = if (ctrl.convertToMp3) {
+                    vn.tp.yue.media.AudioConvertRunner.convertFileToMp3AndPublish(
+                        applicationContext, partFile, finalName, ctrl.incognito
+                    )
+                } else null
+                val opusOut = if (mp3Out == null && wantsOpus && vn.tp.yue.media.OpusOggMuxer.isEbmlContainer(partFile)) {
+                    vn.tp.yue.media.AudioConvertRunner.remuxOpusAndPublish(applicationContext, partFile, finalName)
+                } else null
+                val outMimeFinal = when {
+                    mp3Out != null -> "audio/mpeg"
+                    opusOut != null -> "audio/opus"
+                    else -> finalMime
+                }
+                val exported = mp3Out ?: opusOut ?: if (direct) {
                     DirectStore.publish(applicationContext, partFile)
                 } else {
                     DownloadCoordinator.exportCompletedPartFile(applicationContext, partFile, finalName, finalMime)
                 }
                 if (exported != null) {
-                    if (direct) runCatching { metaFile.delete() } else cleanupPartFiles(partFile)
+                    if (mp3Out != null || opusOut != null) {
+                        cleanupPartFiles(partFile)
+                    } else if (direct) {
+                        runCatching { metaFile.delete() }
+                    } else {
+                        cleanupPartFiles(partFile)
+                    }
                     val writtenBytes = exported.second
                     DownloadCoordinator.recordOrUpsert(
                         applicationContext,
                         YuePrefsClient.DownloadRecord(
-                            ctrl.taskId, exported.third, ctrl.url, exported.first.toString(), finalMime,
+                            ctrl.taskId, exported.third, ctrl.url, exported.first.toString(), outMimeFinal,
                             writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, false, ctrl.refererUrl, "",
                             thumbPath = thumbPath
                         ),
                         ctrl.incognito
                     )
                     cancelTaskProgressNotif(ctrl.taskId)
-                    DownloadCoordinator.postCompletedNotification(applicationContext, ctrl.taskId, exported.third, exported.first, finalMime, thumbBmp)
+                    DownloadCoordinator.postCompletedNotification(applicationContext, ctrl.taskId, exported.third, exported.first, outMimeFinal, thumbBmp)
                     return
                 }
                 ctrl.note(DownloadNetwork.ERR_SAVE)
@@ -786,22 +824,69 @@ class YueDownloadService : Service() {
         if (knownTotal > 0L && canResume && partFile.exists() && partFile.length() >= knownTotal) {
             return true
         }
+        val cleanMobileUa = UserAgentManager.cleanMobileUserAgent(applicationContext)
+        val ruleRef = vn.tp.yue.media.SniffRules.refererHeader(ctrl.refererUrl)
+        val profiles = DownloadHeaders.buildHeaderProfiles(urlStr, ctrl.refererUrl, ua, cleanMobileUa, ruleRef)
+            .ifEmpty { listOf(DownloadHeaders.HeaderProfile("default", ruleRef, "", ua)) }
+
+        var profileIdx = 0
+        var allowRange = true
         var attempt = 0
         var rounds = 0
-        while (!ctrl.cancelFlag.get() && attempt < MAX_ATTEMPTS && rounds < MAX_ROUNDS) {
+        var lastCode = 0
+        var sawUnexpectedHtml = false
+        while (!ctrl.cancelFlag.get() && rounds < MAX_ROUNDS) {
             attempt++
             rounds++
             val before = if (partFile.exists()) partFile.length() else 0L
-            if (singleStreamOnce(ctrl, urlStr, filename, mime, partFile, knownTotal, canResume, etag, ua, reportProgress)) return true
+            val profile = profiles[profileIdx]
+            val outcome = singleStreamOnce(
+                ctrl, urlStr, filename, mime, partFile, knownTotal,
+                canResume && allowRange, etag, profile, reportProgress
+            )
+            if (outcome.ok) {
+                ctrl.error = 0
+                return true
+            }
+            if (outcome.httpCode >= 400) lastCode = outcome.httpCode
+            if (outcome.unexpectedHtml) sawUnexpectedHtml = true
+
+            // Immediate header-profile fallback for 400/401/403/405/416 or HTML error/challenge pages
+            val existingNow = if (partFile.exists()) partFile.length() else 0L
+            val tryDropRange = existingNow == 0L && allowRange &&
+                (outcome.httpCode == 400 || outcome.httpCode == 403 || outcome.httpCode == 416)
+            if (tryDropRange) {
+                allowRange = false
+                attempt = 0
+                continue
+            }
+            if ((DownloadHeaders.shouldRetryWithNextProfile(outcome.httpCode) || outcome.unexpectedHtml) &&
+                profileIdx + 1 < profiles.size
+            ) {
+                profileIdx++
+                allowRange = true
+                attempt = 0
+                continue
+            }
+
             // Without ranges a retry starts again from zero, so progress only counts when it is kept.
             if (canResume && partFile.length() > before) attempt = 0
+            if (attempt >= MAX_ATTEMPTS) break
             // Offline: retrying is pointless, the download is parked until the network is back.
             if (offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); return false }
-            if (hopeless(ctrl)) return false
+            if (hopeless(ctrl)) break
             if (!ctrl.cancelFlag.get()) backoff(ctrl, attempt)
         }
+        if (lastCode >= 400) ctrl.note(DownloadNetwork.fromHttp(lastCode))
+        else if (sawUnexpectedHtml && ctrl.error == 0) ctrl.note(DownloadNetwork.ERR_SERVER)
         return false
     }
+
+    private data class StreamOutcome(
+        val ok: Boolean,
+        val httpCode: Int = 0,
+        val unexpectedHtml: Boolean = false
+    )
 
     private fun singleStreamOnce(
         ctrl: TaskControl,
@@ -812,19 +897,48 @@ class YueDownloadService : Service() {
         knownTotal: Long,
         canResume: Boolean,
         etag: String,
-        ua: String,
+        profile: DownloadHeaders.HeaderProfile,
         reportProgress: Boolean = true
-    ): Boolean {
+    ): StreamOutcome {
         var existing = if (canResume && partFile.exists()) partFile.length() else 0L
         if (knownTotal > 0L && existing >= knownTotal) {
-            return true
+            return StreamOutcome(true)
         }
         var conn: HttpURLConnection? = null
         return try {
             val rangeHdr = if (existing > 0L) "bytes=$existing-" else null
-            conn = openRedirectAware(urlStr, ctrl.refererUrl, ctrl.incognito, ua, "GET", rangeHdr, etag, ctrl) ?: return false
+            val res = openRedirectAwareWithCode(
+                urlStr = urlStr,
+                referer = profile.referer,
+                incognito = ctrl.incognito,
+                ua = profile.userAgent,
+                method = "GET",
+                rangeHeader = rangeHdr,
+                ifRange = etag,
+                ctrl = ctrl,
+                origin = profile.origin,
+                useRawReferer = true,
+                recordHttpError = false
+            )
+            conn = res.conn ?: return StreamOutcome(false, httpCode = res.code)
             val code = conn.responseCode
-            if (code !in 200..299) return false
+            if (code !in 200..299) return StreamOutcome(false, httpCode = code)
+            val ctRaw = conn.contentType?.substringBefore(';')?.trim().orEmpty()
+            if (DownloadHeaders.isUnexpectedHtml(filename, mime, ctRaw)) {
+                return StreamOutcome(false, httpCode = code, unexpectedHtml = true)
+            }
+
+            val finalUrl = conn.url?.toString() ?: urlStr
+            val cd = conn.getHeaderField("Content-Disposition").orEmpty()
+            val effMime = if (ctRaw.isNotBlank() && ctRaw != "application/octet-stream") {
+                ctRaw.also { ctrl.resolvedMime = it }
+            } else mime
+            val noExt = !filename.contains('.') || filename == "yue_download"
+            val suggested = DownloadCoordinator.resolveSmartFileName(finalUrl, cd, effMime, "")
+            val effName = if (suggested.isNotBlank() && (cd.isNotBlank() || filename.endsWith(".bin", ignoreCase = true) || noExt)) {
+                suggested.also { ctrl.resolvedName = it }
+            } else filename
+
             val append = (code == HttpURLConnection.HTTP_PARTIAL && existing > 0L)
             if (!append) existing = 0L
 
@@ -835,6 +949,7 @@ class YueDownloadService : Service() {
                 knownTotal > 0L -> knownTotal
                 else -> 0L
             }
+            if (total > 0L) ctrl.resolvedTotal = total
             val done = AtomicLong(existing)
             val lastSpeedBytes = AtomicLong(existing)
             val lastSpeedMs = AtomicLong(System.currentTimeMillis())
@@ -850,16 +965,17 @@ class YueDownloadService : Service() {
                         SpeedLimiter.take(n)
                         val curDone = done.addAndGet(n.toLong())
                         if (reportProgress) {
-                            reportProgressTick(ctrl.taskId, curDone, total, filename, mime, lastSpeedBytes, lastSpeedMs, lastSpeedBps)
+                            reportProgressTick(ctrl.taskId, curDone, total, effName, effMime, lastSpeedBytes, lastSpeedMs, lastSpeedBps)
                         }
                     }
                 }
                 out.flush()
             }
-            !ctrl.cancelFlag.get() && (total <= 0L || done.get() >= total)
+            val ok = !ctrl.cancelFlag.get() && (total <= 0L || done.get() >= total)
+            StreamOutcome(ok, httpCode = code)
         } catch (e: Exception) {
             ctrl.note(DownloadNetwork.fromException(e))
-            false
+            StreamOutcome(false)
         } finally {
             conn?.disconnect()
         }
@@ -901,7 +1017,7 @@ class YueDownloadService : Service() {
             val maxThreads = YuePrefsClient.getInt(applicationContext, YuePrefsClient.KEY_DOWNLOAD_THREADS, 4).coerceIn(1, 8)
             fun downloadDashPart(url: String, part: File, reportProgress: Boolean): Boolean {
                 if (ctrl.cancelFlag.get()) return false
-                val probe = probeRemote(ctrl, url, ctrl.refererUrl, ctrl.incognito, ua) ?: return false
+                val probe = probeRemote(url, ctrl.refererUrl, ctrl.incognito, ua) ?: return false
                 val meta = File(dir, "${part.name}.meta")
                 val isGoogleVideo = url.contains(".googlevideo.com/", ignoreCase = true)
                 if (isGoogleVideo && meta.exists()) {
@@ -1192,21 +1308,25 @@ class YueDownloadService : Service() {
             }
 
             val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(app, ctrl.taskId, uploadFile, finalOutName, finalOutMime, ctrl.incognito)
-            val exported = DownloadCoordinator.exportCompletedPartFile(app, uploadFile, finalOutName, finalOutMime)
+            val mp3Out = if (ctrl.convertToMp3) {
+                vn.tp.yue.media.AudioConvertRunner.convertFileToMp3AndPublish(app, uploadFile, finalOutName, ctrl.incognito)
+            } else null
+            val outMimeHls = if (mp3Out != null) "audio/mpeg" else finalOutMime
+            val exported = mp3Out ?: DownloadCoordinator.exportCompletedPartFile(app, uploadFile, finalOutName, finalOutMime)
             if (exported != null) {
                 dropTemps = true
                 val (finalUri, writtenBytes, cleanName) = exported
                 DownloadCoordinator.recordOrUpsert(
                     app,
                     YuePrefsClient.DownloadRecord(
-                        ctrl.taskId, cleanName, ctrl.url, finalUri.toString(), finalOutMime,
+                        ctrl.taskId, cleanName, ctrl.url, finalUri.toString(), outMimeHls,
                         writtenBytes, writtenBytes, DownloadCoordinator.STATUS_COMPLETED, true, ctrl.refererUrl, "",
                         thumbPath = thumbPath
                     ),
                     ctrl.incognito
                 )
                 cancelTaskProgressNotif(ctrl.taskId)
-                DownloadCoordinator.postCompletedNotification(app, ctrl.taskId, cleanName, finalUri, finalOutMime, thumbBmp)
+                DownloadCoordinator.postCompletedNotification(app, ctrl.taskId, cleanName, finalUri, outMimeHls, thumbBmp)
             } else {
                 ctrl.note(DownloadNetwork.ERR_SAVE)
                 hlsFailOrPark(ctrl, initialName, initialMime, state.videoBytes + state.audioBytes)
@@ -1680,13 +1800,11 @@ class YueDownloadService : Service() {
         val segments: List<SegState>
     )
 
-    private fun probeRemote(ctrl: TaskControl?, urlStr: String, referer: String, incognito: Boolean, ua: String): ProbeResult? {
-        // Some servers refuse HEAD; their answer to it says nothing about the download itself.
-        var conn = openRedirectAware(urlStr, referer, incognito, ua, "HEAD", null, "")
-        if (conn == null || conn.responseCode !in 200..299) {
-            conn?.disconnect()
-            conn = openRedirectAware(urlStr, referer, incognito, ua, "GET", "bytes=0-0", "", ctrl) ?: return null
-        }
+    private data class ConnResult(val conn: HttpURLConnection?, val code: Int)
+
+    private fun probeRemote(urlStr: String, referer: String, incognito: Boolean, ua: String): ProbeResult? {
+        // HEAD only: never send a Range probe that could consume one-time tokens or poison ctrl.error.
+        val conn = openRedirectAware(urlStr, referer, incognito, ua, "HEAD", null, "") ?: return null
         return try {
             val code = conn.responseCode
             if (code !in 200..299) return null
@@ -1718,25 +1836,51 @@ class YueDownloadService : Service() {
         rangeHeader: String?,
         ifRange: String,
         ctrl: TaskControl? = null
-    ): HttpURLConnection? {
+    ): HttpURLConnection? = openRedirectAwareWithCode(
+        urlStr = urlStr,
+        referer = referer,
+        incognito = incognito,
+        ua = ua,
+        method = method,
+        rangeHeader = rangeHeader,
+        ifRange = ifRange,
+        ctrl = ctrl
+    ).conn
+
+    private fun openRedirectAwareWithCode(
+        urlStr: String,
+        referer: String,
+        incognito: Boolean,
+        ua: String,
+        method: String,
+        rangeHeader: String?,
+        ifRange: String,
+        ctrl: TaskControl? = null,
+        origin: String = "",
+        useRawReferer: Boolean = false,
+        recordHttpError: Boolean = true
+    ): ConnResult {
         var current = urlStr
         var redirects = 0
         while (redirects < 8) {
-            if (!current.startsWith("https://") && !current.startsWith("http://")) return null
+            if (!current.startsWith("https://") && !current.startsWith("http://")) return ConnResult(null, 0)
+            val baseRef = if (useRawReferer) referer else vn.tp.yue.media.SniffRules.refererHeader(referer)
             val conn = (vn.tp.yue.core.YueNetBypass.open(URL(current)) as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 requestMethod = method
                 connectTimeout = 15_000
                 readTimeout = 25_000
                 val (effUa, effRef) = vn.tp.yue.media.YouTubeExtractor.resolveDownloadHeaders(
-                    current, ua, vn.tp.yue.media.SniffRules.refererHeader(referer)
+                    current, ua, baseRef
                 )
                 setRequestProperty("User-Agent", effUa)
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
                 if (effRef.isNotEmpty()) setRequestProperty("Referer", effRef)
+                if (origin.isNotEmpty()) setRequestProperty("Origin", origin)
+                // CookieManager only returns cookies scoped to `current`'s own domain/path, matching WebView.
                 if (!incognito && current.startsWith("https://") &&
-                    !current.contains(".googlevideo.com/videoplayback", ignoreCase = true) &&
-                    (YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(referer) ||
-                        YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(urlStr))
+                    !current.contains(".googlevideo.com/videoplayback", ignoreCase = true)
                 ) {
                     CookieManager.getInstance().getCookie(current)?.takeIf { it.isNotEmpty() }?.let {
                         setRequestProperty("Cookie", it)
@@ -1750,20 +1894,23 @@ class YueDownloadService : Service() {
             val code = try { conn.responseCode } catch (e: Exception) {
                 ctrl?.note(DownloadNetwork.fromException(e))
                 conn.disconnect()
-                return null
+                return ConnResult(null, 0)
             }
-            if (code >= 400) ctrl?.note(DownloadNetwork.fromHttp(code))
+            if (code >= 400) {
+                if (recordHttpError) ctrl?.note(DownloadNetwork.fromHttp(code))
+                if (code !in 301..308) return ConnResult(conn, code)
+            }
             if (code in listOf(301, 302, 303, 307, 308)) {
                 val loc = conn.getHeaderField("Location").orEmpty()
                 conn.disconnect()
-                if (loc.isEmpty()) return null
+                if (loc.isEmpty()) return ConnResult(null, code)
                 current = URL(URL(current), loc).toString()
                 redirects++
                 continue
             }
-            return conn
+            return ConnResult(conn, code)
         }
-        return null
+        return ConnResult(null, 0)
     }
 
     private fun HttpURLConnection.contentLengthLongCompat(): Long =
@@ -1883,6 +2030,8 @@ class YueDownloadService : Service() {
         const val EXTRA_PART_PATH = "part_path"
         const val EXTRA_AUDIO_URL = "audio_url"
         const val EXTRA_AUDIO_ONLY = "audio_only"
+        const val EXTRA_UA = "user_agent"
+        const val EXTRA_CONVERT_MP3 = "convert_mp3"
 
         @Volatile
         var isRunning: Boolean = false

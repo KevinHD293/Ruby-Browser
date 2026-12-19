@@ -4,6 +4,7 @@ pub mod dns_vpn;
 pub mod edge_tts;
 pub mod hls;
 pub mod media_sniffer;
+pub mod mp3_enc;
 pub mod net_bypass;
 pub mod qr_scanner;
 pub mod scriptlets;
@@ -842,4 +843,99 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiRankCandidate
         let c = read_jstring(e, candidates_json);
         ai_core::rank_candidates(&q, &c, limit.max(0) as usize)
     })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeLameInit(
+    _env: JNIEnv,
+    _class: JClass,
+    sample_rate: jint,
+    channels: jint,
+    bitrate_kbps: jint,
+) -> jlong {
+    catch_unwind(AssertUnwindSafe(|| {
+        match mp3_enc::Mp3Encoder::new(sample_rate, channels, bitrate_kbps) {
+            Some(enc) => Box::into_raw(Box::new(enc)) as jlong,
+            None => 0,
+        }
+    }))
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeLameEncodeInterleaved(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    pcm: JByteArray,
+    pcm_bytes: jint,
+    out_mp3: JByteArray,
+) -> jint {
+    if handle == 0 || pcm.is_null() || out_mp3.is_null() || pcm_bytes <= 0 {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(in_buf) = env.convert_byte_array(&pcm) else {
+            return -1;
+        };
+        let n = (pcm_bytes as usize).min(in_buf.len());
+        let out_len = env.get_array_length(&out_mp3).unwrap_or(0).max(0) as usize;
+        if out_len == 0 {
+            return -1;
+        }
+        let mut out_buf = vec![0u8; out_len];
+        let enc = unsafe { &mut *(handle as *mut mp3_enc::Mp3Encoder) };
+        let written = enc.encode_pcm_le(&in_buf[..n], &mut out_buf);
+        if written > 0 {
+            let signed: Vec<i8> = out_buf[..written as usize].iter().map(|&b| b as i8).collect();
+            if env.set_byte_array_region(&out_mp3, 0, &signed).is_err() {
+                return -1;
+            }
+        }
+        written
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeLameFlush(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    out_mp3: JByteArray,
+) -> jint {
+    if handle == 0 || out_mp3.is_null() {
+        return -1;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let out_len = env.get_array_length(&out_mp3).unwrap_or(0).max(0) as usize;
+        if out_len == 0 {
+            return -1;
+        }
+        let mut out_buf = vec![0u8; out_len];
+        let enc = unsafe { &mut *(handle as *mut mp3_enc::Mp3Encoder) };
+        let written = enc.flush(&mut out_buf);
+        if written > 0 {
+            let signed: Vec<i8> = out_buf[..written as usize].iter().map(|&b| b as i8).collect();
+            if env.set_byte_array_region(&out_mp3, 0, &signed).is_err() {
+                return -1;
+            }
+        }
+        written
+    }))
+    .unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeLameClose(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+) {
+    if handle == 0 {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
+        drop(Box::from_raw(handle as *mut mp3_enc::Mp3Encoder));
+    }));
 }

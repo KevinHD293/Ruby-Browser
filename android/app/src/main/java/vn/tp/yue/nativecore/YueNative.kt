@@ -278,4 +278,8 @@ object YueNative {
     @JvmStatic external fun nativeAiHtmlToCleanText(html: String, maxChars: Int): String
     @JvmStatic external fun nativeAiExtractXmlToolCalls(text: String): String
     @JvmStatic external fun nativeAiRankCandidates(query: String, candidatesJson: String, limit: Int): String
+    @JvmStatic external fun nativeLameInit(sampleRate: Int, channels: Int, bitrateKbps: Int): Long
+    @JvmStatic external fun nativeLameEncodeInterleaved(handle: Long, pcm: ByteArray, pcmBytes: Int, outMp3: ByteArray): Int
+    @JvmStatic external fun nativeLameFlush(handle: Long, outMp3: ByteArray): Int
+    @JvmStatic external fun nativeLameClose(handle: Long)
 }

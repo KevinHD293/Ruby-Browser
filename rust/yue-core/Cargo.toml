@@ -32,6 +32,9 @@ socket2 = "0.6"
 url = "2"
 webpki-roots = "1"
 
+[build-dependencies]
+cc = "1.13"
+
 [profile.release]
 opt-level = "z"
 lto = "fat"
