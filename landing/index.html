@@ -48,7 +48,7 @@
         "operatingSystem": "Android 7.0+",
         "applicationCategory": "BrowserApplication",
         "softwareVersion": "1.1.8",
-        "fileSize": "6.54MB",
+        "fileSize": "6.68MB",
         "url": "https://doccosau.github.io/Yue-Browser/",
         "downloadUrl": "https://github.com/doccosau/Yue-Browser/releases/latest",
         "screenshot": [
@@ -999,6 +999,149 @@
       max-width: min(92vw, 440px);
       overflow: hidden;
     }
+    dialog#lightbox.is-wide { max-width: min(94vw, 1160px); }
+
+    /* Themes Showcase (#themes) */
+    .theme-tablist {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scroll-snap-type: inline proximity;
+      scrollbar-width: none;
+      padding: 2px 2px 8px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .theme-tablist::-webkit-scrollbar { display: none; }
+    .theme-tab {
+      position: relative;
+      flex: none;
+      scroll-snap-align: start;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--text-dim);
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.2s var(--ease), background 0.2s var(--ease);
+    }
+    .theme-tab:hover { background: var(--bg-muted, rgba(127, 127, 127, 0.08)); color: var(--text); }
+    .theme-tab[aria-selected="true"] { color: var(--accent); }
+    .theme-tab[aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 10px -8px;
+      border-block-end: 2.5px solid var(--accent);
+    }
+    .theme-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      border: 1px solid rgba(127, 127, 127, 0.35);
+      flex: none;
+    }
+    .theme-stage-wrap {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 18px;
+    }
+    .theme-stage-card {
+      position: relative;
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      background: var(--bg-paper);
+      padding: 12px;
+      overflow: hidden;
+      cursor: zoom-in;
+      transition: border-color 0.25s var(--ease), transform 0.25s var(--ease);
+    }
+    .theme-stage-card:hover { border-color: var(--accent); }
+    .theme-stage-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 1280 / 904;
+      object-fit: cover;
+      border-radius: 10px;
+    }
+    .theme-stage-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 12px;
+      padding: 2px 4px;
+    }
+    .theme-stage-meta h3 { font-size: 1.08rem; font-weight: 600; margin: 0; }
+    .theme-stage-meta p { font-size: 0.9rem; color: var(--text-dim); margin: 2px 0 0; }
+    .theme-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .theme-badge {
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      color: var(--text-dim);
+      background: var(--bg);
+    }
+    .theme-badge.is-accent { color: var(--accent); border-color: var(--accent); }
+    .theme-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 720px) {
+      .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .theme-thumb {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 6px;
+      background: var(--bg-paper);
+      cursor: pointer;
+      text-align: left;
+      font: inherit;
+      color: var(--text);
+      transition: border-color 0.2s var(--ease), transform 0.2s var(--ease);
+    }
+    .theme-thumb:hover { transform: translateY(-2px); border-color: var(--line-strong); }
+    .theme-thumb[aria-pressed="true"] { border-color: var(--accent); }
+    .theme-thumb img {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 1280 / 904;
+      object-fit: cover;
+      border-radius: 8px;
+    }
+    .theme-thumb-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 4px 2px;
+      font-size: 0.84rem;
+      font-weight: 600;
+    }
+    .theme-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 18px;
+      font-size: 0.9rem;
+      color: var(--text-dim);
+    }
+    .theme-foot a { color: var(--accent); font-weight: 600; text-decoration: none; }
+    .theme-foot a:hover { text-decoration: underline; }
     dialog#lightbox:modal { overscroll-behavior: contain; }
     dialog#lightbox::backdrop {
       background: rgba(10, 15, 22, 0.8);
@@ -1037,6 +1180,7 @@
       <nav class="nav" aria-label="Điều hướng">
         <a href="#adblock" data-i18n="nav_adblock">Chặn quảng cáo</a>
         <a href="#ayue" data-i18n="nav_ayue">A Yue AI</a>
+        <a href="#themes" data-i18n="nav_themes">Bộ giao diện</a>
         <a href="#tour" data-i18n="nav_tour">Giao diện thực tế</a>
         <a href="#specs" data-i18n="nav_specs">Cam kết</a>
         <a href="#faq" data-i18n="nav_faq">Hỏi đáp</a>
@@ -1062,7 +1206,7 @@
           <span class="dot"></span>
           <span>Android 7.0+</span>
           <span class="dot"></span>
-          <span id="hero-size">6.45 MB</span>
+          <span id="hero-size">6.68 MB</span>
           <span class="dot"></span>
           <span data-i18n="meta_oss">Mã nguồn mở</span>
         </div>
@@ -1243,12 +1387,47 @@
     </div>
   </section>
 
+  <!-- THEMES SHOWCASE -->
+  <section id="themes" class="band">
+    <div class="wrap">
+      <div class="band-head reveal">
+        <div>
+          <div class="kicker" data-i18n="th_kicker">03 / BỘ SƯU TẬP THEME .YTH</div>
+          <h2 class="h2" data-i18n-html="th_title">Chín sắc thái <em>Cổ Phong</em> &amp; Kính mờ đồng bộ toàn giao diện.</h2>
+        </div>
+        <p class="lead-sm" data-i18n="th_desc">Ảnh chụp thật 3 màn hình (Trang chủ, Menu, A Yue AI). Tự kèm ảnh dọc 1080×2400 cho điện thoại và ảnh ngang 1920×1200 cho máy gập &amp; máy tính bảng — tải riêng từ Kho giao diện nên APK không phình thêm byte nào.</p>
+      </div>
+
+      <div class="theme-tablist" role="tablist" aria-label="Bộ sưu tập giao diện Yue Browser" id="theme-tablist"></div>
+
+      <div class="theme-stage-wrap reveal">
+        <div class="theme-stage-card" id="theme-stage-card" role="button" tabindex="0" aria-label="Phóng to ảnh demo theme">
+          <img id="theme-stage-img" src="assets/themes/jade-classic.webp" width="1280" height="904" loading="lazy" decoding="async" alt="Demo giao diện Xanh Cổ Phong trên Yue Browser">
+          <div class="theme-stage-meta">
+            <div>
+              <h3 id="theme-stage-name">Xanh Cổ Phong</h3>
+              <p id="theme-stage-desc">Trúc ngọc &amp; mây tường vân thanh nhã trên nền bạch ngọc.</p>
+            </div>
+            <div class="theme-badges" id="theme-stage-badges"></div>
+          </div>
+        </div>
+
+        <div class="theme-grid" id="theme-thumb-grid"></div>
+      </div>
+
+      <div class="theme-foot">
+        <span data-i18n="th_note">Đổi 1 chạm trong Cài đặt → Giao diện → Kho giao diện. Nhấn vào ảnh lớn để xem toàn màn hình.</span>
+        <a href="developers.html" data-i18n="th_dev">Tự tạo theme .yth của riêng bạn →</a>
+      </div>
+    </div>
+  </section>
+
   <!-- STICKY SCROLLYTELLING SHOWCASE -->
   <section id="tour" class="band">
     <div class="wrap">
       <div class="band-head reveal">
         <div>
-          <div class="kicker" data-i18n="tr_kicker">03 / TRẢI NGHIỆM THỰC TẾ</div>
+          <div class="kicker" data-i18n="tr_kicker">04 / TRẢI NGHIỆM THỰC TẾ</div>
           <h2 class="h2" data-i18n-html="tr_title">Thiết kế cho bàn tay của bạn — từ <em>điện thoại</em> đến máy tính bảng.</h2>
         </div>
         <p class="lead-sm" data-i18n="tr_desc">Cuộn hoặc chạm vào từng mục bên phải để xem ảnh chụp thật từ thiết bị chạy Yue Browser.</p>
@@ -1303,7 +1482,7 @@
     <div class="wrap">
       <div class="band-head reveal">
         <div>
-          <div class="kicker" data-i18n="sp_kicker">04 / NHẸ &amp; MINH BẠCH</div>
+          <div class="kicker" data-i18n="sp_kicker">05 / NHẸ &amp; MINH BẠCH</div>
           <h2 class="h2" data-i18n-html="sp_title">Bốn lời hứa <em>rõ ràng</em> với người dùng.</h2>
         </div>
         <p class="lead-sm" data-i18n="sp_desc">Không thu thập dữ liệu để bán quảng cáo, chỉ hỏi quyền khi bạn dùng tới tính năng cần nó.</p>
@@ -1356,13 +1535,13 @@
     <div class="wrap">
       <div class="dl-panel reveal">
         <div>
-          <div class="kicker" data-i18n="dl_kicker">05 / CÀI ĐẶT TRONG 5 GIÂY</div>
+          <div class="kicker" data-i18n="dl_kicker">06 / CÀI ĐẶT TRONG 5 GIÂY</div>
           <h2 class="h2" data-i18n="dl_title">Tải Yue Browser cho Android</h2>
           <p class="lead-sm" style="margin-top:10px;" data-i18n="dl_desc">Hỗ trợ Android 7.0 trở lên. Ứng dụng tự động thông báo gọn gàng khi có phiên bản mới từ GitHub.</p>
           <div class="dl-meta">
             <span id="dl-ver">v1.1.8</span>
             <span>•</span>
-            <span id="dl-size">6.54 MB</span>
+            <span id="dl-size">6.68 MB</span>
             <span>•</span>
             <span data-i18n="dl_free">Miễn phí 100%</span>
           </div>
@@ -1390,7 +1569,7 @@
     <div class="wrap">
       <div class="band-head reveal" style="margin-bottom:28px;">
         <div>
-          <div class="kicker" data-i18n="faq_kicker">06 / HỎI ĐÁP</div>
+          <div class="kicker" data-i18n="faq_kicker">07 / HỎI ĐÁP</div>
           <h2 class="h2" data-i18n="faq_title">Câu hỏi thường gặp</h2>
         </div>
       </div>
@@ -1582,16 +1761,181 @@
       document.getElementById('lb-close').addEventListener('click', () => dialog.close());
       document.querySelectorAll('[data-lightbox]').forEach((el) => {
         el.addEventListener('click', () => {
+          dialog.classList.remove('is-wide');
           lbImg.src = el.dataset.lightbox;
           lbTitle.textContent = el.dataset.caption || 'Yue Browser';
           dialog.showModal();
         });
       });
       storyImg.addEventListener('click', () => {
+        dialog.classList.toggle('is-wide', storyDev.classList.contains('is-wide'));
         lbImg.src = storyImg.src;
         lbTitle.textContent = document.querySelector('.chapter.is-active h3')?.textContent || 'Yue Browser';
         dialog.showModal();
       });
+
+      // 9b. Interactive Theme .yth Gallery (9 real 3-screen captures)
+      const THEME_GALLERY = [
+        {
+          id: 'jade-classic',
+          dot: '#059669',
+          vi: 'Xanh Cổ Phong', en: 'Jade Classic',
+          descVi: 'Trúc ngọc & mây tường vân thanh nhã trên nền bạch ngọc.',
+          descEn: 'Emerald bamboo & auspicious clouds on luminous porcelain jade.',
+          mode: 'light', glass: false
+        },
+        {
+          id: 'honor-liquid-glass',
+          dot: '#0EA5E9',
+          vi: 'Frosted Glass', en: 'Frosted Glass',
+          descVi: 'Kính mờ khúc xạ ánh trăng pha lê, theo màu Sáng/Tối & Màu nhấn của bạn.',
+          descEn: 'Refractive frosted glass with crystal moon art, adapting to your UI mode & accent.',
+          mode: 'auto', glass: true
+        },
+        {
+          id: 'ink-wash',
+          dot: '#68B0AB',
+          vi: 'Thủy Mặc Sơn Thủy', en: 'Ink Wash Landscape',
+          descVi: 'Núi mây thủy mặc tan sương trên nền giấy tuyên chỉ ấm áp.',
+          descEn: 'Misty shanshui mountain silhouettes drifting over warm Xuan rice paper.',
+          mode: 'light', glass: false
+        },
+        {
+          id: 'imperial-gold',
+          dot: '#EACD76',
+          vi: 'Cung Đình Hoàng Kim', en: 'Imperial Gold',
+          descVi: 'Huyền đêm cung đình điểm xuyết mây chỉ vàng cổ điển.',
+          descEn: 'Royal obsidian-indigo night adorned with fine antique gold filigree clouds.',
+          mode: 'dark', glass: false
+        },
+        {
+          id: 'deep-red',
+          dot: '#EF4444',
+          vi: 'Đỏ Trầm', en: 'Deep Red',
+          descVi: 'Đêm chu sa trầm lắng cùng lụa gấm và ấn triện Cổ Phong.',
+          descEn: 'Deep burgundy night silk with delicate gold-rose mist and embossed seal.',
+          mode: 'dark', glass: false
+        },
+        {
+          id: 'purple-dream',
+          dot: '#A78BFA',
+          vi: 'Tím Mộng Mơ', en: 'Purple Dream',
+          descVi: 'Đêm tím kính mờ dịu mắt cùng trăng khuyết sương lam & tinh tú.',
+          descEn: 'Dreamy twilight violet frosted glass with crescent moon and starlight mist.',
+          mode: 'dark', glass: true
+        },
+        {
+          id: 'zen',
+          dot: '#78716C',
+          vi: 'Zen', en: 'Zen',
+          descVi: 'Vòng Enso & cát thiền tĩnh lặng trên giấy washi mộc mạc.',
+          descEn: 'Hand-brushed Enso circle & raked sand ripples on serene warm washi paper.',
+          mode: 'light', glass: false
+        },
+        {
+          id: 'tet-holiday',
+          dot: '#F59E0B',
+          vi: 'Tết Nguyên Đán', en: 'Lunar New Year',
+          descVi: 'Cành hoa mai vàng buộc nơ đỏ trên nền giấy lụa xuân ấm áp.',
+          descEn: 'Slender golden apricot blossoms with crimson ribbon on warm spring ivory silk.',
+          mode: 'light', glass: false
+        },
+        {
+          id: 'tich-phong-dark',
+          dot: '#14B8A6',
+          vi: 'Tịch Phong Dark', en: 'Tich Phong Dark',
+          descVi: 'Kính mờ đêm nguyệt thực ngọc lam dịu mắt cho đọc truyện ban đêm.',
+          descEn: 'Dark frosted glass celestial eclipse with concentric teal orbital rings.',
+          mode: 'dark', glass: true
+        }
+      ];
+      let activeThemeIdx = 0;
+      const themeTablist = document.getElementById('theme-tablist');
+      const themeThumbGrid = document.getElementById('theme-thumb-grid');
+      const themeStageImg = document.getElementById('theme-stage-img');
+      const themeStageName = document.getElementById('theme-stage-name');
+      const themeStageDesc = document.getElementById('theme-stage-desc');
+      const themeStageBadges = document.getElementById('theme-stage-badges');
+      const themeStageCard = document.getElementById('theme-stage-card');
+
+      function renderThemeBadges(t) {
+        const isEn = currentLang === 'en';
+        const modeTxt = t.mode === 'dark' ? (isEn ? 'Dark' : 'Tối') : t.mode === 'auto' ? (isEn ? 'Light / Dark' : 'Sáng / Tối') : (isEn ? 'Light' : 'Sáng');
+        const out = [`<span class="theme-badge">${modeTxt}</span>`];
+        if (t.glass) out.push(`<span class="theme-badge is-accent">${isEn ? 'Frosted Glass' : 'Kính mờ'}</span>`);
+        out.push(`<span class="theme-badge">.yth • 2× Art</span>`);
+        themeStageBadges.innerHTML = out.join('');
+      }
+
+      function selectShowcaseTheme(idx, scrollTab = false) {
+        activeThemeIdx = idx;
+        const t = THEME_GALLERY[idx];
+        const isEn = currentLang === 'en';
+        const name = isEn ? t.en : t.vi;
+        themeStageImg.src = `assets/themes/${t.id}.webp`;
+        themeStageImg.alt = `${name} — Yue Browser`;
+        themeStageName.textContent = name;
+        themeStageDesc.textContent = isEn ? t.descEn : t.descVi;
+        renderThemeBadges(t);
+        themeTablist.querySelectorAll('[role="tab"]').forEach((el, i) => {
+          const sel = i === idx;
+          el.setAttribute('aria-selected', sel ? 'true' : 'false');
+          el.tabIndex = sel ? 0 : -1;
+          if (sel && scrollTab) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+        themeThumbGrid.querySelectorAll('.theme-thumb').forEach((el, i) => {
+          el.setAttribute('aria-pressed', i === idx ? 'true' : 'false');
+        });
+      }
+
+      function buildThemeGallery() {
+        themeTablist.innerHTML = '';
+        themeThumbGrid.innerHTML = '';
+        THEME_GALLERY.forEach((t, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'theme-tab';
+          btn.setAttribute('role', 'tab');
+          btn.setAttribute('aria-selected', idx === activeThemeIdx ? 'true' : 'false');
+          btn.tabIndex = idx === activeThemeIdx ? 0 : -1;
+          btn.innerHTML = `<span class="theme-dot" style="background:${t.dot}"></span><span>${currentLang === 'en' ? t.en : t.vi}</span>`;
+          btn.addEventListener('click', () => selectShowcaseTheme(idx, true));
+          btn.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+              e.preventDefault();
+              const next = (idx + (e.key === 'ArrowRight' ? 1 : -1) + THEME_GALLERY.length) % THEME_GALLERY.length;
+              selectShowcaseTheme(next, true);
+              themeTablist.querySelectorAll('[role="tab"]')[next]?.focus();
+            }
+          });
+          themeTablist.appendChild(btn);
+
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'theme-thumb';
+          card.setAttribute('aria-pressed', idx === activeThemeIdx ? 'true' : 'false');
+          card.innerHTML = `<img src="assets/themes/${t.id}.webp" width="1280" height="904" loading="lazy" decoding="async" alt="${currentLang === 'en' ? t.en : t.vi}"><div class="theme-thumb-name"><span class="theme-dot" style="background:${t.dot}"></span><span>${currentLang === 'en' ? t.en : t.vi}</span></div>`;
+          card.addEventListener('click', () => {
+            selectShowcaseTheme(idx, true);
+            themeStageCard.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+          });
+          themeThumbGrid.appendChild(card);
+        });
+        selectShowcaseTheme(activeThemeIdx, false);
+      }
+
+      const openThemeLightbox = () => {
+        const t = THEME_GALLERY[activeThemeIdx];
+        dialog.classList.add('is-wide');
+        lbImg.src = `assets/themes/${t.id}.webp`;
+        lbTitle.textContent = `${currentLang === 'en' ? t.en : t.vi} — Yue Browser`;
+        dialog.showModal();
+      };
+      themeStageCard.addEventListener('click', openThemeLightbox);
+      themeStageCard.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openThemeLightbox(); }
+      });
+      buildThemeGallery();
       if (!('closedBy' in HTMLDialogElement.prototype)) {
         const out = (e, d) => { const r = d.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
         let downOut = false;
@@ -1603,7 +1947,13 @@
       const I18N = {
         en: {
           nav_adblock: 'Ad Blocking',
+          nav_themes: 'Themes',
           nav_tour: 'Real Screens',
+          th_kicker: '03 / .YTH THEME COLLECTION',
+          th_title: 'Nine <em>Co Phong</em> &amp; Frosted Glass looks synced across the entire UI.',
+          th_desc: 'Real 3-screen captures (Home, Menu, A Yue AI). Each pack bundles portrait 1080×2400 art for phones and wide 1920×1200 art for foldables &amp; tablets — downloaded on demand so the APK stays featherweight.',
+          th_note: 'Switch with one tap in Settings → Appearance → Theme Store. Tap the large preview to zoom full-screen.',
+          th_dev: 'Build your own .yth theme →',
           nav_ayue: "A Yue AI",
           ay_kicker: "02 / A YUE AI ASSISTANT",
           ay_title: "Meet A Yue, the assistant <em>inside</em> your browser.",
@@ -1654,7 +2004,7 @@
           ad_pop: 'Fake warning: Your phone storage may be full! Tap OK to clean now...',
           clean_msg: 'Yue blocked 14 ads & pop-up scripts',
           art_p2: 'No banners cutting across paragraphs, no surprise redirect tabs. Crisp typography that saves battery and mobile data.',
-          tr_kicker: '03 / REAL DEVICE TOUR',
+          tr_kicker: '04 / REAL DEVICE TOUR',
           tr_title: 'Shaped for your hand — from <em>phones</em> to foldables.',
           tr_desc: 'Scroll or tap each chapter to inspect real screenshots captured directly on hardware.',
           c1_t: 'Clean start page, search bar right under your thumb',
@@ -1667,7 +2017,7 @@
           c4_d: 'Move the toolbar top or bottom, enable Private DNS, or pick your favorite Co Phong palette.',
           c5_t: 'Adapts naturally to Tablets & Foldables',
           c5_d: 'Unfold your screen to reveal a top tab strip and two-column desktop layout.',
-          sp_kicker: '04 / LIGHT & TRANSPARENT',
+          sp_kicker: '05 / LIGHT & TRANSPARENT',
           sp_title: 'Four <em>simple</em> promises.',
           sp_desc: 'No data harvesting to fund ads, and permissions are requested only when a feature needs them.',
           s1_t: 'Featherweight install',
@@ -1681,13 +2031,13 @@
           sz_t: 'About 20× lighter than mainstream mobile browsers',
           sz_d: 'Keep hundreds of megabytes free for your photos, music, and everyday apps.',
           sz_other: 'Popular mobile browsers',
-          dl_kicker: '05 / READY IN 5 SECONDS',
+          dl_kicker: '06 / READY IN 5 SECONDS',
           dl_title: 'Download Yue Browser for Android',
           dl_desc: 'Supports Android 7.0+. Checks GitHub Releases neatly inside the app for updates.',
           dl_free: '100% Free',
           sha_sum: 'Verify checksum (SHA-256)',
           dl_btn: 'Download APK',
-          faq_kicker: '06 / QUESTIONS',
+          faq_kicker: '07 / QUESTIONS',
           faq_title: 'Frequently asked questions',
           q1: 'Is installing the APK from GitHub safe?',
           a1: 'Yes. Yue Browser is 100% open-source on GitHub with no hidden ads or telemetry. You can verify the SHA-256 checksum above.',
@@ -1722,6 +2072,7 @@
         });
         const act = document.querySelector('[data-set-accent][aria-pressed="true"]');
         if (act) accentLabel.textContent = currentLang === 'vi' ? act.dataset.vi : act.dataset.en;
+        buildThemeGallery();
       });
 
       // 11. Live GitHub Release + SHA256SUMS sync
