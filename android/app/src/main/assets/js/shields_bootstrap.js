@@ -273,6 +273,7 @@
       window.__yueShieldsDisabled = false;
     }
     if (typeof b.popupsOk === 'boolean') window.__yuePopupsOk = b.popupsOk;
+    if (b.xhrBridge === true) window.__yueEnableXhrBridge = true;
     applyCosmeticBundle(b);
   }
 

@@ -115,18 +115,19 @@ object ShieldsManager {
         val shieldsActive = isShieldsActiveFor(ctx, pageUrl)
         val bgPlay = YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_BG_PLAY, true)
         val popupsOk = popupsAllowedFor(ctx, pageUrl) || popupsAllowedFor(ctx, topUrl) || !isShieldsActiveFor(ctx, topUrl)
+        val xhrBridge = vn.tp.yue.core.YueSameOriginXhrBridge.shouldBridgeHost(YueNative.nativeExtractHost(pageUrl))
         val raw = if (shieldsActive) {
             try { YueNative.nativeAdblockGetCosmeticBundle(pageUrl) } catch (_: Throwable) { "" }
         } else ""
         val json = when {
             raw.startsWith("{") && raw.endsWith("}") -> {
-                val activeField = ",\"shieldsActive\":$shieldsActive,\"popupsOk\":$popupsOk,\"bgPlay\":$bgPlay"
+                val activeField = ",\"shieldsActive\":$shieldsActive,\"popupsOk\":$popupsOk,\"bgPlay\":$bgPlay,\"xhrBridge\":$xhrBridge"
                 val deskField = if (desktopMode) ",\"desktop\":true" else ""
                 "${raw.dropLast(1)}$activeField$deskField}"
             }
             else -> {
                 val deskField = if (desktopMode) ",\"desktop\":true" else ""
-                "{\"css\":\"\",\"js\":\"\",\"proc\":[],\"shieldsActive\":$shieldsActive,\"popupsOk\":$popupsOk,\"bgPlay\":$bgPlay$deskField}"
+                "{\"css\":\"\",\"js\":\"\",\"proc\":[],\"shieldsActive\":$shieldsActive,\"popupsOk\":$popupsOk,\"bgPlay\":$bgPlay,\"xhrBridge\":$xhrBridge$deskField}"
             }
         }
         return WebResourceResponse(

@@ -23,7 +23,7 @@
   }
 
   function isSameOriginTextEligible(xhr) {
-    if (window.__yueSkipXhrBridge) return false;
+    if (!window.__yueEnableXhrBridge || window.__yueSkipXhrBridge) return false;
     var st = xhr.__yueState;
     if (!st || !st.async || st.aborted) return false;
     var rt = xhr.responseType;
@@ -35,10 +35,8 @@
 
   function emitEvent(xhr, type) {
     try {
-      var fn = xhr['on' + type];
-      var ev = new Event(type);
-      if (typeof fn === 'function') fn.call(xhr, ev);
-      xhr.dispatchEvent(ev);
+      // dispatchEvent already invokes xhr['on' + type]; calling both double-fires handlers.
+      xhr.dispatchEvent(new Event(type));
     } catch (_) {}
   }
 
@@ -46,6 +44,12 @@
     try {
       Object.defineProperty(xhr, prop, { value: val, configurable: true, writable: false });
     } catch (_) {}
+  }
+
+  function clearShadowProps(xhr) {
+    ['readyState', 'status', 'statusText', 'responseURL', 'responseText', 'response'].forEach(function (prop) {
+      try { delete xhr[prop]; } catch (_) {}
+    });
   }
 
   window.__yueXhrResolve = function (id, rawJson) {
@@ -71,6 +75,7 @@
       st.bridged = false;
       window.__yueSkipXhrBridge = true;
       try {
+        clearShadowProps(xhr);
         var savedRt = xhr.responseType;
         var savedTo = xhr.timeout;
         var savedWc = xhr.withCredentials;
@@ -118,6 +123,7 @@
   };
 
   OrigXHR.prototype.open = function (method, url, async) {
+    clearShadowProps(this);
     var isAsync = (async === undefined) ? true : !!async;
     var u = resolveUrl(url);
     this.__yueState = {

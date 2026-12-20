@@ -1,5 +1,17 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.2.2`
+
+Bản vá khắc phục lỗi **không tải được trang đăng nhập Instagram** (`"Đã xảy ra lỗi và không tải được trang"`) và sửa triệt để lỗi gọi đúp sự kiện / tái sử dụng `XMLHttpRequest` trong `xhr_bridge.js` — vẫn giữ trọn **`6.68 MB`** (trần `7.00 MB`), bảo toàn nguyên vẹn các bản vá cũ.
+
+- **Khắc phục lỗi tải trang đăng nhập Instagram & tương thích SPA (`YueSameOriginXhrBridge`, `ShieldsManager`, `shields_bootstrap.js`, `xhr_bridge.js`):**
+  - Giới hạn `YueSameOriginXhrBridge.shouldBridgeHost(host)` chỉ bật bridge Java `HttpURLConnection` cho các host thực sự cần: **host đã chấp nhận bỏ qua cảnh báo SSL** (chứng chỉ tự ký/hết hạn như `103.82.20.93`) và **địa chỉ IP trực tiếp** (IPv4/IPv6). Toàn bộ domain HTTPS thông thường (`instagram.com`, `facebook.com`, Google, ngân hàng, ...) chạy thẳng `XMLHttpRequest` gốc của Chromium — giữ nguyên HTTP/2, `Sec-Fetch-*`, `Sec-CH-UA-*`, `progress` events và TLS fingerprint chuẩn.
+  - Sửa lỗi `emitEvent()` gọi đúp `xhr['on' + type]` + `xhr.dispatchEvent(ev)` làm mọi `onreadystatechange` / `onload` / `onerror` chạy 2 lần liên tiếp trên các site có dùng bridge.
+  - Xóa các thuộc tính bị shadow (`readyState`, `status`, `statusText`, `responseURL`, `responseText`, `response`) khi gọi `open()` lại hoặc khi replay `fallback`, tránh kẹt đối tượng `XMLHttpRequest` được tái sử dụng.
+  - Truyền cờ `"xhrBridge"` qua `/__yue_shields_init__` và thêm kiểm tra phòng vệ phía native trong `handleXhrRequest`; bổ sung unit test `YueSameOriginXhrBridgeTest`.
+
+---
+
 ## `v1.2.1`
 
 Bản vá tập trung **chống popup quảng cáo khi bấm xem phim** (điển hình `motphimt.com` và các site WordPress dùng plugin `popup-protect`) và **bổ sung nút tua tới `+10s` trên cửa sổ PiP** — vẫn giữ trọn **`6.68 MB`** (trần `7.00 MB`).
