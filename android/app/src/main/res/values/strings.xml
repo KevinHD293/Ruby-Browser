@@ -729,6 +729,7 @@
     <string name="ota_err_pkg_lookup">Could not verify installed app version</string>
     <string name="ota_err_downgrade">Cannot install an older version (%1$d &lt; %2$d)</string>
     <string name="ota_err_cert_mismatch">Update security signature mismatch</string>
+    <string name="ota_err_cert_unreadable">Could not read update package signature</string>
     <string name="pip_bg_audio">Background audio</string>
     <string name="pip_third_action_title">Third PiP button</string>
     <string name="pip_third_action_desc">On 3-button devices (phones with 4+ slots always show both)</string>
