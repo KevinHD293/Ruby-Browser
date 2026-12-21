@@ -1,7 +1,13 @@
 package vn.tp.yue.ui
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -16,6 +22,7 @@ import vn.tp.yue.R
 import vn.tp.yue.core.TabManager
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.nativecore.YueNative
+import java.util.Random
 import kotlin.math.abs
 
 /**
@@ -73,14 +80,14 @@ class YueTabSwitcherView(
             android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(tintedWash, canvasBg, canvasBg)
         )
-        val moonWatermark = rubyMarkDrawable(
+        val confetti = RubyConfettiDrawable(
+            (context.getDrawable(R.drawable.ruby_mark)
+                ?: android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)).mutate(),
             palette.accent,
-            if (palette.isDark) 24 else 18
+            context.resources.displayMetrics.density
         )
-        background = android.graphics.drawable.LayerDrawable(arrayOf(bgGrad, moonWatermark)).apply {
-            setLayerGravity(1, Gravity.TOP or Gravity.END)
-            setLayerInset(1, 0, YueTheme.dp(context, 42f), YueTheme.dp(context, -8f), 0)
-            setLayerSize(1, YueTheme.dp(context, 64f), YueTheme.dp(context, 72f))
+        background = android.graphics.drawable.LayerDrawable(arrayOf(bgGrad, confetti)).apply {
+            setLayerGravity(1, Gravity.FILL)
         }
         visibility = View.VISIBLE
         renderHeader(tabs.size)
@@ -237,10 +244,13 @@ class YueTabSwitcherView(
         )
 
         val dockFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 240 else 248)
+        // Match upstream Yue: the dock only uses Liquid Glass when the active theme
+        // skin opts in; otherwise it falls back to a plain rounded surface.
+        val skinGlass = YueThemeEngine.activeSkin(context)?.honorLiquidGlass == true
         val dock = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, dockFill, palette.isDark, 26f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+            if (!(skinGlass && HonorLiquidGlassCompat.applyGlassIfActive(context, this, dockFill, palette.isDark, 26f, HonorLiquidGlassCompat.GlassStyle.LIQUID))) {
                 background = YueTheme.rounded(dockFill, 26f, context, palette.divider, 0.85f)
             }
             elevation = YueTheme.dpF(context, 8f)
@@ -862,4 +872,108 @@ class YueTabSwitcherView(
         const val MODE_HORIZONTAL = 2
         const val MODE_COMPACT_LIST = 3
     }
+}
+
+/**
+ * Scatters tinted "R" brand marks across the whole view like confetti:
+ * random positions (slight edge bleed), sizes, rotations, horizontal
+ * skews and opacities — regenerated every time the switcher opens.
+ */
+private class RubyConfettiDrawable(
+    private val mark: Drawable,
+    private val tint: Int,
+    private val density: Float
+) : Drawable() {
+
+    private class Piece(
+        val cx: Float,
+        val cy: Float,
+        val w: Float,
+        val h: Float,
+        val rotation: Float,
+        val skew: Float,
+        val alpha: Int
+    )
+
+    private var pieces: List<Piece> = emptyList()
+    private val matrix = Matrix()
+    private var alphaMul = 255
+
+    init {
+        mark.setTint(tint)
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) {
+            pieces = emptyList()
+            return
+        }
+        val rnd = Random()
+        val aspect = 204f / 228f
+        val bleed = 0.14f
+        // Jittered grid: one icon per cell so marks never clump together.
+        val cols = 4
+        val rows = 6
+        val cellW = w / cols
+        val cellH = h / rows
+        val list = ArrayList<Piece>(cols * rows)
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                val sizePx = (26f + rnd.nextFloat() * 96f) * density
+                list.add(
+                    Piece(
+                        cx = (c + rnd.nextFloat()) * cellW + (rnd.nextFloat() - 0.5f) * cellW * 0.4f,
+                        cy = (r + rnd.nextFloat()) * cellH + (rnd.nextFloat() - 0.5f) * cellH * 0.4f,
+                        w = sizePx * aspect,
+                        h = sizePx,
+                        rotation = rnd.nextFloat() * 360f,
+                        skew = (rnd.nextFloat() * 2f - 1f) * 0.4f,
+                        alpha = 10 + rnd.nextInt(26)
+                    )
+                )
+            }
+        }
+        // Shift the whole field slightly so edges aren't evenly populated either.
+        val offX = (rnd.nextFloat() - 0.5f) * cellW
+        val offY = (rnd.nextFloat() - 0.5f) * cellH
+        pieces = list.map { Piece(it.cx + offX, it.cy + offY, it.w, it.h, it.rotation, it.skew, it.alpha) }
+        invalidateSelf()
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (pieces.isEmpty()) return
+        for (p in pieces) {
+            canvas.save()
+            canvas.translate(p.cx, p.cy)
+            canvas.rotate(p.rotation)
+            if (p.skew != 0f) {
+                matrix.reset()
+                matrix.setSkew(p.skew, 0f)
+                canvas.concat(matrix)
+            }
+            mark.setBounds(
+                (-p.w / 2f).toInt(), (-p.h / 2f).toInt(),
+                (p.w / 2f).toInt(), (p.h / 2f).toInt()
+            )
+            mark.alpha = (p.alpha * alphaMul / 255).coerceIn(0, 255)
+            mark.draw(canvas)
+            canvas.restore()
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        alphaMul = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        mark.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

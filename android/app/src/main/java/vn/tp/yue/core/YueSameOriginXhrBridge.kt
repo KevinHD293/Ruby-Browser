@@ -63,7 +63,7 @@ class YueSameOriginXhrBridge(
             val origin = normalizeOrigin(sourceOrigin.toString()) ?: return@addWebMessageListener
             handleXhrRequest(view, tab, raw, origin)
         }
-        WebViewCompat.addDocumentStartJavaScript(wv, bridgeJs, setOf("*"))
+        WebViewCompat.addDocumentStartJavaScript(wv, YuePageGuard.wrap(bridgeJs), setOf("*"))
     }
 
     private fun handleXhrRequest(wv: WebView, tab: TabManager.BrowserTab, raw: String, sourceOrigin: String) {
@@ -88,9 +88,10 @@ class YueSameOriginXhrBridge(
             UserAgentManager.resolveFor(context, reqUrl, tab.desktopMode)
         }
 
+        val reqHost = runCatching { URL(reqUrl).host.orEmpty() }.getOrDefault("")
         executor.execute {
-            val resultJson = if (normalizeOrigin(reqUrl) != sourceOrigin) {
-                // Cross-origin: hand the request back to WebView's own XHR (normal CORS rules apply).
+            val resultJson = if (normalizeOrigin(reqUrl) != sourceOrigin || !shouldBridgeHost(reqHost)) {
+                // Cross-origin or normal domain site: let WebView's native XHR handle it intact.
                 FALLBACK_JSON
             } else {
                 executeHttp(reqUrl, method, sourceOrigin, pageUrl, ua, headersObj, body)
@@ -124,7 +125,7 @@ class YueSameOriginXhrBridge(
             try {
                 val url = URL(reqUrl)
                 val host = (url.host ?: "").lowercase()
-                conn = (url.openConnection() as HttpURLConnection).apply {
+                conn = (vn.tp.yue.core.YueNetBypass.open(url) as HttpURLConnection).apply {
                     // Redirects are followed manually so cookies never travel to another origin.
                     instanceFollowRedirects = false
                     connectTimeout = 12_000
@@ -299,6 +300,27 @@ class YueSameOriginXhrBridge(
         }
 
         private val bypassedCertFingerprints = ConcurrentHashMap<String, ByteArray>()
+
+        /**
+         * Only hijack same-origin XHRs on hosts that actually need the Java HTTP stack:
+         * - hosts where the user accepted a bypassed/self-signed SSL certificate (e.g. `103.82.20.93`), or
+         * - raw IP hosts (self-signed certs / anti-WebView novel servers).
+         * Normal HTTPS domains (Instagram, Facebook, banks, Google, ...) stay on Chromium's native XHR.
+         */
+        fun shouldBridgeHost(host: String): Boolean {
+            val h = host.trim().lowercase().trimEnd('.')
+            if (h.isEmpty()) return false
+            return bypassedCertFingerprints.containsKey(h) || isIpLiteral(h)
+        }
+
+        internal fun isIpLiteral(host: String): Boolean {
+            val h = host.trim().removePrefix("[").removeSuffix("]")
+            if (h.isEmpty()) return false
+            if (h.contains(':')) return h.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+            val parts = h.split('.')
+            if (parts.size != 4) return false
+            return parts.all { p -> p.isNotEmpty() && p.all { it.isDigit() } && (p.toIntOrNull() ?: 256) in 0..255 }
+        }
 
         fun trustBypassedCertificate(host: String, cert: SslCertificate?) {
             val cleanHost = YueNative.nativeExtractHost("https://$host/").ifEmpty { host.lowercase() }

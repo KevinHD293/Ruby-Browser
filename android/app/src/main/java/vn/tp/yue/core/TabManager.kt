@@ -40,7 +40,25 @@ class TabManager(
         var findActive: Boolean = false,
         var findQuery: String = "",
         var loadErrorDesc: String? = null,
+        /** Address already reloaded once for a blocked part, so a page never reloads in a loop. */
+        var bypassReloadedUrl: String = "",
         var pendingFoldBackParentId: Int = -1,
+        /** Address of the page that opened this window; only meaningful until its own first page loads. */
+        var openerUrl: String = "",
+        /** Snapshot of the link the person just tapped in the opener tab when this window was created. */
+        var openerLinkTapUrl: String = "",
+        var openerLinkTapMs: Long = 0L,
+        /** Auto-scroll (read-aloud style page scroll) is running in this tab's page. */
+        var autoScrollOn: Boolean = false,
+        /** When the person last tapped a player in this tab, 0 once they tapped something else. */
+        @Volatile var playerTapMs: Long = 0L,
+        /** The page now in this tab has a player. */
+        var playerSeen: Boolean = false,
+        /** The visible link the person just tapped, and when. */
+        var linkTapUrl: String = "",
+        var linkTapMs: Long = 0L,
+        /** That link opens in this tab rather than in a new one. */
+        var linkTapHere: Boolean = false,
         var needsRendererReload: Boolean = false,
         var inlineVideoBottomCss: Int = 0
     ) {
@@ -49,6 +67,8 @@ class TabManager(
         // so it can queue the next paragraph while the screen is locked.
         fun isMediaProtected(): Boolean = isMediaPlaying || (System.currentTimeMillis() - lastMediaPlayingMs) < 5_000L ||
             vn.tp.yue.userscripts.YueReadingSession.isActiveFor(id)
+        fun justTappedLink(url: String): Boolean = linkTapUrl.isNotEmpty() && linkTapUrl == url &&
+            System.currentTimeMillis() - linkTapMs < YuePlayerGuard.LINK_MS
         fun isVideoProtected(): Boolean = isVideoPlaying || (System.currentTimeMillis() - lastVideoPlayingMs) < 5_000L
     }
 
@@ -76,6 +96,20 @@ class TabManager(
         if (makeActive) {
             activeIndex = tabs.lastIndex
         }
+        return tab
+    }
+
+    /** Re-inserts a previously closed tab at [index] (clamped) and makes it active. */
+    fun restoreTabAt(index: Int, url: String, title: String): BrowserTab {
+        val tab = BrowserTab(
+            id = idGen.getAndIncrement(),
+            url = url,
+            title = title,
+            lastUsedSeq = ++seqCounter
+        )
+        val i = index.coerceIn(0, tabs.size)
+        tabs.add(i, tab)
+        activeIndex = i
         return tab
     }
 

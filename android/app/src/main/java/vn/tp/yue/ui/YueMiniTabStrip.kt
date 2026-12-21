@@ -65,7 +65,7 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
         textAlign = Paint.Align.CENTER
     }
     private val hint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 12f * density
+        textSize = 20f * density
         textAlign = Paint.Align.CENTER
     }
     private val cardPath = Path()
@@ -103,6 +103,22 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
     private var dragLastT = 0L
     private var dragVelY = 0f // px/ms, positive = moving up
     private var dragScale = 1f
+    private var liftArmed = false
+    // Velo TabStrip dismiss: the closed card keeps flying as a ghost while the
+    // remaining cards collapse into its slot; the tab closes when both finish.
+    private var ghostOn = false
+    private var ghostThumb: Bitmap? = null
+    private var ghostLabel = ""
+    private var ghostNtp = false
+    private var ghostX = 0f
+    private var ghostFromDy = 0f
+    private var ghostDy = 0f
+    private var ghostToDy = 0f
+    private var ghostStart = 0L
+    private var collapseFrom = -1
+    private var collapseStart = 0L
+    private var collapse = 0f
+    private var pendingClose = -1
     private var hintText = ""
     private var cardBg = 0
     private var accentColor = 0
@@ -150,6 +166,12 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
         gestureMode = 0
         dragIndex = -1
         dragDy = 0f
+        ghostOn = false
+        ghostThumb = null
+        collapseFrom = -1
+        collapse = 0f
+        pendingClose = -1
+        liftArmed = false
         hintText = "Rê để chọn tab · thả tay để mở"
         if (parent !== parentView) {
             (parentView?.parent as? android.view.ViewGroup)?.removeView(this)
@@ -246,22 +268,34 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
             appear = phaseFrom + (1f - phaseFrom) * e
             again = f < 1f
         }
-        // spring the dragged card back / finish its exit
-        if (gestureMode == 3) { // card exit animation
-            val f = min(1f, (android.os.SystemClock.uptimeMillis() - cardExitStart) / CARD_EXIT_MS)
-            dragDy = cardH * 1.6f * f
+        // Velo TabStrip: the dismissed card flies off as a ghost (ease-in) while
+        // the cards after it collapse into the gap (ease-out); the tab itself is
+        // closed once both animations are done.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (ghostOn) {
+            val f = min(1f, (now - ghostStart) / GHOST_MS)
+            ghostDy = ghostFromDy + (ghostToDy - ghostFromDy) * f * f
             if (f >= 1f) {
-                val idx = dragIndex
-                gestureMode = 0
-                dragIndex = -1
-                dragDy = 0f
-                dragScale = 1f
-                if (idx >= 0) host.closeTab(idx)
-                refreshData()
+                ghostOn = false
+                ghostThumb = null
             }
             again = true
-        } else if (dragIndex >= 0 && dragDy > 0f) {
-            // direct finger tracking: nothing to integrate
+        }
+        if (collapseFrom >= 0) {
+            val f = min(1f, (now - collapseStart) / COLLAPSE_MS)
+            collapse = (1f - f) * (1f - f) * (1f - f)
+            if (f >= 1f) {
+                collapseFrom = -1
+                collapse = 0f
+            }
+            again = true
+        }
+        if (pendingClose >= 0 && !ghostOn && collapseFrom < 0) {
+            val idx = pendingClose
+            pendingClose = -1
+            host.closeTab(idx)
+            refreshData()
+            again = true
         }
         val want = targetScroll(width)
         val d = want - scroll
@@ -318,7 +352,8 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
         if (abs(x - openX) > 16f * density) movedSinceOpen = true
         if (!movedSinceOpen) return
         val w = width
-        setSelected(stripIndexForX(x - margin, max(1f, w - 2 * margin), count))
+        // Slot `count` is the trailing "+" card: scrubbing onto it opens a new tab.
+        setSelected(stripSlotForX(x - margin, max(1f, w - 2 * margin), count))
     }
 
     fun endScrub(cancelled: Boolean) {
@@ -327,7 +362,12 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
         if (cancelled) {
             close(-1)
         } else if (movedSinceOpen) {
-            close(selected)
+            if (selected >= count) {
+                host.newTab()
+                close(-1)
+            } else {
+                close(selected)
+            }
         } else {
             tapMode = true
             hintText = "Chạm để mở tab · vuốt lên thẻ để đóng"
@@ -336,7 +376,8 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
     }
 
     private fun setSelected(i: Int) {
-        if (i != selected && i in 0 until count) {
+        // `count` is the trailing "+" (new tab) slot while scrubbing.
+        if (i != selected && i in 0..count) {
             selected = i
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             kick()
@@ -346,7 +387,7 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
     // ------------------------------------------------------------------ touch (tap mode + card close)
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (closing || gestureMode == 3) return true
+        if (closing || pendingClose >= 0) return true
         if (!tapMode) return true // the opening gesture is fed via scrubTo / endScrub
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -360,6 +401,7 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
                 dragDy = 0f
                 dragScale = 1f
                 dragVelY = 0f
+                liftArmed = false
                 dragLastY = ev.y
                 dragLastT = ev.eventTime
                 if (i >= 0) setSelected(i)
@@ -386,6 +428,11 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
                         dragLastY = ev.y
                         dragLastT = now
                         dragDy = max(0f, downY - ev.y)
+                        val armed = dragDy >= cardH * 0.33f
+                        if (armed != liftArmed) {
+                            liftArmed = armed
+                            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
                         invalidate()
                     }
                 }
@@ -393,11 +440,8 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
             }
             MotionEvent.ACTION_UP -> {
                 if (gestureMode == 2) {
-                    if (dragIndex >= 0 && (dragDy > cardH * 0.3f || dragVelY > 0.45f)) {
-                        // fly the card off and close the tab (mode 3 animates in frame())
-                        gestureMode = 3
-                        cardExitStart = android.os.SystemClock.uptimeMillis()
-                        kick()
+                    if (dragIndex >= 0 && dismissOnRelease(dragDy, dragVelY * 1000f)) {
+                        dismissCard(dragIndex)
                     } else {
                         animateDragBack()
                         gestureMode = 0
@@ -410,7 +454,7 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
                             host.newTab()
                             close(-1)
                         }
-                        downOnCards -> close(selected)
+                        downOnCards -> close(selected.takeIf { it in 0 until count } ?: -1)
                         still -> close(-1)
                     }
                     gestureMode = 0
@@ -421,6 +465,10 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
             MotionEvent.ACTION_CANCEL -> {
                 if (gestureMode == 2) animateDragBack()
                 gestureMode = 0
+                dragIndex = -1
+                dragDy = 0f
+                dragScale = 1f
+                liftArmed = false
                 downIndex = -1
                 downPlus = false
                 return true
@@ -429,10 +477,77 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
         }
     }
 
-    private var cardExitStart = 0L
     private val IN_MS = 220f
     private val OUT_MS = 160f
-    private val CARD_EXIT_MS = 170f
+    private val GHOST_MS = 200f
+    private val COLLAPSE_MS = 220f
+    private val flingPx get() = density * 650f // px/s, Velo stripDismissOnRelease
+
+    /** Velo stripDismissOnRelease: [dy] upward px so far, [velY] px/s (positive = up). */
+    private fun dismissOnRelease(dy: Float, velY: Float): Boolean {
+        if (cardH <= 0f) return false
+        if (dy >= cardH * 0.33f) {
+            return velY == 0f || velY > 0f || abs(velY) < flingPx
+        }
+        return dy > cardH * 0.12f && abs(velY) >= flingPx && velY > 0f
+    }
+
+    /**
+     * Velo dismissCard: the card leaves the row at once and keeps flying upward as a
+     * ghost (ease-in, fade by distance); the cards after it slide into the gap
+     * (ease-out). [pendingClose] fires host.closeTab once both are done.
+     */
+    private fun dismissCard(index: Int) {
+        if (index < 0 || index >= count) {
+            gestureMode = 0
+            dragIndex = -1
+            dragDy = 0f
+            return
+        }
+        ghostThumb = thumbs.getOrNull(index)
+        ghostLabel = labels.getOrNull(index) ?: ""
+        ghostNtp = ntpFlags.getOrNull(index) == true
+        ghostX = index * (cardW + gap) - scroll
+        ghostFromDy = dragDy
+        ghostDy = dragDy
+        ghostToDy = height + cardH
+        ghostStart = android.os.SystemClock.uptimeMillis()
+        ghostOn = true
+        val nl = ArrayList<String>(count - 1)
+        val nt = ArrayList<Bitmap?>(count - 1)
+        val nf = BooleanArray(count - 1)
+        var w = 0
+        for (i in 0 until count) {
+            if (i == index) continue
+            nl.add(labels[i])
+            nt.add(thumbs[i])
+            nf[w] = ntpFlags[i]
+            w++
+        }
+        labels = nl.toTypedArray()
+        thumbs = nt.toTypedArray()
+        ntpFlags = nf
+        count--
+        selected = when {
+            count <= 0 -> -1
+            else -> {
+                var s = selected
+                if (s > index) s--
+                s.coerceIn(0, count - 1)
+            }
+        }
+        collapseFrom = index
+        collapseStart = android.os.SystemClock.uptimeMillis()
+        collapse = 1f
+        pendingClose = index
+        gestureMode = 0
+        dragIndex = -1
+        dragDy = 0f
+        dragScale = 1f
+        liftArmed = false
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        kick()
+    }
 
     /** Springs the dragged card back to its place. */
     private fun animateDragBack() {
@@ -464,7 +579,7 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
     // ------------------------------------------------------------------ drawing
 
     override fun onDraw(canvas: Canvas) {
-        if (count == 0) return
+        if (count == 0 && !ghostOn) return
         scrim.alpha = (0x73 * appear).toInt()
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
         val top = rowTop()
@@ -474,15 +589,16 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
         label.alpha = a
         val bg = host.pageBackground()
         for (i in 0 until count) {
-            val left = i * (cardW + gap) - scroll
+            var left = i * (cardW + gap) - scroll
+            if (collapseFrom >= 0 && i >= collapseFrom) left += collapse * (cardW + gap)
             if (left > width || left + cardW < 0f) continue
             val sel = i == selected
-            // Ruby: a card being swipe-closed flies up and fades
+            // Ruby: a card being swipe-closed flies up and fades (Velo stripDragAlpha)
             var dy = 0f
             var cardAlpha = 1f
             if (i == dragIndex && dragDy > 0f) {
                 dy = -dragDy
-                cardAlpha = (1f - dragDy / (cardH * 1.6f)).coerceIn(0f, 1f)
+                cardAlpha = 1f - min(1f, dragDy / cardH) * 0.65f
                 dragScale = (1f - dragDy / (cardH * 4f)).coerceIn(0.88f, 1f)
             }
             val save = canvas.save()
@@ -532,8 +648,9 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
             }
             canvas.restoreToCount(save)
         }
-        // Trailing "+" card: quick new tab
-        val plusLeft = count * (cardW + gap) - scroll
+        // Trailing "+" card: quick new tab (slides with the collapse too)
+        var plusLeft = count * (cardW + gap) - scroll
+        if (collapseFrom >= 0) plusLeft += collapse * (cardW + gap)
         if (plusLeft <= width && plusLeft + cardW >= 0f) {
             val save = canvas.save()
             canvas.translate(plusLeft, top)
@@ -557,10 +674,57 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
             }
             canvas.drawText("+", cardW / 2f, imgH / 2f + 10f * density, plus)
             canvas.restore()
+            if (selected == count) {
+                ring.alpha = a
+                canvas.drawPath(cardPath, ring)
+            }
+            canvas.restoreToCount(save)
+        }
+        // Velo ghost: the dismissed card keeps flying up and fading after leaving the row.
+        if (ghostOn) {
+            val gAlpha = (a * (1f - min(1f, ghostDy / cardH) * 0.65f)).toInt()
+            val save = canvas.save()
+            canvas.translate(ghostX, top - ghostDy)
+            canvas.scale(0.96f, 0.96f, cardW / 2f, if (direction < 0) cardH else 0f)
+            canvas.save()
+            card.alpha = gAlpha
+            img.alpha = gAlpha
+            label.alpha = gAlpha
+            canvas.drawPath(cardPath, card)
+            canvas.save()
+            canvas.clipPath(imgPath)
+            val c = card.color
+            card.color = bg
+            canvas.drawRect(0f, 0f, cardW, imgH, card)
+            card.color = c
+            val b = ghostThumb
+            if (b != null && b.width > 0 && !b.isRecycled) {
+                val k = cardW / b.width
+                matrix.setScale(k, k)
+                canvas.drawBitmap(b, matrix, img)
+            } else if (ghostNtp) {
+                rubyMark?.let { m ->
+                    val mw = cardW * 0.3f
+                    val mh = mw * 228f / 204f
+                    m.setBounds(
+                        ((cardW - mw) / 2).toInt(), ((imgH - mh) / 2).toInt(),
+                        ((cardW + mw) / 2).toInt(), ((imgH + mh) / 2).toInt()
+                    )
+                    m.draw(canvas)
+                }
+            } else {
+                val letter = ghostLabel.firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+                val tp = TextPaint(label).apply { textAlign = Paint.Align.CENTER }
+                tp.color = accentColor
+                canvas.drawText(letter, cardW / 2f, imgH / 2f + 8f * density, tp)
+            }
+            canvas.restore()
+            canvas.drawText(ghostLabel, cardW / 2f, imgH + 17f * density, label)
+            canvas.restoreToCount(save)
             canvas.restoreToCount(save)
         }
         hint.alpha = (0xE6 * appear).toInt()
-        val hy = if (direction < 0) top - 14f * density else top + cardH + 24f * density
+        val hy = if (direction < 0) top - 26f * density else top + cardH + 40f * density
         canvas.drawText(hintText, width / 2f, hy, hint)
     }
 
@@ -576,6 +740,14 @@ class YueMiniTabStrip(context: Context, private val host: Host) : View(context) 
             if (width <= 0f) return 0
             val i = floor(max(0f, min(width - 0.001f, x)) / width * count).toInt()
             return max(0, min(count - 1, i))
+        }
+
+        /** Scrub mapping with the trailing "+" card included: returns 0..count (count = new tab). */
+        fun stripSlotForX(x: Float, width: Float, count: Int): Int {
+            if (count <= 0) return -1
+            if (width <= 0f) return 0
+            val i = floor(max(0f, min(width - 0.001f, x)) / width * (count + 1)).toInt()
+            return max(0, min(count, i))
         }
     }
 }

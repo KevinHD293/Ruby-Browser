@@ -100,7 +100,7 @@ object LinkRefresher {
                     setRequestProperty("Range", "bytes=0-0")
                     if (referer.isNotEmpty()) setRequestProperty("Referer", referer)
                     if (current.startsWith("https://") &&
-                        YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(referer)
+                        !current.contains(".googlevideo.com/videoplayback", ignoreCase = true)
                     ) {
                         CookieManager.getInstance().getCookie(current)?.takeIf { it.isNotEmpty() }?.let { setRequestProperty("Cookie", it) }
                     }

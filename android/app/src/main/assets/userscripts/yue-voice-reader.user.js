@@ -1,5 +1,6 @@
 // ==UserScript==
-// @name         Yue Voice — Đọc truyện và báo
+// @name         Ruby Voice
+// @x-builtin-id yue-voice-reader
 // @namespace    https://doccosau.github.io/Yue-Browser/
 // @version      1.4.1
 // @description  Đọc to truyện chữ và bài báo trên mọi trang web. Giọng Microsoft Edge miễn phí (Hoài My, Nam Minh và hàng trăm giọng khác, cần mạng) hoặc giọng có sẵn trên máy. Tự sang chương mới, hẹn giờ tắt, tô sáng đoạn và từng từ đang đọc.
@@ -494,7 +495,7 @@
   function publishSession() {
     if (typeof GM_tts.setSession !== 'function' || !state.playing) return;
     GM_tts.setSession({
-      title: (document.title || location.hostname || 'Yue Voice').trim(),
+      title: (document.title || location.hostname || 'Ruby Voice').trim(),
       index: state.index,
       total: state.chunks.length,
       playing: !state.paused
@@ -882,7 +883,7 @@
     if (!p) {
       p = el('div', 'player');
       p.setAttribute('role', 'region');
-      p.setAttribute('aria-label', 'Yue Voice');
+      p.setAttribute('aria-label', 'Ruby Voice');
       ui.root.appendChild(p);
       ui.player = p;
     }
@@ -893,7 +894,7 @@
     ic.appendChild(icon('headphones', 20));
     top.appendChild(ic);
     var tx = el('div', 'p-tx');
-    tx.appendChild(el('div', 'p-title', (document.title || 'Yue Voice').trim()));
+    tx.appendChild(el('div', 'p-title', (document.title || 'Ruby Voice').trim()));
     tx.appendChild(el('div', 'p-sub', 'Đoạn ' + (state.index + 1) + ' / ' + state.chunks.length + ' · ' + engineLabel()));
     top.appendChild(tx);
     top.appendChild(iconBtn('ghost', 'close', 'Dừng đọc', stopReading));
@@ -939,7 +940,7 @@
       restartCurrent();
     });
     ctl.appendChild(speed);
-    ctl.appendChild(iconBtn('', 'settings', 'Cài đặt Yue Voice', openSettings));
+    ctl.appendChild(iconBtn('', 'settings', 'Cài đặt Ruby Voice', openSettings));
     p.appendChild(ctl);
     updateFab();
   }
@@ -959,7 +960,7 @@
     hic.appendChild(icon('headphones', 20));
     head.appendChild(hic);
     var htx = el('div', 'head-tx');
-    htx.appendChild(el('div', 'title', 'Yue Voice'));
+    htx.appendChild(el('div', 'title', 'Ruby Voice'));
     htx.appendChild(el('div', 'subtitle', 'Đọc truyện & báo · ' + engineLabel()));
     head.appendChild(htx);
     col.appendChild(head);
@@ -1228,11 +1229,11 @@
   }
 
   var PREVIEW_TEXTS = {
-    vi: 'Xin chào, đây là giọng đọc của trình duyệt Yue. Chúc bạn nghe truyện vui vẻ.',
-    zh: '你好，这是 Yue 浏览器的朗读声音，祝你听书愉快。',
-    ja: 'こんにちは、Yue ブラウザの読み上げ音声です。',
-    ko: '안녕하세요, Yue 브라우저의 읽기 음성입니다.',
-    en: 'Hello, this is the Yue browser reading voice. Enjoy your stories.'
+    vi: 'Xin chào, đây là giọng đọc của trình duyệt Ruby. Chúc bạn nghe truyện vui vẻ.',
+    zh: '你好，这是 Ruby 浏览器的朗读声音，祝你听书愉快。',
+    ja: 'こんにちは、Ruby ブラウザの読み上げ音声です。',
+    ko: '안녕하세요, Ruby 브라우저의 읽기 음성입니다.',
+    en: 'Hello, this is the Ruby browser reading voice. Enjoy your stories.'
   };
 
   function previewVoice(btn) {
@@ -1268,7 +1269,7 @@
     var scrim = el('div', 'scrim');
     var sheet = el('div', 'sheet');
     sheet.setAttribute('role', 'dialog');
-    sheet.setAttribute('aria-label', 'Cài đặt Yue Voice');
+    sheet.setAttribute('aria-label', 'Cài đặt Ruby Voice');
     sheet.appendChild(el('div', 'handle'));
     var scroll = el('div', 'scroll');
     sheet.appendChild(scroll);
@@ -1370,4 +1371,16 @@
       setTimeout(startReading, 600);
     }
   } catch (_) {}
+
+  // Native hook for the Ruby Voice toolbar tile (YueBrowserActivity -> window.__yueRubyVoice).
+  window.__yueRubyVoice = {
+    start: startReading,
+    stop: stopReading,
+    togglePause: togglePause,
+    openSettings: openSettings,
+    fabEnabled: function () { return getShowFab(); },
+    setFabEnabled: function (on) { GM_setValue('show_fab_button', !!on); updateFab(); },
+    isPlaying: function () { return !!state.playing; },
+    isPaused: function () { return !!state.paused; }
+  };
 })();

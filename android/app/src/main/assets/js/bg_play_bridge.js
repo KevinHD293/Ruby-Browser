@@ -141,7 +141,7 @@
       var x = typeof touch.clientX === 'number' ? touch.clientX : -1;
       var y = typeof touch.clientY === 'number' ? touch.clientY : -1;
       if (x >= 0 && y >= 0) {
-        var vids = document.querySelectorAll('video');
+        var vids = vidsForTap();
         for (var i = 0; i < vids.length; i++) {
           var r = vids[i].getBoundingClientRect();
           if (r.width >= 120 && r.height >= 80 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
@@ -348,6 +348,92 @@
     });
   }
 
+  // 2b. Shadow-DOM piercing media discovery (Velo collectAllVideos port):
+  // querySelectorAll never enters shadow roots, so web-component players were invisible.
+  function deepQueryAll(sel, root, out, depth) {
+    out = out || [];
+    depth = depth || 0;
+    if (!root || depth > 6) return out;
+    try {
+      var els = root.querySelectorAll(sel);
+      for (var i = 0; i < els.length; i++) out.push(els[i]);
+    } catch (_) {}
+    try {
+      var all = root.querySelectorAll('*');
+      for (var j = 0; j < all.length; j++) {
+        if (all[j].shadowRoot) deepQueryAll(sel, all[j].shadowRoot, out, depth + 1);
+      }
+    } catch (_) {}
+    return out;
+  }
+  function deepMediaAll(sel, root) { return deepQueryAll(sel, root || document, [], 0); }
+  var tapVidCache = null, tapVidCacheT = 0;
+  function vidsForTap() {
+    var n = Date.now();
+    if (tapVidCache && n - tapVidCacheT < 1500) return tapVidCache;
+    tapVidCache = deepMediaAll('video');
+    tapVidCacheT = n;
+    return tapVidCache;
+  }
+
+  // Media events are not composed: they never cross a shadow boundary, so elements found
+  // inside shadow roots need their own listeners (light-DOM dupes are harmless).
+  function bindMediaDeep(el) {
+    if (!el || el.__yueBound) return;
+    el.__yueBound = 1;
+    el.addEventListener('play', function () {
+      activeMedia = el; userPausedExplicitly = false; lastPlayingMs = Date.now();
+      notifyMediaState(true, el);
+      var src = bestMediaUrl(el);
+      if (src) reportSniffed(src, el.tagName === 'VIDEO' ? 'video' : 'audio', false);
+    });
+    el.addEventListener('playing', function () {
+      activeMedia = el; userPausedExplicitly = false; lastPlayingMs = Date.now();
+      notifyMediaState(true, el);
+    });
+    el.addEventListener('timeupdate', function () {
+      if (el.paused) return;
+      activeMedia = el;
+      var now = Date.now(); lastPlayingMs = now;
+      if (now - lastTimeSyncMs >= 3000) { lastTimeSyncMs = now; notifyMediaState(true, el, false); }
+    });
+    el.addEventListener('seeked', function () {
+      lastTimeSyncMs = Date.now();
+      notifyMediaState(!el.paused, el, true);
+    });
+    el.addEventListener('pause', function () {
+      var now = Date.now();
+      var recentTap = (now - lastUserTapMs) <= 850;
+      var protectedMode = bgEnabled && (fsPipActive || inBackground || now <= bgGuardUntil);
+      if (protectedMode && !recentTap && !userPausedExplicitly && !el.ended && (now - lastAutoResumeMs) > 900) {
+        lastAutoResumeMs = now;
+        setTimeout(function () {
+          try {
+            if (el.paused && !el.ended && !userPausedExplicitly && bgEnabled) el.play().catch(function () {});
+          } catch (_) {}
+        }, 120);
+        return;
+      }
+      if (Date.now() < stopSuppressUntil) return;
+      notifyMediaState(false, el);
+    });
+    el.addEventListener('ended', function () {
+      if (Date.now() < stopSuppressUntil) return;
+      notifyMediaState(false, el);
+    });
+  }
+  function scanMediaDeep() {
+    try {
+      var els = deepMediaAll('video,audio');
+      for (var i = 0; i < els.length; i++) bindMediaDeep(els[i]);
+    } catch (_) {}
+  }
+  function kickMediaScan() { scanMediaDeep(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', kickMediaScan);
+  else kickMediaScan();
+  window.addEventListener('load', kickMediaScan);
+  setInterval(kickMediaScan, 3000);
+
   // 3. Listen to BOTH <video> and <audio> events (main frame + iframes!)
   function isMediaEl(el) {
     return el && (el.tagName === 'VIDEO' || el.tagName === 'AUDIO');
@@ -424,7 +510,7 @@
   // Forward control commands from top frame to child iframes (strictly require ev.source === window.top)
   window.addEventListener('message', function (ev) {
     try {
-      if (window.top && ev.source !== window.top) return;
+      if (ev.source !== window.parent) return;
       var d = ev.data;
       if (d && d.__yueFwd === 1 && typeof window.__yueControl === 'function') {
         window.__yueControl(d.cmd, d.arg, true);
@@ -690,7 +776,7 @@
   } catch (_) {}
 
   function probeAllDomMedia() {
-    var els = document.querySelectorAll('video, audio, source');
+    var els = deepMediaAll('video, audio, source');
     for (var i = 0; i < els.length; i++) {
       var u = els[i].currentSrc || els[i].src || '';
       if (u && (u.startsWith('http://') || u.startsWith('https://'))) {
@@ -764,7 +850,7 @@
       ? activeMedia
       : null;
     if (!target) {
-      var vids = document.querySelectorAll('video');
+      var vids = deepMediaAll('video');
       var bestArea = 0;
       for (var vi = 0; vi < vids.length; vi++) {
         var v = vids[vi];
@@ -837,7 +923,7 @@
     var fe = document.fullscreenElement || document.webkitFullscreenElement;
     if (!fe) return null;
     if (fe.tagName === 'VIDEO') return fe;
-    var vids = fe.querySelectorAll ? fe.querySelectorAll('video') : [];
+    var vids = fe.querySelectorAll ? deepMediaAll('video', fe) : [];
     var best = null;
     var bestArea = 0;
     for (var i = 0; i < vids.length; i++) {
@@ -965,7 +1051,7 @@
   // 6. Control API invoked exclusively from Kotlin via evaluateJavascript
   function findTargetMedia() {
     if (activeMedia && activeMedia.isConnected) return activeMedia;
-    var list = document.querySelectorAll('video, audio');
+    var list = deepMediaAll('video, audio');
     for (var i = 0; i < list.length; i++) {
       if (!list[i].paused) return list[i];
     }
@@ -1012,7 +1098,7 @@
   }
 
   window.__yueControl = function (cmd, arg, fromFwd) {
-    if (!fromFwd && isTop && window.frames && window.frames.length) {
+    if (window.frames && window.frames.length) {
       for (var f = 0; f < window.frames.length; f++) {
         try { window.frames[f].postMessage({ __yueFwd: 1, cmd: cmd, arg: arg }, '*'); } catch (_) {}
       }

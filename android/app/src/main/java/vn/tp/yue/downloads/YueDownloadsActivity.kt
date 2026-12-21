@@ -566,6 +566,29 @@ class YueDownloadsActivity : Activity() {
     private fun showRowMenu(row: DisplayRow) {
         val items = mutableListOf<YueDialogs.MenuItem>()
         if (row.effectiveStatus == DownloadCoordinator.STATUS_COMPLETED && row.openableUri != null) {
+            val uri = row.openableUri
+            val fname = row.record.filename
+            if (fname.endsWith(".webm", ignoreCase = true)) {
+                items += YueDialogs.MenuItem(getString(R.string.download_action_remux_opus), YueIcons.AUDIO) {
+                    vn.tp.yue.media.AudioConvertRunner.remuxOpusFromUri(this, uri, fname, false) {
+                        startRefreshLoop()
+                    }
+                }
+            }
+            if (vn.tp.yue.media.MediaAudioTool.canExtractM4a(fname)) {
+                items += YueDialogs.MenuItem(getString(R.string.download_action_extract_m4a), YueIcons.AUDIO) {
+                    vn.tp.yue.media.AudioConvertRunner.extractM4aFromUri(this, uri, fname, false) {
+                        startRefreshLoop()
+                    }
+                }
+            }
+            if (vn.tp.yue.media.MediaAudioTool.canConvertToMp3(fname)) {
+                items += YueDialogs.MenuItem(getString(R.string.download_action_convert_mp3), YueIcons.AUDIO) {
+                    vn.tp.yue.media.AudioConvertRunner.convertToMp3FromUri(this, uri, fname, incognito = false) {
+                        startRefreshLoop()
+                    }
+                }
+            }
             items += YueDialogs.MenuItem(getString(R.string.download_action_share), YueIcons.SHARE) {
                 shareDownloadedItem(row)
             }

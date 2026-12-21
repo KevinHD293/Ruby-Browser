@@ -54,6 +54,9 @@ object YueTtsController {
     @Volatile
     private var triedGoogleFallback: Boolean = false
 
+    @Volatile
+    private var viVoiceReminderShown: Boolean = false
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val utteranceTargets = ConcurrentHashMap<String, WeakReference<WebView>>()
     private var activeTabId: Int = -1
@@ -196,6 +199,14 @@ object YueTtsController {
             return
         }
 
+        if (avail < TextToSpeech.LANG_AVAILABLE && req.lang.startsWith("vi", ignoreCase = true)) {
+            // Never let a Chinese/CN-ROM engine read Vietnamese text aloud.
+            dispatchDirect(req.webViewRef.get(), req.utteranceId, "missing_voice", targetLocale.toLanguageTag())
+            dispatchDirect(req.webViewRef.get(), req.utteranceId, "done", "")
+            remindVietnameseVoiceOnce(ctx)
+            return
+        }
+
         activeTabId = req.tabId
         utteranceTargets[req.utteranceId] = req.webViewRef
         requestAudioFocus()
@@ -228,6 +239,7 @@ object YueTtsController {
 
     fun stop(tabId: Int = -1) {
         YueEdgeTts.stop(tabId)
+        YueCloudTts.stop(tabId)
         mainHandler.post {
             if (tabId > 0 && activeTabId != tabId) return@post
             pending = null
@@ -244,6 +256,24 @@ object YueTtsController {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             ctx.startActivity(intent)
+        }
+    }
+
+    /** One-time nudge toward the system TTS settings when no Vietnamese voice exists. */
+    private fun remindVietnameseVoiceOnce(ctx: Context) {
+        if (viVoiceReminderShown) return
+        viVoiceReminderShown = true
+        mainHandler.post {
+            vn.tp.yue.ui.YueDialogs.showConfirm(
+                ctx = ctx,
+                title = ctx.getString(vn.tp.yue.R.string.tts_missing_vi_title),
+                message = ctx.getString(vn.tp.yue.R.string.tts_missing_vi_body),
+                positiveText = ctx.getString(vn.tp.yue.R.string.tts_missing_vi_open),
+                negativeText = ctx.getString(vn.tp.yue.R.string.cancel),
+                iconPath = vn.tp.yue.ui.YueIcons.INFO,
+                palette = null,
+                onPositive = { openEngineSettings(ctx) }
+            )
         }
     }
 

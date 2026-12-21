@@ -146,7 +146,9 @@ object DownloadCoordinator {
         refererUrl: String,
         mimeType: String,
         incognito: Boolean,
-        thumbUrl: String = ""
+        thumbUrl: String = "",
+        userAgent: String = "",
+        convertToMp3: Boolean = false
     ) {
         if (url.startsWith("data:", ignoreCase = true)) {
             saveDataUriDownload(ctx, url, filename, refererUrl, incognito)
@@ -194,6 +196,8 @@ object DownloadCoordinator {
                 putExtra(YueDownloadService.EXTRA_INCOGNITO, incognito)
                 putExtra(YueDownloadService.EXTRA_IS_HLS, false)
                 putExtra(YueDownloadService.EXTRA_PART_PATH, partFile.absolutePath)
+                if (userAgent.isNotBlank()) putExtra(YueDownloadService.EXTRA_UA, userAgent)
+                if (convertToMp3) putExtra(YueDownloadService.EXTRA_CONVERT_MP3, true)
             }
         )
         YueToast.show(ctx, ctx.getString(R.string.download_toast_started, safeName), YueToast.Kind.DOWNLOAD)
@@ -263,7 +267,8 @@ object DownloadCoordinator {
         incognito: Boolean,
         extraAudioUrl: String = "",
         audioOnly: Boolean = false,
-        thumbUrl: String = ""
+        thumbUrl: String = "",
+        convertToMp3: Boolean = false
     ) {
         val appCtx = ctx.applicationContext
         val taskId = -nextTaskId()
@@ -304,6 +309,7 @@ object DownloadCoordinator {
                 putExtra(YueDownloadService.EXTRA_IS_HLS, true)
                 putExtra(YueDownloadService.EXTRA_AUDIO_URL, extraAudioUrl)
                 putExtra(YueDownloadService.EXTRA_AUDIO_ONLY, audioOnly)
+                if (convertToMp3) putExtra(YueDownloadService.EXTRA_CONVERT_MP3, true)
             }
         )
         YueToast.show(ctx, ctx.getString(R.string.download_toast_started, finalName), YueToast.Kind.DOWNLOAD)
@@ -659,8 +665,88 @@ object DownloadCoordinator {
         return "${stem}_${System.currentTimeMillis()}$ext"
     }
 
-    fun probeRemoteMetaQuick(ctx: Context, url: String, referer: String, incognito: Boolean): RemoteProbeMeta? {
+    /**
+     * Publishes an extracted or converted audio file into `Music/Yue` (API 29+ via MediaStore.Audio),
+     * falling back to `MediaStore.Downloads` or `filesDir/downloads` if MediaStore.Audio rejects it.
+     */
+    fun exportAudioFileToMusic(ctx: Context, srcFile: File, rawFilename: String, mimeType: String): Triple<Uri, Long, String>? {
+        val cleanName = sanitizeFileName(rawFilename)
+        val dot = cleanName.lastIndexOf('.')
+        val stem = if (dot > 0) cleanName.substring(0, dot) else cleanName
+        val ext = if (dot > 0) cleanName.substring(dot) else ".m4a"
+        val mime = mimeType.ifBlank { guessMimeFromName(cleanName) }
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            val resolver = ctx.contentResolver
+            val candidateName = resolveAvailableMusicName(ctx, stem, ext)
+            val relPath = "${Environment.DIRECTORY_MUSIC}/Yue"
+            val cv = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, candidateName)
+                put(MediaStore.Audio.Media.MIME_TYPE, mime)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, relPath)
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            val uri = runCatching { resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cv) }.getOrNull()
+            if (uri != null) {
+                var written = 0L
+                val ok = try {
+                    val os = resolver.openOutputStream(uri) ?: error("null output stream")
+                    os.use { out ->
+                        FileInputStream(srcFile).use { input ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                written += n
+                            }
+                            out.flush()
+                        }
+                    }
+                    resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+                    true
+                } catch (_: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    false
+                }
+                if (ok) return Triple(uri, written, candidateName)
+            }
+        }
+        return exportCompletedPartFile(ctx, srcFile, cleanName, mime)
+    }
+
+    private fun resolveAvailableMusicName(ctx: Context, stem: String, ext: String): String {
+        if (Build.VERSION.SDK_INT < 29) return "$stem$ext"
+        var candidate = "$stem$ext"
+        var idx = 1
+        while (idx <= 99) {
+            val exists = try {
+                ctx.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Audio.Media.DISPLAY_NAME),
+                    "${MediaStore.Audio.Media.DISPLAY_NAME} = ?",
+                    arrayOf(candidate),
+                    null
+                )?.use { it.moveToFirst() } ?: false
+            } catch (_: Exception) {
+                false
+            }
+            if (!exists) return candidate
+            candidate = "$stem ($idx)$ext"
+            idx++
+        }
+        return "${stem}_${System.currentTimeMillis()}$ext"
+    }
+
+    fun probeRemoteMetaQuick(
+        ctx: Context,
+        url: String,
+        referer: String,
+        incognito: Boolean,
+        userAgent: String = ""
+    ): RemoteProbeMeta? {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        if (DownloadHeaders.isSensitiveOrSignedUrl(url)) return null
         var conn: HttpURLConnection? = null
         return try {
             var current = url
@@ -672,11 +758,11 @@ object DownloadCoordinator {
                     requestMethod = "HEAD"
                     connectTimeout = 1300
                     readTimeout = 1300
-                    setRequestProperty("User-Agent", UserAgentManager.cleanMobileUserAgent(ctx))
+                    setRequestProperty("User-Agent", userAgent.ifBlank { UserAgentManager.cleanMobileUserAgent(ctx) })
                     val refHeader = vn.tp.yue.media.SniffRules.refererHeader(referer)
                     if (refHeader.isNotEmpty()) setRequestProperty("Referer", refHeader)
                     if (!incognito && current.startsWith("https://") &&
-                        YueNative.nativeExtractOrigin(current) == YueNative.nativeExtractOrigin(referer)
+                        !current.contains(".googlevideo.com/videoplayback", ignoreCase = true)
                     ) {
                         CookieManager.getInstance().getCookie(current)?.takeIf { it.isNotEmpty() }?.let {
                             setRequestProperty("Cookie", it)
@@ -751,6 +837,8 @@ object DownloadCoordinator {
             "mp4" -> "video/mp4"
             "mp3" -> "audio/mpeg"
             "m4a" -> "audio/mp4"
+            "opus" -> "audio/opus"
+            "webm" -> "audio/webm"
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
             "webp" -> "image/webp"
@@ -812,7 +900,7 @@ object DownloadCoordinator {
             Notification.Builder(appCtx)
         }
         val notif = builder
-            .setSmallIcon(R.drawable.ic_stat_yue)
+            .setSmallIcon(R.drawable.ruby_logo)
             .setContentTitle(filename)
             .setContentText(appCtx.getString(R.string.download_notif_complete))
             .setContentIntent(pi)

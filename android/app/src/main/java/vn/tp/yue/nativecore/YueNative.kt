@@ -83,6 +83,11 @@ object YueNative {
         fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int)
     }
 
+    /** Port of the local proxy for blocked sites, 0 when it could not start. [hosts]: one per line. */
+    @JvmStatic external fun nativeBypassStart(provider: String, customUrl: String, hosts: String): Int
+    /** "DNS", "NAME", "OK" or "DOWN"; takes up to a few seconds. */
+    @JvmStatic external fun nativeBypassDiagnose(host: String): String
+
     @JvmStatic external fun nativeHlsDownloadToFd(
         taskId: Long,
         playlistUrl: String,
@@ -261,4 +266,8 @@ object YueNative {
             filename = p[3]
         )
     }
+    @JvmStatic external fun nativeLameInit(sampleRate: Int, channels: Int, bitrateKbps: Int): Long
+    @JvmStatic external fun nativeLameEncodeInterleaved(handle: Long, pcm: ByteArray, pcmBytes: Int, outMp3: ByteArray): Int
+    @JvmStatic external fun nativeLameFlush(handle: Long, outMp3: ByteArray): Int
+    @JvmStatic external fun nativeLameClose(handle: Long)
 }

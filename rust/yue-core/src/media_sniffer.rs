@@ -218,11 +218,24 @@ pub fn classify_resource(
         || hint_url.contains("mime=audio/")
         || hint_url.contains("mime_type=audio")
     {
+        let (badge, ext) = if ctype.contains("webm")
+            || hint_url.contains("mime=audio/webm")
+            || ctype.contains("opus")
+            || ctype.contains("ogg")
+        {
+            ("OPUS", "opus")
+        } else if ctype.contains("mpeg") || ctype.contains("mp3") {
+            ("MP3", "mp3")
+        } else if ctype.contains("mp4") || hint_url.contains("mime=audio/mp4") {
+            ("M4A", "m4a")
+        } else {
+            ("AUDIO", "m4a")
+        };
         return Some(SniffResult {
             category: CAT_AUDIO,
-            badge: "AUDIO",
+            badge,
             priority: 3,
-            filename: suggest_filename(trimmed, "m4a"),
+            filename: suggest_filename(trimmed, ext),
         });
     }
 
@@ -315,6 +328,26 @@ mod tests {
 
         let aud = classify_resource("https://music.example.com/tracks/song.mp3", "", "", "", false).unwrap();
         assert_eq!((aud.category, aud.badge), (CAT_AUDIO, "MP3"));
+
+        let yt_opus = classify_resource(
+            "https://rr1---sn-a.googlevideo.com/videoplayback?mime=audio%2Fwebm&itag=251",
+            "",
+            "",
+            "audio/webm",
+            false,
+        ).unwrap();
+        assert_eq!((yt_opus.category, yt_opus.badge), (CAT_AUDIO, "OPUS"));
+        assert!(yt_opus.filename.ends_with(".opus"));
+
+        let yt_m4a = classify_resource(
+            "https://rr1---sn-a.googlevideo.com/videoplayback?mime=audio%2Fmp4&itag=140",
+            "",
+            "",
+            "audio/mp4",
+            false,
+        ).unwrap();
+        assert_eq!((yt_m4a.category, yt_m4a.badge), (CAT_AUDIO, "M4A"));
+        assert!(yt_m4a.filename.ends_with(".m4a"));
 
         let img = classify_resource("https://img.example.com/gallery/photo.webp", "image", "", "", false).unwrap();
         assert_eq!((img.category, img.badge), (CAT_IMAGE, "WEBP"));

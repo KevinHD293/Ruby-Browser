@@ -86,6 +86,24 @@ class YueDnsVpnService : VpnService() {
             .addDnsServer("10.215.173.2")
             .addRoute("10.215.173.2", 32)
             .setBlocking(true)
+        // Capture DNS sent straight to the physical resolvers too: some stacks
+        // (e.g. WebView's built-in async resolver) bypass the VPN DNS address.
+        physNet?.let { net ->
+            try {
+                getSystemService(ConnectivityManager::class.java)
+                    ?.getLinkProperties(net)?.dnsServers?.forEach { dns ->
+                        val host = dns.hostAddress ?: return@forEach
+                        try {
+                            when (dns) {
+                                is java.net.Inet4Address -> builder.addRoute(host, 32)
+                                is java.net.Inet6Address -> builder.addRoute(host, 128)
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }
+            } catch (_: Exception) {
+            }
+        }
         if (Build.VERSION.SDK_INT >= 22 && physNet != null) {
             builder.setUnderlyingNetworks(arrayOf(physNet))
         }

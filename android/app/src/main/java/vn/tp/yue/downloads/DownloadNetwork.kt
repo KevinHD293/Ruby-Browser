@@ -86,7 +86,11 @@ object DownloadNetwork {
     fun reasonText(ctx: Context, code: Int): String = when (base(code)) {
         ERR_NETWORK -> ctx.getString(R.string.download_err_network)
         ERR_NO_SPACE -> ctx.getString(R.string.download_err_no_space)
-        ERR_LINK_EXPIRED -> ctx.getString(R.string.download_err_link_expired)
+        ERR_LINK_EXPIRED -> when (http(code)) {
+            403 -> ctx.getString(R.string.download_err_forbidden)
+            401 -> ctx.getString(R.string.download_err_auth)
+            else -> ctx.getString(R.string.download_err_link_expired)
+        }
         ERR_SERVER -> if (http(code) > 0) ctx.getString(R.string.download_err_server_code, http(code)) else ctx.getString(R.string.download_err_server)
         ERR_CHANGED -> ctx.getString(R.string.download_err_changed)
         ERR_BG_LIMIT -> ctx.getString(R.string.download_err_bg_limit)
@@ -162,7 +166,7 @@ object DownloadNetwork {
         )
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, "yue_downloads") else @Suppress("DEPRECATION") Notification.Builder(ctx)
         val notif = builder
-            .setSmallIcon(R.drawable.ic_stat_yue)
+            .setSmallIcon(R.drawable.ruby_logo)
             .setContentTitle(ctx.getString(R.string.download_network_back_title))
             .setContentText(ctx.getString(R.string.download_network_back_text, count))
             .setContentIntent(openPi)

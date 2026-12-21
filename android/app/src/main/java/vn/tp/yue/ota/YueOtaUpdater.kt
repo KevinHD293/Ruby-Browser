@@ -26,7 +26,7 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * Hardened GitHub Releases OTA Engine (`doccosau/Yue-Browser`) designed for zero-telemetry
+ * Hardened GitHub Releases OTA Engine (`KevinHD293/Ruby-Browser`) designed for zero-telemetry
  * self-hosted upgrades, ready for drop-in migration to a private Tich Phong OTA endpoint later.
  *
  * Security invariants:
@@ -36,7 +36,7 @@ import java.security.MessageDigest
  * - Mandatory APK packageId (`vn.tp.yue`) & signing certificate SHA-256 pinning BEFORE launch.
  */
 object YueOtaUpdater {
-    const val GITHUB_OWNER_REPO = "doccosau/Yue-Browser"
+    const val GITHUB_OWNER_REPO = "KevinHD293/Ruby-Browser"
     const val RELEASE_LATEST_API = "https://api.github.com/repos/$GITHUB_OWNER_REPO/releases/latest"
     const val RELEASES_WEB_URL = "https://github.com/$GITHUB_OWNER_REPO/releases"
     private const val AUTO_CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L
@@ -451,7 +451,7 @@ object YueOtaUpdater {
                     connectTimeout = 10_000
                     readTimeout = 25_000
                     instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", "YueBrowser-OTA/1.0")
+                    setRequestProperty("User-Agent", "RubyBrowser-OTA/1.0")
                 }
                 val code = c.responseCode
                 if (code in 300..399) {
@@ -492,7 +492,8 @@ object YueOtaUpdater {
             }
 
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (release.expectedSha256 != null && !actualSha.equals(release.expectedSha256, ignoreCase = true)) {
+            val shaVerified = release.expectedSha256 != null
+            if (shaVerified && !actualSha.equals(release.expectedSha256, ignoreCase = true)) {
                 tmpFile.delete()
                 return Result.failure(SecurityException(ctx.getString(R.string.ota_err_checksum)))
             }
@@ -504,8 +505,10 @@ object YueOtaUpdater {
                     return Result.failure(Exception(ctx.getString(R.string.ota_err_stage_failed)))
                 }
             }
+            // Mark read-only before PackageManager parses the archive (required/recommended on Android 14+).
+            runCatching { finalFile.setReadOnly() }
 
-            verifyApkPackageAndSignature(ctx, finalFile)?.let { reason ->
+            verifyApkPackageAndSignature(ctx, finalFile, shaVerified)?.let { reason ->
                 finalFile.delete()
                 return Result.failure(SecurityException(reason))
             }
@@ -520,20 +523,25 @@ object YueOtaUpdater {
     }
 
     @Suppress("DEPRECATION")
-    private fun verifyApkPackageAndSignature(ctx: Context, apkFile: File): String? {
+    private fun verifyApkPackageAndSignature(
+        ctx: Context,
+        apkFile: File,
+        sha256Verified: Boolean
+    ): String? {
         val pm = ctx.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) {
+        val primaryFlags = if (Build.VERSION.SDK_INT >= 28) {
             PackageManager.GET_SIGNING_CERTIFICATES
         } else {
             PackageManager.GET_SIGNATURES
         }
-        val archiveInfo: PackageInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+        val archiveInfo: PackageInfo = getArchiveInfoCompat(pm, apkFile.absolutePath, primaryFlags)
+            ?: getArchiveInfoCompat(pm, apkFile.absolutePath, PackageManager.GET_SIGNATURES)
             ?: return ctx.getString(R.string.ota_err_corrupt_apk)
         if (archiveInfo.packageName != ctx.packageName) {
             return ctx.getString(R.string.ota_err_pkg_mismatch, archiveInfo.packageName ?: "")
         }
         val installedInfo = try {
-            pm.getPackageInfo(ctx.packageName, flags)
+            getPackageInfoCompat(pm, ctx.packageName, primaryFlags)
         } catch (_: Exception) {
             return ctx.getString(R.string.ota_err_pkg_lookup)
         }
@@ -543,26 +551,63 @@ object YueOtaUpdater {
             return ctx.getString(R.string.ota_err_downgrade, archiveVc, installedVc)
         }
 
-        val installedCerts = extractCertHashes(installedInfo)
-        val archiveCerts = extractCertHashes(archiveInfo)
-        if (installedCerts.isEmpty() || archiveCerts.isEmpty() || installedCerts.intersect(archiveCerts).isEmpty()) {
+        // Use GET_SIGNING_CERTIFICATES alone first (AOSP recommended), then fall back to GET_SIGNATURES alone.
+        val installedCerts = extractCertHashes(installedInfo).ifEmpty {
+            runCatching { extractCertHashes(getPackageInfoCompat(pm, ctx.packageName, PackageManager.GET_SIGNATURES)) }
+                .getOrDefault(emptySet())
+        }
+        var archiveCerts = extractCertHashes(archiveInfo)
+        if (archiveCerts.isEmpty() && Build.VERSION.SDK_INT >= 28) {
+            archiveCerts = getArchiveInfoCompat(pm, apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+                ?.let { extractCertHashes(it) }
+                .orEmpty()
+        }
+        if (installedCerts.isEmpty() || archiveCerts.isEmpty()) {
+            // When GitHub Release SHA-256 already matched, hand off to Android's PackageInstaller
+            // which strictly verifies the real signing certificate before overwriting.
+            return if (sha256Verified) null else ctx.getString(R.string.ota_err_cert_unreadable)
+        }
+        if (installedCerts.intersect(archiveCerts).isEmpty()) {
             return ctx.getString(R.string.ota_err_cert_mismatch)
         }
         return null
     }
 
     @Suppress("DEPRECATION")
-    private fun extractCertHashes(pi: PackageInfo): Set<String> {
-        val sigs = if (Build.VERSION.SDK_INT >= 28) {
-            pi.signingInfo?.apkContentsSigners ?: pi.signingInfo?.signingCertificateHistory
+    private fun getPackageInfoCompat(pm: PackageManager, pkg: String, flags: Int): PackageInfo =
+        if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(flags.toLong()))
         } else {
-            pi.signatures
-        } ?: return emptySet()
+            pm.getPackageInfo(pkg, flags)
+        }
+
+    @Suppress("DEPRECATION")
+    private fun getArchiveInfoCompat(pm: PackageManager, path: String, flags: Int): PackageInfo? =
+        if (Build.VERSION.SDK_INT >= 33) {
+            pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            pm.getPackageArchiveInfo(path, flags)
+        }
+
+    @Suppress("DEPRECATION")
+    private fun extractCertHashes(pi: PackageInfo): Set<String> {
+        val collected = LinkedHashSet<String>()
         val md = MessageDigest.getInstance("SHA-256")
-        return sigs.map { sig ->
-            md.reset()
-            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
-        }.toSet()
+        fun addAll(arr: Array<android.content.pm.Signature>?) {
+            if (arr == null || arr.isEmpty()) return
+            for (sig in arr) {
+                md.reset()
+                collected.add(md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) })
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            pi.signingInfo?.let { si ->
+                addAll(si.apkContentsSigners)
+                if (collected.isEmpty()) addAll(si.signingCertificateHistory)
+            }
+        }
+        if (collected.isEmpty()) addAll(pi.signatures)
+        return collected
     }
 
     private fun installVerifiedApk(activity: Activity, apkFile: File) {
@@ -586,7 +631,7 @@ object YueOtaUpdater {
                 readTimeout = 10_000
                 instanceFollowRedirects = true
                 setRequestProperty("Accept", accept)
-                setRequestProperty("User-Agent", "YueBrowser-OTA/1.0")
+                setRequestProperty("User-Agent", "RubyBrowser-OTA/1.0")
             }
             if (conn.responseCode != 200) return null
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(256 * 1024) }

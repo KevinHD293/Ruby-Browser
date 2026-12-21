@@ -21,3 +21,6 @@ __pycache__/
 *.pyc
 .DS_Store
 .idea/
+
+# Local APK backups
+apk-backups/

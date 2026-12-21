@@ -311,12 +311,14 @@ object YueTheme {
      */
     fun lunarSkyBackground(ctx: Context, palette: Palette): Drawable {
         val accent = palette.accent
-        val glowAlpha = if (palette.isDark) 34 else 24
+        val glowAlpha = if (palette.isDark) 88 else 66
+        val glow2Alpha = if (palette.isDark) 44 else 34
         val ringAlpha = if (palette.isDark) 26 else 20
         val ringStroke = dpF(ctx, 0.85f)
         return object : Drawable() {
             private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.bg }
             private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val glow2Paint = Paint(Paint.ANTI_ALIAS_FLAG)
             private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = withAlpha(accent, ringAlpha)
                 style = Paint.Style.STROKE
@@ -334,7 +336,7 @@ object YueTheme {
 
                 val cx = b.left + w * 0.5f
                 val cy = b.top + dpF(ctx, 98f)
-                val radius = (w * 0.62f).coerceAtLeast(dpF(ctx, 180f))
+                val radius = (w * 1.15f).coerceAtLeast(dpF(ctx, 300f))
                 if (w != lastW || h != lastH) {
                     lastW = w
                     lastH = h
@@ -344,7 +346,16 @@ object YueTheme {
                         floatArrayOf(0f, 0.45f, 1f),
                         Shader.TileMode.CLAMP
                     )
+                    // Second brand tone blooming low-right so the page reads as a real
+                    // two-colour Ruby gradient instead of a faint halo near the crest.
+                    glow2Paint.shader = RadialGradient(
+                        b.left + w * 0.85f, b.top + h * 0.9f, (h * 1.25f).coerceAtLeast(dpF(ctx, 380f)),
+                        intArrayOf(withAlpha(palette.accentSoft, glow2Alpha), Color.TRANSPARENT),
+                        floatArrayOf(0f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
                 }
+                canvas.drawRect(b, glow2Paint)
                 canvas.drawCircle(cx, cy, radius, glowPaint)
                 // Whisper-thin concentric lunar halo rings behind the crescent crest
                 canvas.drawCircle(cx, cy, dpF(ctx, 56f), arcPaint)
@@ -484,15 +495,27 @@ object YueTheme {
     }
 
     fun createScrollView(ctx: Context, content: View? = null, maxWidthDp: Float = 0f): ScrollView {
-        return ScrollView(ctx).apply {
+        val maxPx = if (maxWidthDp > 0f) dp(ctx, maxWidthDp) else 0
+        return object : ScrollView(ctx) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                if (maxPx > 0 && childCount > 0 && View.MeasureSpec.getMode(widthMeasureSpec) != View.MeasureSpec.UNSPECIFIED) {
+                    val availW = (View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight).coerceAtLeast(0)
+                    val targetW = if (availW > maxPx) maxPx else android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    val lp = getChildAt(0).layoutParams
+                    if (lp != null && lp.width != targetW) {
+                        lp.width = targetW
+                    }
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             if (content != null) {
-                val w = if (maxWidthDp > 0f) responsiveWidthPx(ctx, maxWidthDp) else android.view.ViewGroup.LayoutParams.MATCH_PARENT
                 addView(
                     content,
                     android.widget.FrameLayout.LayoutParams(
-                        w,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.CENTER_HORIZONTAL
                     )

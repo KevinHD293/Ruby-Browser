@@ -21,6 +21,8 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
 
     var canStartRefresh: () -> Boolean = { true }
     var onRefreshListener: (() -> Unit)? = null
+    /** Invoked on ACTION_DOWN with view-relative coordinates so the host can probe inner scroll state. */
+    var onTouchDownProbe: ((x: Float, y: Float) -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val maxDragPx = YueTheme.dpF(context, 108f)
@@ -79,6 +81,7 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
                 downX = ev.x
                 downY = ev.y
                 dragging = false
+                onTouchDownProbe?.invoke(ev.x, ev.y)
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.x - downX

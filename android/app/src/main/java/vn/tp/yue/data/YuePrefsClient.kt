@@ -26,6 +26,7 @@ object YuePrefsClient {
     const val KEY_SHIELDS_UNCLOAK = "shields_uncloak"
     const val KEY_BG_PLAY = "bg_play"
     const val KEY_AUTO_PIP = "auto_pip"
+    const val KEY_PIP_PREFER_BG_AUDIO = "pip_prefer_bg_audio"
     const val KEY_DNS_ENABLED = "dns_enabled"
     const val KEY_DNS_PROVIDER = "dns_provider"          // "auto", "cloudflare", "google", "adguard", "quad9", "opendns", "cleanbrowsing", "custom"
     const val KEY_DNS_CUSTOM_URL = "dns_custom_url"
@@ -38,6 +39,8 @@ object YuePrefsClient {
     const val KEY_NTP_SHOW_TELEMETRY = "ntp_show_telemetry"
     const val KEY_NTP_SHOW_HALO = "ntp_show_halo"
     const val KEY_MENU_STYLE = "menu_style"              // 0=via_pager, 1=collapsible, 2=full_grid
+    const val KEY_MENU_TILE_ORDER = "menu_tile_order"    // comma-separated tile keys in user order
+    const val KEY_AUTOSCROLL_SPEED = "autoscroll_speed"  // 1=slow, 2=normal, 3=fast
     const val KEY_TAB_VIEW_MODE = "tab_view_mode"        // 0=grid, 1=vertical_cards, 2=horizontal, 3=list
     const val KEY_SHIELDS_SNAPSHOT_VER = "shields_snap_ver"
     const val KEY_SHIELDS_LAST_UPDATE_MS = "shields_last_upd_ms"
@@ -81,6 +84,8 @@ object YuePrefsClient {
     const val KEY_GLOBAL_DESKTOP_DEFAULT = "site_global_desktop"
     const val KEY_DO_NOT_TRACK = "site_do_not_track"
     const val KEY_HTTPS_FIRST = "site_https_first"
+    const val KEY_ISP_BYPASS = "isp_bypass"              // 0=ask (default), 1=on, 2=off
+    const val KEY_ISP_BYPASS_HOSTS = "isp_bypass_hosts"  // sites found to be blocked, one per line
     const val KEY_CLEAR_ON_EXIT = "clear_on_exit" // 0=off, 1=history, 2=cookies+cache, 3=all
     const val KEY_PULL_TO_REFRESH = "pull_to_refresh"
     const val KEY_RESTORE_TABS_ON_START = "restore_tabs_on_start"
@@ -377,6 +382,8 @@ object YuePrefsClient {
     }
 
     fun clearHistory(ctx: Context) {
+        // Which sites the operator blocked also tells where the person has been.
+        vn.tp.yue.core.YueNetBypass.forgetSites(ctx)
         call(ctx, YueDataProvider.METHOD_CLEAR_HISTORY)
         // Site icons are a trace of visited sites too; keep only those of bookmarks and shortcuts.
         runCatching {

@@ -33,8 +33,12 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
                 YueDnsVpnService.ensureStartedIfForeground(ctx)
                 // Downloads that waited for the network go on as soon as Yue is back in front.
                 Thread { runCatching { vn.tp.yue.downloads.DownloadNetwork.resumeWaiting(ctx, fromUser = true) } }.start()
+                vn.tp.yue.media.YueAudioDsp.onForegroundChanged(ctx, true)
             }
-            onBackgroundSettled = { ctx -> YueDnsVpnService.stopCleanly(ctx) }
+            onBackgroundSettled = { ctx ->
+                YueDnsVpnService.stopCleanly(ctx)
+                vn.tp.yue.media.YueAudioDsp.onForegroundChanged(ctx, false)
+            }
         }
         registerActivityLifecycleCallbacks(this)
         vn.tp.yue.ui.YueToast.install(this)

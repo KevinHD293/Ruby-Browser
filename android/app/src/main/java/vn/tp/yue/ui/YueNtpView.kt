@@ -176,7 +176,7 @@ class YueNtpView(
             val searchPill = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 26f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 26f)) {
                     background = YueTheme.ripple(context, palette.surface, 26f, palette.isDark, palette.divider, 0.75f)
                 }
                 outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -268,7 +268,7 @@ class YueNtpView(
             val telemetryCard = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 20f, HonorLiquidGlassCompat.GlassStyle.LIQUID)) {
+                if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, palette.surface, palette.isDark, 20f)) {
                     background = YueTheme.rounded(palette.surface, 20f, context, palette.divider, 0.6f)
                 }
                 elevation = YueTheme.dpF(context, if (palette.isDark) 1f else 1.5f)
@@ -461,25 +461,24 @@ class YueNtpView(
         return col
     }
 
-    /** Saved site icon when there is one, else the first letter on a tinted square. */
+    /** Velo-style monogram: first letter/digit of the title, else of the host — on a tinted square. */
+    private fun monogramFor(url: String, title: String): String {
+        val c = title.trim().firstOrNull { it.isLetterOrDigit() }
+        if (c != null) return c.uppercaseChar().toString()
+        val host = vn.tp.yue.nativecore.YueNative.nativeExtractHost(url).removePrefix("www.")
+        val h = host.firstOrNull { it.isLetterOrDigit() }
+        return h?.uppercaseChar()?.toString() ?: "W"
+    }
+
+    /** First-letter monogram badge on a tinted rounded square (like Velo NewTabPageView). */
     private fun siteBadge(url: String, title: String, tint: Int, sizeDp: Float, radiusDp: Float): View {
-        val icon = if (incognito) null else vn.tp.yue.data.YueFavicons.load(context, url)
-        if (icon != null) {
-            return android.widget.ImageView(context).apply {
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                setImageBitmap(icon)
-                val pad = YueTheme.dp(context, sizeDp * 0.16f)
-                setPadding(pad, pad, pad, pad)
-                background = YueTheme.rounded(palette.pillBg, radiusDp, context)
-            }
-        }
         return TextView(context).apply {
-            text = title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
-            textSize = sizeDp * 0.385f
-            setTextColor(tint)
+            text = monogramFor(url, title)
+            textSize = sizeDp * 0.4f
+            setTextColor(if (palette.isDark) 0xFFF4F6FA.toInt() else 0xFF1B1F27.toInt())
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             gravity = Gravity.CENTER
-            background = YueTheme.rounded(YueTheme.withAlpha(tint, if (palette.isDark) 34 else 24), radiusDp, context)
+            background = YueTheme.rounded(tint, radiusDp, context)
         }
     }
 

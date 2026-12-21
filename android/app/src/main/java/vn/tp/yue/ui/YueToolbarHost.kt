@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -48,7 +49,12 @@ class YueToolbarHost(
         fun onHomeLongClicked()
         fun onBackLongClicked()
         fun onCopyCurrentUrl()
-        fun onSwipeTabDelta(delta: Int)
+        /** Horizontal swipe on a toolbar row begins (finger moved past slop). */
+        fun onSwipeCarouselBegin()
+        /** Finger drag during a carousel swipe; [dx] px from gesture start (slop-adjusted). */
+        fun onSwipeCarouselDrag(dx: Float)
+        /** Finger released/cancelled; [vx] px/s. */
+        fun onSwipeCarouselEnd(dx: Float, vx: Float, cancelled: Boolean)
     }
 
     val topSlot = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -68,19 +74,30 @@ class YueToolbarHost(
     private var backBtn: ImageView? = null
     private var fwdBtn: ImageView? = null
     private var homeBtn: ImageView? = null
-    private var securityIcon: ImageView? = null
     private var addressTv: TextView? = null
+    private var addressGhostTv: TextView? = null
+    private var addressHolder: FrameLayout? = null
+    private var tabDots: YueTabDots? = null
+    private var siteBadge: ImageView? = null
     private var pipChipBtn: ImageView? = null
     private var reloadBtn: ImageView? = null
     private var tabCountTv: TextView? = null
     private var menuBtn: ImageView? = null
     private var progressFill: View? = null
     private var progressTrack: FrameLayout? = null
+    private var pillRing: YuePillRingDrawable? = null
+    private var pillRingView: View? = null
     private var tabStripScroll: HorizontalScrollView? = null
     private var tabStripRow: LinearLayout? = null
 
     private var swipeStartX = 0f
     private var swipeStartY = 0f
+
+    /** Set by the activity before a tab switch; consumed by the next [updateState]. +/-1 = slide direction. */
+    var pendingAddressSlideDir = 0
+    private var lastShownHost = ""
+    private var badgeTag = ""
+    private var swipePreviewActive = false
 
     fun rebuild(ctx: Context, newPreset: BrowserLayoutPreset, newPalette: YueTheme.Palette) {
         preset = newPreset
@@ -90,12 +107,17 @@ class YueToolbarHost(
         backBtn = null
         fwdBtn = null
         homeBtn = null
-        securityIcon = null
         addressTv = null
+        addressGhostTv = null
+        addressHolder = null
+        tabDots = null
+        siteBadge = null
         pipChipBtn = null
         reloadBtn = null
         tabCountTv = null
         menuBtn = null
+        pillRing = null
+        pillRingView = null
         tabStripScroll = null
         tabStripRow = null
 
@@ -357,6 +379,8 @@ class YueToolbarHost(
         bar.addView(buildTabCounterBtn(ctx))
         val menuIcon = if (bottomStyle) YueIcons.MENU else YueIcons.MORE_VERT
         menuBtn = makeIconBtn(ctx, menuIcon, ctx.getString(R.string.settings), { callbacks.onMenuLongClicked() }) { v -> callbacks.onMenuClicked(v) }
+        // Keep the trailing menu glyph off the screen edge (it read as cramped against it).
+        (menuBtn?.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = YueTheme.dp(ctx, 4f)
         bar.addView(menuBtn)
         return bar
     }
@@ -411,23 +435,56 @@ class YueToolbarHost(
             }
             setPadding(YueTheme.dp(ctx, 6f), 0, YueTheme.dp(ctx, 4f), 0)
         }
-        securityIcon = ImageView(ctx).apply {
-            scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(YueIcons.stroke(ctx, YueIcons.SEARCH, palette.textSecondary, 16f))
-            background = YueTheme.ripple(ctx, Color.TRANSPARENT, 16f, palette.isDark)
-            layoutParams = LinearLayout.LayoutParams(YueTheme.dp(ctx, 32f), YueTheme.dp(ctx, 32f))
-            setOnClickListener { callbacks.onSecurityBadgeClicked() }
-        }
-        addressTv = YueTheme.text(ctx, ctx.getString(R.string.omnibox_hint), 14f, palette.textSecondary).apply {
+        addressTv = YueTheme.text(ctx, ctx.getString(R.string.omnibox_hint), 14.5f, palette.textSecondary).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            includeFontPadding = false
             setPadding(YueTheme.dp(ctx, 4f), 0, YueTheme.dp(ctx, 4f), 0)
             setOnClickListener { callbacks.onOmniboxClicked() }
             setOnLongClickListener {
                 callbacks.onCopyCurrentUrl()
                 true
             }
+        }
+        // Ghost text + holder: during a tab switch the outgoing host slides out while the
+        // incoming one slides in from the side (Velo capsule behaviour).
+        val ghost = YueTheme.text(ctx, "", 14.5f, palette.textSecondary).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            includeFontPadding = false
+            setPadding(YueTheme.dp(ctx, 4f), 0, YueTheme.dp(ctx, 4f), 0)
+            visibility = View.INVISIBLE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        addressGhostTv = ghost
+        val holder = FrameLayout(ctx).apply {
+            clipChildren = true
+            addView(addressTv!!, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+            addView(ghost, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+        }
+        addressHolder = holder
+        val dots = YueTabDots(ctx).apply {
+            setColors(palette.accent, YueTheme.withAlpha(palette.textSecondary, 90))
+            setPadding(0, YueTheme.dp(ctx, 2f), 0, 0)
+            visibility = View.GONE
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        tabDots = dots
+        // Velo omniboxTextHolder column: wrap-height text block + dots 4dp below,
+        // centred as a unit inside the pill (was: holder stretched, dots pinned low).
+        val addressBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            setPadding(YueTheme.dp(ctx, 6f), 0, YueTheme.dp(ctx, 4f), 0)
+            addView(holder, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(dots, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                // Align the dots' left edge with the address text (4dp TextView padding).
+                gravity = Gravity.START
+                marginStart = YueTheme.dp(ctx, 4f)
+                topMargin = YueTheme.dp(ctx, 4f)
+            })
         }
         pipChipBtn = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER
@@ -445,16 +502,44 @@ class YueToolbarHost(
             setOnClickListener { callbacks.onReloadOrStopClicked() }
         }
 
-        pill.addView(securityIcon)
-        pill.addView(addressTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        // Velo siteInfoBtn: 32dp slot; the drawable area shrinks via padding depending on
+        // content type (Badge -> 4dp, vector glyphs -> 7dp), matching CapsuleBar metrics.
+        siteBadge = ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            layoutParams = LinearLayout.LayoutParams(YueTheme.dp(ctx, 32f), YueTheme.dp(ctx, 32f)).apply {
+                marginStart = YueTheme.dp(ctx, 1f)
+                marginEnd = YueTheme.dp(ctx, 1f)
+            }
+            background = YueTheme.ripple(ctx, Color.TRANSPARENT, 16f, palette.isDark)
+            setOnClickListener { callbacks.onSecurityBadgeClicked() }
+            visibility = View.GONE
+        }
+
+        pill.addView(siteBadge)
+        pill.addView(addressBox, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         pill.addView(pipChipBtn, LinearLayout.LayoutParams(YueTheme.dp(ctx, 28f), YueTheme.dp(ctx, 26f)).apply {
             marginEnd = YueTheme.dp(ctx, 4f)
         })
         pill.addView(reloadBtn)
-        return if (skin?.honorLiquidGlass == true) {
+        val content: View = if (skin?.honorLiquidGlass == true) {
             HonorLiquidGlassCompat.wrapWithVisualEffectLayout(ctx, pill, radius, palette.isDark)
         } else {
             pill
+        }
+        // Velo capsuleFrame: the load-progress ring is overlaid on the whole pill and
+        // traces its outline, tinted by the page's theme color.
+        val ring = YuePillRingDrawable(ctx.resources.displayMetrics.density).apply { setColor(palette.accent) }
+        pillRing = ring
+        val ringView = View(ctx).apply {
+            background = ring
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        pillRingView = ringView
+        return FrameLayout(ctx).apply {
+            addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(ringView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
     }
 
@@ -499,6 +584,48 @@ class YueToolbarHost(
         }
     }
 
+    /**
+     * Live omnibox preview while the tab carousel is dragged (Velo capsule):
+     * the outgoing host slides toward -[direction], the neighbour's host slides in from +[direction].
+     */
+    fun onTabSwipePreview(targetIndex: Int, targetHost: String, fraction: Float, direction: Int) {
+        val tv = addressTv ?: return
+        val ghost = addressGhostTv ?: return
+        val holder = addressHolder ?: return
+        if (holder.width <= 0) return
+        swipePreviewActive = true
+        val w = holder.width * 0.6f
+        val f = fraction.coerceIn(0f, 1f)
+        if (ghost.text?.toString() != targetHost) ghost.text = targetHost
+        ghost.setTextColor(palette.textPrimary)
+        ghost.visibility = View.VISIBLE
+        tv.translationX = -direction * f * w
+        tv.alpha = 1f - f
+        ghost.translationX = direction * (1f - f) * w
+        ghost.alpha = f
+        tabDots?.setSwipe(targetIndex, f)
+    }
+
+    fun clearTabSwipePreview() {
+        tabDots?.setSwipe(-1, 0f)
+        if (!swipePreviewActive) return
+        swipePreviewActive = false
+        addressTv?.let {
+            it.translationX = 0f
+            it.alpha = 1f
+        }
+        addressGhostTv?.let {
+            it.visibility = View.INVISIBLE
+            it.translationX = 0f
+            it.alpha = 1f
+        }
+    }
+
+    /** Forces the site badge to reload its favicon on the next [updateState]. */
+    fun refreshSiteBadge() {
+        badgeTag = ""
+    }
+
     fun setScrollHidden(hidden: Boolean) {
         if (scrollHidden == hidden) return
         scrollHidden = hidden
@@ -537,50 +664,78 @@ class YueToolbarHost(
     }
 
     private fun createSwipeToolbarRow(ctx: Context): LinearLayout {
-        val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
-        val minSwipe = YueTheme.dp(ctx, 56f)
+        // Velo ToolbarSwipeController constants: horizontal swipe starts at 10dp past touch slop,
+        // axis ratio 1.2 keeps it from stealing vertical scrolls.
+        val swipeStartDp = YueTheme.dp(ctx, 10f)
+        val axisRatio = 1.2f
         return object : LinearLayout(ctx) {
             private var downX = 0f
             private var downY = 0f
-            private var swiping = false
+            private var dragging = false
+            private var tracker: VelocityTracker? = null
 
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downX = ev.x
                         downY = ev.y
-                        swiping = false
+                        dragging = false
+                        tracker?.recycle()
+                        tracker = VelocityTracker.obtain().apply { addMovement(ev) }
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        tracker?.addMovement(ev)
                         val dx = ev.x - downX
                         val dy = ev.y - downY
-                        if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.35f) {
-                            swiping = true
+                        if (!dragging && abs(dx) > swipeStartDp && abs(dx) > abs(dy) * axisRatio) {
+                            dragging = true
+                            // start from here so the page does not jump by the slop
+                            downX += if (dx > 0) swipeStartDp else -swipeStartDp
+                            callbacks.onSwipeCarouselBegin()
                             return true
                         }
+                        if (abs(dy) > swipeStartDp * 2f && abs(dy) > abs(dx)) {
+                            tracker?.recycle()
+                            tracker = null
+                        }
                     }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> swiping = false
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!dragging) {
+                            tracker?.recycle()
+                            tracker = null
+                        }
+                    }
                 }
-                return super.onInterceptTouchEvent(ev)
+                return dragging || super.onInterceptTouchEvent(ev)
             }
 
             override fun onTouchEvent(ev: MotionEvent): Boolean {
                 when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = ev.x
-                        downY = ev.y
+                    MotionEvent.ACTION_MOVE -> {
+                        tracker?.addMovement(ev)
+                        callbacks.onSwipeCarouselDrag(ev.x - downX)
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
                         val dx = ev.x - downX
-                        val dy = ev.y - downY
-                        if (abs(dx) > minSwipe && abs(dx) > abs(dy) * 1.4f) {
-                            callbacks.onSwipeTabDelta(if (dx < 0) 1 else -1)
-                        }
-                        swiping = false
+                        val vx = tracker?.let {
+                            it.addMovement(ev)
+                            it.computeCurrentVelocity(1000)
+                            it.xVelocity
+                        } ?: 0f
+                        tracker?.recycle()
+                        tracker = null
+                        dragging = false
+                        callbacks.onSwipeCarouselEnd(dx, vx, false)
                         return true
                     }
-                    MotionEvent.ACTION_CANCEL -> swiping = false
+                    MotionEvent.ACTION_CANCEL -> {
+                        tracker?.recycle()
+                        tracker = null
+                        dragging = false
+                        callbacks.onSwipeCarouselEnd(ev.x - downX, 0f, true)
+                        return true
+                    }
                 }
                 return super.onTouchEvent(ev)
             }
@@ -599,36 +754,127 @@ class YueToolbarHost(
         canGoBack: Boolean,
         canGoForward: Boolean,
         videoPlaying: Boolean = false,
-        shieldsActive: Boolean = false
+        shieldsActive: Boolean = false,
+        activeIndex: Int = 0,
+        pageUrl: String = "",
+        pageColor: Int = 0
     ) {
-        addressTv?.apply {
-            text = if (isNtp || displayHost.isEmpty()) ctx.getString(R.string.omnibox_hint) else displayHost
-            setTextColor(if (isNtp) palette.textSecondary else palette.textPrimary)
+        val newText = if (isNtp || displayHost.isEmpty()) ctx.getString(R.string.omnibox_hint) else displayHost
+        val newColor = if (isNtp) palette.textSecondary else palette.textPrimary
+        val tv = addressTv
+        val ghost = addressGhostTv
+        val holder = addressHolder
+        val slideDir = pendingAddressSlideDir
+        pendingAddressSlideDir = 0
+        if (slideDir != 0 && tv != null && ghost != null && holder != null &&
+            holder.width > 0 && lastShownHost.isNotEmpty() && newText != lastShownHost
+        ) {
+            // Tab switch: outgoing host slides out, incoming host slides in (Velo capsule).
+            val w = holder.width * 0.6f
+            tv.animate().cancel()
+            ghost.animate().cancel()
+            ghost.text = newText
+            ghost.setTextColor(newColor)
+            ghost.visibility = View.VISIBLE
+            ghost.translationX = slideDir * w
+            ghost.alpha = 0f
+            tv.translationX = 0f
+            tv.alpha = 1f
+            tv.animate().translationX(-slideDir * w).alpha(0f).setDuration(160).withEndAction {
+                tv.text = newText
+                tv.setTextColor(newColor)
+                tv.translationX = 0f
+                tv.alpha = 1f
+            }.start()
+            ghost.animate().translationX(0f).alpha(1f).setDuration(200).setStartDelay(40).withEndAction {
+                ghost.visibility = View.INVISIBLE
+                ghost.translationX = 0f
+                ghost.alpha = 1f
+            }.start()
+        } else {
+            tv?.apply {
+                text = newText
+                setTextColor(newColor)
+                if (!swipePreviewActive) {
+                    translationX = 0f
+                    alpha = 1f
+                }
+            }
+            ghost?.apply {
+                if (!swipePreviewActive) {
+                    visibility = View.INVISIBLE
+                    translationX = 0f
+                    alpha = 1f
+                }
+            }
         }
-        val braveShieldOn = preset == BrowserLayoutPreset.BRAVE_COMPACT && !isNtp && !sslBypassed && isHttps && shieldsActive
-        val secPath = when {
-            isNtp -> YueIcons.SEARCH
-            sslBypassed -> YueIcons.WARN
-            braveShieldOn -> YueIcons.SHIELD
-            isHttps -> YueIcons.LOCK
-            else -> YueIcons.WARN
-        }
-        val secColor = when {
-            sslBypassed -> palette.danger
-            !isNtp && !isHttps -> palette.danger
-            braveShieldOn -> palette.accent
-            else -> palette.textSecondary
-        }
-        securityIcon?.apply {
-            setImageDrawable(YueIcons.stroke(ctx, secPath, secColor, 17f))
-            background = YueTheme.ripple(ctx, if (braveShieldOn) palette.accentSoft else Color.TRANSPARENT, 16f, palette.isDark)
-        }
+        lastShownHost = newText
         reloadBtn?.apply {
             visibility = if (isNtp) View.GONE else View.VISIBLE
             setImageDrawable(YueIcons.stroke(ctx, if (isLoading) YueIcons.CLOSE else YueIcons.RELOAD, palette.textSecondary, 17f))
         }
         pipChipBtn?.visibility = if (videoPlaying && !isNtp) View.VISIBLE else View.GONE
         tabCountTv?.text = if (tabCount > 99) "99+" else tabCount.toString()
+        tabDots?.let { dots ->
+            if (!swipePreviewActive) dots.set(tabCount, activeIndex)
+            val show = tabCount > 1
+            dots.visibility = if (show) View.VISIBLE else View.GONE
+            dots.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                if (show) LinearLayout.LayoutParams.WRAP_CONTENT else 0
+            ).apply {
+                gravity = Gravity.START
+                marginStart = YueTheme.dp(ctx, 4f)
+                topMargin = if (show) YueTheme.dp(ctx, 4f) else 0
+            }
+        }
+        siteBadge?.let { badge ->
+            // Port of VeloBrowserActivity.updateSiteBadge: NTP -> search glyph, plain http ->
+            // warning glyph, non-web -> info glyph, https -> circular Badge (favicon or letter).
+            val padVector = YueTheme.dp(ctx, 7f)
+            val padBadge = YueTheme.dp(ctx, 4f)
+            fun showVector(path: String, tint: Int, key: String) {
+                if (badgeTag != key) {
+                    badgeTag = key
+                    badge.setImageDrawable(YueIcons.stroke(ctx, path, tint, 17f))
+                    badge.setPadding(padVector, padVector, padVector, padVector)
+                }
+                badge.visibility = View.VISIBLE
+            }
+            val isWeb = pageUrl.startsWith("http")
+            when {
+                isNtp -> showVector(YueIcons.SEARCH, palette.textSecondary, "ntp")
+                !isWeb -> showVector(YueIcons.INFO, palette.textSecondary, "info:$displayHost")
+                pageUrl.startsWith("http://") ->
+                    showVector(YueIcons.WARN, palette.danger, "warn:$displayHost")
+                displayHost.isEmpty() ->
+                    showVector(YueIcons.INFO, palette.textSecondary, "info:$displayHost")
+                else -> {
+                    badge.visibility = View.VISIBLE
+                    val key = "fav:$displayHost"
+                    if (badgeTag != key) {
+                        badgeTag = key
+                        val letter = YueSiteBadgeDrawable.letterFor(displayHost)
+                        val disc = YueSiteBadgeDrawable.colorFor(displayHost)
+                        val dark = palette.isDark
+                        val dens = ctx.resources.displayMetrics.density
+                        badge.setImageDrawable(YueSiteBadgeDrawable(null, letter, disc, dark, dens))
+                        badge.setPadding(padBadge, padBadge, padBadge, padBadge)
+                        val appCtx = ctx.applicationContext
+                        badge.post {
+                            Thread {
+                                val bmp = vn.tp.yue.data.YueFavicons.load(appCtx, pageUrl)
+                                badge.post {
+                                    if (badgeTag == key && badge.isAttachedToWindow) {
+                                        badge.setImageDrawable(YueSiteBadgeDrawable(bmp, letter, disc, dark, dens))
+                                    }
+                                }
+                            }.start()
+                        }
+                    }
+                }
+            }
+        }
         backBtn?.apply {
             val showHomeWhenCantBack = backDoublesAsHome()
             val path = if (showHomeWhenCantBack && !canGoBack) YueIcons.HOME else YueIcons.BACK
@@ -637,16 +883,19 @@ class YueToolbarHost(
         }
         fwdBtn?.alpha = if (canGoForward) 1f else 0.35f
 
-        val track = progressTrack ?: return
-        val fill = progressFill ?: return
-        if (isLoading && progress in 1..99) {
-            track.visibility = View.VISIBLE
-            track.post {
-                val w = (track.width * (progress / 100f)).toInt().coerceAtLeast(1)
-                fill.layoutParams = FrameLayout.LayoutParams(w, FrameLayout.LayoutParams.MATCH_PARENT)
-            }
-        } else {
-            track.visibility = if (preset == BrowserLayoutPreset.TICH_PHONG_ZEN) View.GONE else View.INVISIBLE
+        // The straight progress bar is gone: load progress is the ring around the pill.
+        progressTrack?.visibility = View.GONE
+
+        // Velo capsule ring: page-load progress traced around the omnibox pill,
+        // tinted by the page theme color (photonTone) or the accent color.
+        pillRing?.let { ring ->
+            val show = isLoading && progress in 1..99
+            pillRingView?.visibility = if (show) View.VISIBLE else View.INVISIBLE
+            ring.setColor(
+                if (pageColor != 0) YuePillRingDrawable.photonTone(pageColor, palette.accent, palette.isDark)
+                else palette.accent
+            )
+            ring.setFraction(if (show) progress / 100f else 0f)
         }
     }
 }

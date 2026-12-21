@@ -24,6 +24,11 @@ object YueBuiltinUserscripts {
         Thread(r, "YueBuiltinUserscripts").apply { isDaemon = true }
     }
 
+    /** Display names the script shipped under before rebrands — still count as the same install. */
+    private val LEGACY_NAMES = mapOf(
+        "yue-voice-reader" to setOf("Yue Voice — Đọc truyện và báo")
+    )
+
     @Volatile
     private var started = false
 
@@ -48,7 +53,11 @@ object YueBuiltinUserscripts {
                     .use { it.readText() }
             }.getOrNull() ?: continue
             val meta = YueNative.parseUserscriptMeta(code) ?: continue
-            val sourceUrl = SOURCE_PREFIX + fileName.removeSuffix(".user.js")
+            val fileKey = fileName.removeSuffix(".user.js")
+            val sourceUrl = SOURCE_PREFIX + fileKey
+            // Stable marker inside the script's metadata block; survives @name changes.
+            val marker = "@x-builtin-id $fileKey"
+            val legacyNames = LEGACY_NAMES[fileKey].orEmpty()
             val installed = YuePrefsClient.loadUserscripts(ctx)
             val existing = installed.firstOrNull { it.sourceUrl == sourceUrl }
             if (existing != null) {
@@ -68,9 +77,17 @@ object YueBuiltinUserscripts {
                 }
                 continue
             }
-            // A manually installed copy of the same script (same namespace+name) wins:
-            // never run two copies of it on the same page.
-            if (UserscriptAssetStore.findMatchingInstalledScript(installed, meta, "") != null) continue
+            // A manually installed copy of the same script wins: never run two copies of it
+            // on the same page. Match by the stable marker, a legacy display name, or the
+            // regular namespace+name pair.
+            val manualDup = installed.any {
+                it.code.contains(marker) ||
+                    (it.namespace.equals(meta.namespace, ignoreCase = true) &&
+                        (it.name.equals(meta.name, ignoreCase = true) || it.name in legacyNames))
+            }
+            if (manualDup ||
+                UserscriptAssetStore.findMatchingInstalledScript(installed, meta, "") != null
+            ) continue
 
             val deps = UserscriptAssetStore.prepareAndCacheDependencies(ctx, meta)
             val entry = UserscriptAssetStore.buildEntryFromParsed(

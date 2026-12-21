@@ -12,6 +12,9 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import androidx.core.content.ContextCompat
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -230,6 +233,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun updateMediaSessionState() {
+        YueAudioDsp.setBgMediaPlaying(applicationContext, isPlaying)
         val session = mediaSession ?: return
         val actions = PlaybackState.ACTION_PLAY or
             PlaybackState.ACTION_PAUSE or
@@ -292,7 +296,7 @@ class MediaPlaybackService : Service() {
     private fun downloadScaledBitmap(urlStr: String): Bitmap? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            conn = (vn.tp.yue.core.YueNetBypass.open(URL(urlStr)) as HttpURLConnection).apply {
                 connectTimeout = 4000
                 readTimeout = 4000
                 instanceFollowRedirects = true
@@ -373,7 +377,7 @@ class MediaPlaybackService : Service() {
         } else null
 
         val builderBuilt = builder
-            .setSmallIcon(R.drawable.ic_stat_yue)
+            .setSmallIcon(R.drawable.ic_stat_ruby)
             .setContentTitle(currentTitle)
             .setContentText(currentArtist.ifBlank { currentSiteHost.ifBlank { getString(if (isPlaying) R.string.media_notif_playing else R.string.media_notif_paused) } })
             .setContentIntent(contentPi)
@@ -390,9 +394,26 @@ class MediaPlaybackService : Service() {
         }
         if (largeArt != null) {
             builderBuilt.setLargeIcon(largeArt)
+        } else {
+            rubyBadgeBitmap()?.let { builderBuilt.setLargeIcon(it) }
         }
         return builderBuilt.build()
     }
+
+    /** Circular "R" lettermark badge used as the media notification large icon when there is no artwork. */
+    private fun rubyBadgeBitmap(): Bitmap? = runCatching {
+        val size = 192
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF101014.toInt() }
+        c.drawCircle(size / 2f, size / 2f, size / 2f, disc)
+        val fg = ContextCompat.getDrawable(this, R.drawable.ic_stat_ruby) ?: return null
+        val pad = (size * 0.18f).toInt()
+        fg.setBounds(pad, pad, size - pad, size - pad)
+        fg.setTint(0xFFFFFFFF.toInt())
+        fg.draw(c)
+        bmp
+    }.getOrNull()
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
@@ -460,6 +481,7 @@ class MediaPlaybackService : Service() {
     override fun onDestroy() {
         isRunning = false
         localSessionActive = false
+        YueAudioDsp.setBgMediaPlaying(applicationContext, false)
         lastPushKey = ""
         cancelIdleStop()
         artworkExecutor.shutdownNow()

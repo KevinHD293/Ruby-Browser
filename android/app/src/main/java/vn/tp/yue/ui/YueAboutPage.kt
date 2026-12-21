@@ -96,7 +96,6 @@ object YueAboutPage {
             })
             addView(badgeRow)
 
-            // Quick Update Action Pill inside Hero Card
             val otaPill = LinearLayout(act).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -136,7 +135,7 @@ object YueAboutPage {
             palette,
             YueIcons.RELOAD,
             act.getString(R.string.ota_check_now),
-            "$lastCheckText \u2022 ${act.getString(R.string.ota_channel_github)}",
+            "$lastCheckText • ${act.getString(R.string.ota_channel_github)}",
             showChevron = true
         ) {
             YueOtaUpdater.checkInteractively(act, uiScope) { onRefresh() }

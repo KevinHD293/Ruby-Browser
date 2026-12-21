@@ -70,10 +70,11 @@ object YouTubeExtractor {
             return defaultUa to defaultReferer
         }
         return when {
-            url.contains("c=VISIONOS", ignoreCase = true) -> UA_VISIONOS to "https://www.youtube.com/"
+            url.contains("c=VISIONOS", ignoreCase = true) ||
+                url.contains("c=EgVo2aDSNQ", ignoreCase = true) -> UA_VISIONOS to "https://www.youtube.com/"
             url.contains("c=IOS", ignoreCase = true) -> UA_IOS to ""
             url.contains("c=ANDROID_VR", ignoreCase = true) -> UA_ANDROID_VR to ""
-            else -> defaultUa to ""
+            else -> UA_VISIONOS to "https://www.youtube.com/"
         }
     }
 
@@ -98,14 +99,21 @@ object YouTubeExtractor {
         if (!inFlight.add(key)) return
         exec.execute {
             try {
-                val visitorData = getOrFetchVisitorData()
+                var visitorData = getOrFetchVisitorData(forceRefresh = false)
                 var root: JSONObject? = null
-                for (target in TARGETS) {
-                    val candidate = fetchPlayer(videoId, target, visitorData)
-                    if (candidate != null && hasDirectStreams(candidate)) {
-                        root = candidate
-                        break
+                for (attempt in 0..1) {
+                    if (attempt == 1) {
+                        visitorData = getOrFetchVisitorData(forceRefresh = true)
                     }
+                    for (target in TARGETS) {
+                        val candidate = fetchPlayer(videoId, target, visitorData) ?: continue
+                        val sampleUrl = firstDirectAudioOrVideoUrl(candidate) ?: continue
+                        if (probeStreamAccessible(sampleUrl, target)) {
+                            root = candidate
+                            break
+                        }
+                    }
+                    if (root != null) break
                 }
                 if (root == null) return@execute
 
@@ -142,36 +150,44 @@ object YouTubeExtractor {
                     }
                 }
 
-                // 2. Adaptive DASH (best M4A audio + highest H.264 MP4 per height up to 1080p)
+                // 2. Adaptive DASH (best M4A audio + best Opus audio + highest H.264 MP4 per height up to 1080p)
                 val adaptive = sd.optJSONArray("adaptiveFormats") ?: return@execute
-                var bestAudioUrl = ""
-                var bestAudioBitrate = -1
-                val bestVideoByHeight = LinkedHashMap<Int, JSONObject>()
+                val picked = selectAdaptiveStreams(adaptive)
+                val bestAudioUrl = picked.bestM4a?.url.orEmpty()
 
-                for (i in 0 until adaptive.length()) {
-                    val f = adaptive.optJSONObject(i) ?: continue
-                    val url = f.optString("url", "")
-                    if (!url.startsWith("http")) continue
-                    val mime = f.optString("mimeType", "").lowercase()
-                    if (mime.startsWith("audio/mp4")) {
-                        val br = f.optInt("bitrate", 0)
-                        if (br > bestAudioBitrate) {
-                            bestAudioBitrate = br
-                            bestAudioUrl = url
-                        }
-                    } else if (mime.startsWith("video/mp4") && mime.contains("avc1")) {
-                        val h = f.optInt("height", 0)
-                        if (h in 240..1080) {
-                            val prev = bestVideoByHeight[h]
-                            if (prev == null || f.optInt("bitrate", 0) > prev.optInt("bitrate", 0)) {
-                                bestVideoByHeight[h] = f
-                            }
-                        }
-                    }
+                picked.bestM4a?.let { a ->
+                    registry.recordAudio(
+                        tabId = tabId,
+                        pageUrl = pageUrl,
+                        url = a.url,
+                        badge = "M4A",
+                        ext = "m4a",
+                        contentType = "audio/mp4",
+                        title = title,
+                        thumbUrl = thumb,
+                        durationSec = dur,
+                        bitrateKbps = a.bitrateKbps,
+                        priority = 93
+                    )
+                }
+                picked.bestOpus?.let { a ->
+                    registry.recordAudio(
+                        tabId = tabId,
+                        pageUrl = pageUrl,
+                        url = a.url,
+                        badge = "OPUS",
+                        ext = "opus",
+                        contentType = "audio/opus",
+                        title = title,
+                        thumbUrl = thumb,
+                        durationSec = dur,
+                        bitrateKbps = a.bitrateKbps,
+                        priority = 92
+                    )
                 }
 
                 if (bestAudioUrl.isNotEmpty()) {
-                    for ((h, vf) in bestVideoByHeight) {
+                    for ((h, vf) in picked.bestVideoByHeight) {
                         val vUrl = vf.optString("url", "")
                         if (vUrl.isEmpty()) continue
                         registry.recordDash(
@@ -193,23 +209,97 @@ object YouTubeExtractor {
         }
     }
 
-    private fun hasDirectStreams(root: JSONObject): Boolean {
-        val sd = root.optJSONObject("streamingData") ?: return false
-        fun anyDirect(arr: JSONArray?): Boolean {
-            if (arr == null) return false
-            for (i in 0 until arr.length()) {
-                val u = arr.optJSONObject(i)?.optString("url", "").orEmpty()
-                if (u.startsWith("http")) return true
-            }
-            return false
-        }
-        return anyDirect(sd.optJSONArray("formats")) || anyDirect(sd.optJSONArray("adaptiveFormats"))
+    internal data class AudioStream(val url: String, val bitrateBps: Int, val mime: String) {
+        val bitrateKbps: Int get() = (bitrateBps + 500) / 1000
     }
 
-    private fun getOrFetchVisitorData(): String? {
+    internal data class AdaptivePick(
+        val bestM4a: AudioStream?,
+        val bestOpus: AudioStream?,
+        val bestVideoByHeight: Map<Int, JSONObject>
+    )
+
+    internal fun selectAdaptiveStreams(adaptive: JSONArray): AdaptivePick {
+        var bestM4a: AudioStream? = null
+        var bestOpus: AudioStream? = null
+        val bestVideoByHeight = LinkedHashMap<Int, JSONObject>()
+
+        for (i in 0 until adaptive.length()) {
+            val f = adaptive.optJSONObject(i) ?: continue
+            val url = f.optString("url", "")
+            if (!url.startsWith("http")) continue
+            val mime = f.optString("mimeType", "").lowercase()
+            val br = f.optInt("bitrate", 0)
+            if (mime.startsWith("audio/mp4")) {
+                if (bestM4a == null || br > bestM4a.bitrateBps) {
+                    bestM4a = AudioStream(url, br, "audio/mp4")
+                }
+            } else if (mime.startsWith("audio/webm") && (mime.contains("opus") || !mime.contains("vorbis"))) {
+                if (bestOpus == null || br > bestOpus.bitrateBps) {
+                    bestOpus = AudioStream(url, br, "audio/webm")
+                }
+            } else if (mime.startsWith("video/mp4") && mime.contains("avc1")) {
+                val h = f.optInt("height", 0)
+                if (h in 240..1080) {
+                    val prev = bestVideoByHeight[h]
+                    if (prev == null || br > prev.optInt("bitrate", 0)) {
+                        bestVideoByHeight[h] = f
+                    }
+                }
+            }
+        }
+        return AdaptivePick(bestM4a, bestOpus, bestVideoByHeight)
+    }
+
+    private fun firstDirectAudioOrVideoUrl(root: JSONObject): String? {
+        val sd = root.optJSONObject("streamingData") ?: return null
+        val ad = sd.optJSONArray("adaptiveFormats")
+        if (ad != null) {
+            for (i in 0 until ad.length()) {
+                val f = ad.optJSONObject(i) ?: continue
+                val u = f.optString("url", "")
+                if (u.startsWith("http") && f.optString("mimeType", "").startsWith("audio/", ignoreCase = true)) {
+                    return u
+                }
+            }
+        }
+        val fmts = sd.optJSONArray("formats")
+        if (fmts != null) {
+            for (i in 0 until fmts.length()) {
+                val u = fmts.optJSONObject(i)?.optString("url", "").orEmpty()
+                if (u.startsWith("http")) return u
+            }
+        }
+        return null
+    }
+
+    /** Verifies a candidate stream actually returns 200/206 before surfacing it (skips 403-gated clients like IOS). */
+    private fun probeStreamAccessible(url: String, target: ClientTarget): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4_000
+                readTimeout = 4_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", target.ua)
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Range", "bytes=0-0")
+                target.referer?.let { setRequestProperty("Referer", if (it.endsWith('/')) it else "$it/") }
+            }
+            val code = conn.responseCode
+            code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun getOrFetchVisitorData(forceRefresh: Boolean = false): String? {
         val now = System.currentTimeMillis()
         val cached = cachedVisitorData
-        if (!cached.isNullOrEmpty() && (now - cachedVisitorAtMs) < VISITOR_TTL_MS) {
+        if (!forceRefresh && !cached.isNullOrEmpty() && (now - cachedVisitorAtMs) < VISITOR_TTL_MS) {
             return cached
         }
         var conn: HttpURLConnection? = null
@@ -231,8 +321,8 @@ object YouTubeExtractor {
             conn = (URL("https://www.youtube.com/youtubei/v1/visitor_id").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
-                connectTimeout = 5_000
-                readTimeout = 6_000
+                connectTimeout = 8_000
+                readTimeout = 10_000
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("User-Agent", UA_VISIONOS)
             }

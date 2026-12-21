@@ -117,7 +117,7 @@ object YueDialogs {
             orientation = LinearLayout.VERTICAL
             isClickable = true
             isFocusable = true
-            val isGlass = YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true
+            val isGlass = HonorLiquidGlassCompat.isEnabled(ctx)
             val effBg = if (isGlass) YueTheme.withAlpha(cardBg, 236) else cardBg
             val appliedGlass = (ctx as? android.app.Activity)?.let { act ->
                 HonorLiquidGlassCompat.applyDialogCardGlass(act, this, cardBg, pal.isDark, 24f)
@@ -302,7 +302,7 @@ object YueDialogs {
             if (containsEditText(body)) {
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true, 22)
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, HonorLiquidGlassCompat.isEnabled(ctx), 22)
         }
         dialog.show()
         return dialog

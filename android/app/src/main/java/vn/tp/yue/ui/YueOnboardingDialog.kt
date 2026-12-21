@@ -126,7 +126,7 @@ object YueOnboardingDialog {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(topOpaque, canvasBg, canvasBg)
             )
-            watermarkIv.setImageDrawable(YueIcons.brandEmblem(act, palette.accent, 170f))
+            watermarkIv.setImageDrawable(rubyMarkDrawable(act, palette.accent))
             watermarkIv.alpha = if (palette.isDark) 0.07f else 0.055f
             dialog.window?.let { win ->
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -176,8 +176,9 @@ object YueOnboardingDialog {
                 0 -> {
                     val crestBox = FrameLayout(act).apply {
                         background = YueTheme.rounded(palette.accentSoft, 24f, act, palette.accent, 1.2f)
-                        addView(YueIcons.iconView(act, YueIcons.YUE_MOON, palette.accent, 38f).apply {
-                            setImageDrawable(YueIcons.brandEmblem(act, palette.accent, 42f))
+                        addView(ImageView(act).apply {
+                            scaleType = ImageView.ScaleType.CENTER
+                            setImageDrawable(rubyMarkDrawable(act, palette.accent))
                         }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
                     }
                     col.addView(crestBox, LinearLayout.LayoutParams(YueTheme.dp(act, 76f), YueTheme.dp(act, 76f)).apply {
@@ -382,5 +383,11 @@ object YueOnboardingDialog {
             act.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
         } catch (_: Exception) {
         }
+    }
+
+    private fun rubyMarkDrawable(act: Activity, color: Int): android.graphics.drawable.Drawable? {
+        val d = act.getDrawable(R.drawable.ruby_mark)?.mutate() ?: return null
+        androidx.core.graphics.drawable.DrawableCompat.setTint(d, color)
+        return d
     }
 }

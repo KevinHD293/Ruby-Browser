@@ -60,6 +60,15 @@ object YueEdgeTts {
 
     @Volatile private var current: Playback? = null
 
+    /**
+     * Optional hooks for the native fallback chain (Edge → cloud → device TTS):
+     * [eventTap] observes lifecycle events (start/done/error) before they reach the page;
+     * [errorInterceptor] may claim an "error" event (return true) so the page never sees it
+     * and the chain can substitute another engine for the same utterance id.
+     */
+    @Volatile var eventTap: ((uid: String, state: String) -> Unit)? = null
+    @Volatile var errorInterceptor: ((uid: String) -> Boolean)? = null
+
     fun isAvailable(): Boolean = YueNative.ensureLoaded()
 
     private fun prosodyRate(rate: Float): String {
@@ -211,7 +220,8 @@ object YueEdgeTts {
                     // If part of the chunk arrived, let it finish speaking before reporting.
                     if (written > 0) drain(pb, track, written, wordIdx)
                     finish(pb, track)
-                    if (!pb.stopped) dispatch(pb.wv, pb.uid, "error", "edge:$err")
+                    val suppressed = errorInterceptor?.invoke(pb.uid) == true
+                    if (!pb.stopped && !suppressed) dispatch(pb.wv, pb.uid, "error", "edge:$err")
                     return
                 }
                 drain(pb, track, written, wordIdx)
@@ -224,7 +234,7 @@ object YueEdgeTts {
             }
         } catch (_: InterruptedException) {
         } catch (t: Throwable) {
-            if (!pb.stopped) dispatch(pb.wv, pb.uid, "error", "edge:playback")
+            if (!pb.stopped && errorInterceptor?.invoke(pb.uid) != true) dispatch(pb.wv, pb.uid, "error", "edge:playback")
         }
         finish(pb, track)
     }
@@ -300,6 +310,16 @@ object YueEdgeTts {
 
     fun isSpeaking(): Boolean = current != null
 
+    fun isCurrentUid(uid: String): Boolean = current?.uid == uid
+
+    /** Stops playback only when [uid] owns the current playback; returns whether it did. */
+    fun stopIfCurrent(uid: String): Boolean {
+        val pb = current ?: return false
+        if (pb.uid != uid) return false
+        stopPlayback()
+        return true
+    }
+
     // --- Voice list ---
 
     private const val VOICES_FILE = "edge_voices.json"
@@ -370,6 +390,7 @@ object YueEdgeTts {
     }
 
     private fun dispatch(ref: WeakReference<WebView>, uid: String, state: String, data: String) {
+        if (state != "word") eventTap?.invoke(uid, state)
         val qId = JSONObject.quote(uid)
         val qState = JSONObject.quote(state)
         val qData = JSONObject.quote(data)

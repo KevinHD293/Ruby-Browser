@@ -44,6 +44,9 @@ interface GlassBackdropSource {
 
 object HonorLiquidGlassCompat {
 
+    /** Ruby: glass is wired only into sheets/dialogs — always on there. */
+    fun isEnabled(ctx: Context): Boolean = true
+
     private const val CLS_MATERIAL_MANAGER = "com.hihonor.android.graphics.material.HnMaterialManager"
     private const val CLS_LIQUID_GLASS_MATERIAL = "com.hihonor.android.graphics.material.HnLiquidGlassMaterial"
     private const val CLS_GLASS_PARAM_EX = "com.hihonor.android.graphics.material.atomiceffect.GlassParamEx"
@@ -134,15 +137,26 @@ object HonorLiquidGlassCompat {
         }
         val rPx = if (cornerRadiusDp > 0f) YueTheme.dpF(ctx, cornerRadiusDp) else 0f
         val isLiquid = style == GlassStyle.LIQUID
-        val tintAlpha = if (isLiquid) (if (isDark) 0.34f else 0.24f) else (if (isDark) 0.38f else 0.32f)
+        val effAlpha = alpha.coerceIn(110, 255) / 255f
+        val tintAlpha = if (isLiquid) {
+            (effAlpha * if (isDark) 0.44f else 0.36f).coerceIn(0.18f, 0.56f)
+        } else {
+            (effAlpha * if (isDark) 0.54f else 0.46f).coerceIn(0.24f, 0.68f)
+        }
+        val staticAlpha = if (isLiquid) {
+            (effAlpha * if (isDark) 1.00f else 1.04f).coerceIn(0.74f, 0.90f)
+        } else {
+            (effAlpha * if (isDark) 1.04f else 1.08f).coerceIn(0.80f, 0.94f)
+        }
+        val effBlurDp = (blurRadius.coerceIn(6, 48) / 3.5f).coerceIn(4f, 11f)
         val clearOverlay = makeOverlayDrawable(ctx, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
         val staticFallback = makeOverlayDrawable(
             ctx,
             baseColor,
             cornerRadiusDp,
             isDark,
-            if (isLiquid) (if (isDark) 0.78f else 0.86f) else (if (isDark) 0.84f else 0.90f),
-            withStroke = true
+            staticAlpha,
+            withStroke = cornerRadiusDp > 0f
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -152,7 +166,7 @@ object HonorLiquidGlassCompat {
                 staticGlass = staticFallback,
                 radius = rPx,
                 density = ctx.resources.displayMetrics.density,
-                blurDp = 8f,
+                blurDp = effBlurDp,
                 isLiquid = isLiquid
             )
         } else {
@@ -190,16 +204,15 @@ object HonorLiquidGlassCompat {
         cornerRadiusDp: Float = 16f,
         style: GlassStyle = GlassStyle.FROST
     ): Boolean {
-        val skin = YueThemeEngine.activeSkin(ctx)
-        if (skin?.honorLiquidGlass != true) return false
+        if (!isEnabled(ctx)) return false
         applyToolbarGlass(
             ctx = ctx,
             target = target,
             baseColor = baseColor,
             isDark = isDark,
-            alpha = if (style == GlassStyle.FROST) 220 else skin.toolbarAlpha,
+            alpha = if (style == GlassStyle.FROST) 220 else 204,
             cornerRadiusDp = cornerRadiusDp,
-            blurRadius = if (style == GlassStyle.LIQUID) 2 else 10,
+            blurRadius = 32,
             style = style
         )
         return true
@@ -269,16 +282,18 @@ object HonorLiquidGlassCompat {
         isDark: Boolean,
         cornerRadiusDp: Float = 24f
     ): Boolean {
-        if (YueThemeEngine.activeSkin(act)?.honorLiquidGlass != true) return false
+        if (!isEnabled(act)) return false
         val rPx = YueTheme.dpF(act, cornerRadiusDp)
-        val tintAlpha = if (isDark) 0.42f else 0.36f
+        val effAlpha = 204 / 255f
+        val effBlurDp = (36 / 3.5f).coerceIn(4f, 11f)
+        val tintAlpha = (effAlpha * if (isDark) 0.50f else 0.44f).coerceIn(0.28f, 0.62f)
         val clearOverlay = makeOverlayDrawable(act, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
         val staticFallback = makeOverlayDrawable(
             act,
             baseColor,
             cornerRadiusDp,
             isDark,
-            if (isDark) 0.72f else 0.80f,
+            if (isDark) 0.80f else 0.86f,
             withStroke = true
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -290,7 +305,7 @@ object HonorLiquidGlassCompat {
                 staticGlass = staticFallback,
                 radius = rPx,
                 density = act.resources.displayMetrics.density,
-                blurDp = 8f
+                blurDp = effBlurDp
             )
         } else {
             target.background = staticFallback
@@ -306,6 +321,7 @@ object HonorLiquidGlassCompat {
     }
 
     fun clearGlass(target: View) {
+        LiquidSync.detach(target)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { target.setRenderEffect(null) }
         }
@@ -368,7 +384,7 @@ object HonorLiquidGlassCompat {
 
 private object LiquidSync {
     private val handler = Handler(Looper.getMainLooper())
-    private val targets = ArrayList<View>()
+    private val targets = java.util.WeakHashMap<View, LiquidBackdropDrawable>()
     private val observers = WeakHashMap<ViewTreeObserver, Boolean>()
     private var lastFire = 0L
     private var pending = false
@@ -377,8 +393,17 @@ private object LiquidSync {
 
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener {
         if (isRecording) return@OnScrollChangedListener
-        if (SystemClock.uptimeMillis() - lastFire < 80L) return@OnScrollChangedListener
-        schedule()
+        val now = SystemClock.uptimeMillis()
+        if (now - lastFire < 32L) return@OnScrollChangedListener
+        // Skip scheduling entirely when no visible target is actually using a live backdrop (e.g. while browsing a webpage)
+        var anyLive = false
+        for ((host, drawable) in targets) {
+            if (host.isAttachedToWindow && host.isShown && drawable.needsLiveScrollRefresh()) {
+                anyLive = true
+                break
+            }
+        }
+        if (anyLive) schedule()
     }
 
     private val run = Runnable {
@@ -389,16 +414,21 @@ private object LiquidSync {
     private fun schedule() {
         if (pending) return
         pending = true
-        handler.postDelayed(run, 48L)
+        handler.postDelayed(run, 16L)
     }
 
     private fun fire() {
         lastFire = SystemClock.uptimeMillis()
-        for (i in targets.indices.reversed()) targets[i].invalidate()
+        for ((host, drawable) in targets) {
+            if (host.isAttachedToWindow && host.isShown && drawable.needsLiveScrollRefresh()) {
+                drawable.markBackdropDirty()
+                host.invalidate()
+            }
+        }
     }
 
-    fun attach(host: View) {
-        if (!targets.contains(host)) targets.add(host)
+    fun attach(host: View, drawable: LiquidBackdropDrawable) {
+        targets[host] = drawable
         val vto = host.viewTreeObserver
         if (vto.isAlive && !observers.containsKey(vto)) {
             observers[vto] = true
@@ -449,13 +479,15 @@ private class LiquidBackdropDrawable(
     private var effectW = -1
     private var effectH = -1
     private var webBehind = false
-    private var lastWebCheck = 0L
+    private var backdropDirty = true
+    private var lastLocX = Int.MIN_VALUE
+    private var lastLocY = Int.MIN_VALUE
     private var lensShader: RuntimeShader? = null
     private var highlightShader: RuntimeShader? = null
 
     private val attachListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
-            LiquidSync.attach(host)
+            LiquidSync.attach(host, this@LiquidBackdropDrawable)
         }
 
         override fun onViewDetachedFromWindow(v: View) {
@@ -465,7 +497,7 @@ private class LiquidBackdropDrawable(
 
     init {
         host.addOnAttachStateChangeListener(attachListener)
-        if (host.isAttachedToWindow) LiquidSync.attach(host)
+        if (host.isAttachedToWindow) LiquidSync.attach(host, this)
     }
 
     private fun effectiveRadius(w: Int, h: Int): Float =
@@ -481,6 +513,7 @@ private class LiquidBackdropDrawable(
         rimRect.set(bounds)
         effectW = -1
         effectH = -1
+        backdropDirty = true
         overlay.setBounds(bounds)
         staticGlass.setBounds(bounds)
         if (isLiquid && w > 0 && h > 0) {
@@ -504,13 +537,17 @@ private class LiquidBackdropDrawable(
         val h = bounds.height()
         if (w <= 0 || h <= 0) return
         val r = effectiveRadius(w, h)
-        val save = canvas.save()
-        if (r > 0f) canvas.clipPath(clip)
-        if (canvas.isHardwareAccelerated && !isWebBehind()) {
+        if (canvas.isHardwareAccelerated) {
+            val list = resolveSources()
+            val hasWeb = list.isEmpty() || list.any { containsLiveWeb(it, 0) }
+            if (webBehind && !hasWeb) backdropDirty = true
+            webBehind = hasWeb
             var drew = false
-            try {
-                drew = drawBackdrop(canvas, w, h, r)
-            } catch (_: Throwable) {}
+            if (!hasWeb) {
+                try {
+                    drew = drawBackdrop(canvas, list, w, h, r)
+                } catch (_: Throwable) {}
+            }
             if (drew) overlay.draw(canvas) else staticGlass.draw(canvas)
         } else {
             staticGlass.draw(canvas)
@@ -521,15 +558,22 @@ private class LiquidBackdropDrawable(
                 canvas.drawRoundRect(rimRect, r, r, rimPaint)
             }
         }
-        canvas.restoreToCount(save)
     }
 
-    private fun drawBackdrop(canvas: Canvas, w: Int, h: Int, r: Float): Boolean {
-        val list = resolveSources()
+    private fun drawBackdrop(canvas: Canvas, list: List<View>, w: Int, h: Int, r: Float): Boolean {
         if (list.isEmpty()) return false
 
         host.getLocationInWindow(loc)
-        if (w != effectW || h != effectH) rebuildEffect(w, h, r)
+        val needEffect = w != effectW || h != effectH
+        if (needEffect) rebuildEffect(w, h, r)
+        val moved = loc[0] != lastLocX || loc[1] != lastLocY
+        if (!backdropDirty && !needEffect && !moved && node.hasDisplayList()) {
+            canvas.drawRenderNode(node)
+            return true
+        }
+        lastLocX = loc[0]
+        lastLocY = loc[1]
+        backdropDirty = false
 
         node.setPosition(0, 0, w, h)
         LiquidSync.isRecording = true
@@ -572,11 +616,10 @@ private class LiquidBackdropDrawable(
         effectW = w
         effectH = h
         val blurPx = (blurDp * density).coerceAtLeast(0.5f)
-        val saturate = android.graphics.ColorMatrix().apply { setSaturation(1.5f) }
         val frost = RenderEffect.createBlurEffect(
             blurPx,
             blurPx,
-            RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(saturate)),
+            MeeTubeGlassShaders.saturateEffect(),
             Shader.TileMode.CLAMP
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isLiquid) {
@@ -587,23 +630,26 @@ private class LiquidBackdropDrawable(
         }
     }
 
+    fun markBackdropDirty() {
+        backdropDirty = true
+    }
+
+    fun needsLiveScrollRefresh(): Boolean = !isWebBehind()
+
     private fun isWebBehind(): Boolean {
-        val now = SystemClock.uptimeMillis()
-        if (now - lastWebCheck < 200L) return webBehind
-        lastWebCheck = now
         val list = resolveSources()
-        val now2 = list.any { containsLiveWeb(it, 0) }
-        if (now2 != webBehind) {
-            webBehind = now2
-            invalidateSelf()
-        }
-        return webBehind
+        if (list.isEmpty()) return true
+        // Never serve a stale `false` across NTP -> WebView transitions (causes initial page-load jank).
+        val nowWeb = list.any { containsLiveWeb(it, 0) }
+        if (webBehind && !nowWeb) backdropDirty = true
+        webBehind = nowWeb
+        return nowWeb
     }
 
     private fun containsLiveWeb(v: View, depth: Int): Boolean {
         if (v.visibility != View.VISIBLE) return false
         if (v is WebView) return true
-        if (depth >= 6 || v !is ViewGroup) return false
+        if (depth >= 8 || v !is ViewGroup) return false
         for (i in 0 until v.childCount) {
             if (containsLiveWeb(v.getChildAt(i), depth + 1)) return true
         }
@@ -640,7 +686,7 @@ private class LiquidBackdropDrawable(
 
     override fun getOutline(outline: Outline) {
         outline.setRoundRect(bounds, radius)
-        outline.alpha = 0.9f
+        outline.alpha = if (isLiquid && radius > 0f) 0.35f else 0.7f
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
@@ -729,10 +775,9 @@ private class DialogLiquidBackdropDrawable(
         val h = bounds.height()
         if (w <= 0 || h <= 0) return
         val r = effectiveRadius(w, h)
-        val save = canvas.save()
-        if (r > 0f) canvas.clipPath(clip)
         val root = sourceRoot
-        if (canvas.isHardwareAccelerated && root != null && root.isAttachedToWindow && root.width > 0 && root.height > 0) {
+        val hasWeb = root != null && containsVisibleWebView(root, 0)
+        if (!hasWeb && canvas.isHardwareAccelerated && root != null && root.isAttachedToWindow && root.width > 0 && root.height > 0) {
             var ok = recorded
             if (!recorded || w != effectW || h != effectH) {
                 ok = recordSnapshot(root, w, h, r)
@@ -751,7 +796,6 @@ private class DialogLiquidBackdropDrawable(
         if (rimPaint.shader != null) {
             canvas.drawRoundRect(rimRect, r, r, rimPaint)
         }
-        canvas.restoreToCount(save)
     }
 
     private fun recordSnapshot(root: View, w: Int, h: Int, r: Float): Boolean {
@@ -795,6 +839,16 @@ private class DialogLiquidBackdropDrawable(
         }
     }
 
+    private fun containsVisibleWebView(v: View, depth: Int): Boolean {
+        if (v.visibility != View.VISIBLE) return false
+        if (v is WebView) return true
+        if (depth >= 8 || v !is ViewGroup) return false
+        for (i in 0 until v.childCount) {
+            if (containsVisibleWebView(v.getChildAt(i), depth + 1)) return true
+        }
+        return false
+    }
+
     private fun findGlassSourceNode(v: View): RenderNode? {
         if (v is GlassBackdropSource) return v.getGlassSourceNode()
         if (v is ViewGroup) {
@@ -817,7 +871,7 @@ private class DialogLiquidBackdropDrawable(
 
     override fun getOutline(outline: Outline) {
         outline.setRoundRect(bounds, radius)
-        outline.alpha = 0.9f
+        outline.alpha = 0.45f
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
@@ -857,10 +911,9 @@ uniform float radius;
 uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depthEffect;
-uniform float chromaticAberration;
 """ + ROUNDED_RECT_SDF + """
 float circleMap(float x) {
-    return 1.0 - sqrt(1.0 - x * x);
+    return 1.0 - sqrt(max(0.0, 1.0 - x * x));
 }
 half4 main(float2 coord) {
     float2 halfSize = size * 0.5;
@@ -872,39 +925,10 @@ half4 main(float2 coord) {
     sd = min(sd, 0.0);
     float d = circleMap(1.0 - -sd / refractionHeight) * refractionAmount;
     float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
-    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius)
-        + depthEffect * normalize(centeredCoord));
-    float2 refractedCoord = coord + d * grad;
-    float dispersionIntensity = chromaticAberration
-        * ((centeredCoord.x * centeredCoord.y) / (halfSize.x * halfSize.y));
-    float2 dispersedCoord = d * grad * dispersionIntensity;
-    half4 color = half4(0.0);
-    half4 red = content.eval(refractedCoord + dispersedCoord);
-    color.r += red.r / 3.5;
-    color.a += red.a / 7.0;
-    half4 orange = content.eval(refractedCoord + dispersedCoord * (2.0 / 3.0));
-    color.r += orange.r / 3.5;
-    color.g += orange.g / 7.0;
-    color.a += orange.a / 7.0;
-    half4 yellow = content.eval(refractedCoord + dispersedCoord * (1.0 / 3.0));
-    color.r += yellow.r / 3.5;
-    color.g += yellow.g / 3.5;
-    color.a += yellow.a / 7.0;
-    half4 green = content.eval(refractedCoord);
-    color.g += green.g / 3.5;
-    color.a += green.a / 7.0;
-    half4 cyan = content.eval(refractedCoord - dispersedCoord * (1.0 / 3.0));
-    color.g += cyan.g / 3.5;
-    color.b += cyan.b / 3.0;
-    color.a += cyan.a / 7.0;
-    half4 blue = content.eval(refractedCoord - dispersedCoord * (2.0 / 3.0));
-    color.b += blue.b / 3.0;
-    color.a += blue.a / 7.0;
-    half4 purple = content.eval(refractedCoord - dispersedCoord);
-    color.r += purple.r / 7.0;
-    color.b += purple.b / 3.0;
-    color.a += purple.a / 7.0;
-    return color;
+    float2 dir = centeredCoord / max(length(centeredCoord), 0.001);
+    float2 grad = normalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius) + depthEffect * dir);
+    // Clean single-tap optical refraction (7x lighter on GPU than 7-tap RGB dispersion, smoother 120Hz glass)
+    return content.eval(coord + d * grad);
 }
 """
 
@@ -930,6 +954,16 @@ half4 main(float2 coord) {
     @Volatile
     private var sNoise: android.graphics.Bitmap? = null
 
+    @Volatile
+    private var sSaturate: RenderEffect? = null
+
+    fun saturateEffect(): RenderEffect {
+        sSaturate?.let { return it }
+        val cm = android.graphics.ColorMatrix().apply { setSaturation(1.35f) }
+        return RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(cm))
+            .also { sSaturate = it }
+    }
+
     fun noiseBitmap(): android.graphics.Bitmap {
         sNoise?.let { return it }
         val size = 96
@@ -953,12 +987,13 @@ half4 main(float2 coord) {
         radius: Float,
         density: Float
     ): RenderEffect {
+        val refrH = minOf(12f * density, h * 0.28f).coerceAtLeast(1f)
+        val refrA = -minOf(10f * density, h * 0.22f)
         lens.setFloatUniform("size", w.toFloat(), h.toFloat())
         lens.setFloatUniform("radius", radius)
-        lens.setFloatUniform("refractionHeight", 24f * density)
-        lens.setFloatUniform("refractionAmount", -24f * density)
-        lens.setFloatUniform("depthEffect", 1f)
-        lens.setFloatUniform("chromaticAberration", 1f)
+        lens.setFloatUniform("refractionHeight", refrH)
+        lens.setFloatUniform("refractionAmount", refrA)
+        lens.setFloatUniform("depthEffect", 0.55f)
         return RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(lens, "content"), frost)
     }
 
