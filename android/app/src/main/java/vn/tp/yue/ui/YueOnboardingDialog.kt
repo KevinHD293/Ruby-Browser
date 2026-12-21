@@ -386,8 +386,6 @@ object YueOnboardingDialog {
     }
 
     private fun rubyMarkDrawable(act: Activity, color: Int): android.graphics.drawable.Drawable? {
-        val d = act.getDrawable(R.drawable.ruby_mark)?.mutate() ?: return null
-        androidx.core.graphics.drawable.DrawableCompat.setTint(d, color)
-        return d
+        return act.getDrawable(R.drawable.ruby_logo)
     }
 }
