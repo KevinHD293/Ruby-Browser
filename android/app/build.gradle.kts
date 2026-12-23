@@ -125,4 +125,5 @@ dependencies {
     // Car App Library (projected variant) — merges CarAppMetadataHolderService and
     // related components that AA requires to recognize the app as a car app.
     implementation("androidx.car.app:app-projected:1.7.0")
+    implementation("androidx.media:media:1.7.0")
 }

@@ -196,6 +196,16 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".car.YueCarMediaService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".core.YueIncognitoActivity"
             android:process=":incognito"
