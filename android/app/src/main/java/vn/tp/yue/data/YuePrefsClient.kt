@@ -51,6 +51,7 @@ object YuePrefsClient {
     const val KEY_OTA_AUTO_CHECK = "ota_auto_check"
     const val KEY_OTA_LAST_CHECK_MS = "ota_last_check_ms"
     const val KEY_OTA_IGNORED_TAG = "ota_ignored_tag"
+    const val KEY_CAR_PASSENGER_MODE = "car_passenger_mode"
     const val KEY_AUTO_HIDE_TOOLBAR = "auto_hide_toolbar"
     const val KEY_OPEN_NEW_TAB_ON_BLANK = "open_new_tab_on_blank"
     const val KEY_DYNAMIC_TAB_COLOR = "dynamic_tab_color"

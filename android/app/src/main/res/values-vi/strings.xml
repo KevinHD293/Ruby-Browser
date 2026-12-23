@@ -1025,4 +1025,13 @@
     <string name="media_convert_failed">Chuyển đổi âm thanh thất bại.</string>
     <string name="media_convert_lossy_note">Lưu ý: chuyển từ M4A/Opus sang MP3 giúp tương thích tốt hơn nhưng không tăng chất lượng gốc.</string>
     <string name="media_xhs_watermark_note">Đã lấy luồng gốc không gắn logo tải về của nền tảng.</string>
+    <string name="car_back">Quay lại</string>
+    <string name="car_forward">Tiến tới</string>
+    <string name="car_reload">Tải lại</string>
+    <string name="car_home">Trang chủ (YouTube)</string>
+    <string name="car_url_hint">Tìm kiếm hoặc nhập địa chỉ</string>
+    <string name="car_passenger_mode">Chế độ hành khách</string>
+    <string name="car_driving_title">Xe đang di chuyển</string>
+    <string name="car_driving_body">Trình duyệt trên xe tạm dừng khi lái để an toàn. Hành khách có thể bật Chế độ hành khách để tiếp tục xem.</string>
+    <string name="car_enable_passenger">Bật chế độ hành khách</string>
 </resources>

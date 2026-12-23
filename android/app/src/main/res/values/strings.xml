@@ -1025,4 +1025,13 @@
     <string name="media_convert_failed">Audio conversion failed.</string>
     <string name="media_convert_lossy_note">Note: converting from M4A/Opus to MP3 improves compatibility but does not raise source quality.</string>
     <string name="media_xhs_watermark_note">Original stream without platform download watermark.</string>
+    <string name="car_back">Back</string>
+    <string name="car_forward">Forward</string>
+    <string name="car_reload">Reload</string>
+    <string name="car_home">Home (YouTube)</string>
+    <string name="car_url_hint">Search or enter address</string>
+    <string name="car_passenger_mode">Passenger mode</string>
+    <string name="car_driving_title">Vehicle is moving</string>
+    <string name="car_driving_body">Car browser pauses while driving for safety. A passenger can enable Passenger mode to keep watching.</string>
+    <string name="car_enable_passenger">Enable passenger mode</string>
 </resources>

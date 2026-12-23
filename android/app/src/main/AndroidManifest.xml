@@ -21,6 +21,8 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android Auto / Automotive projection -->
+    <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
 
     <queries>
         <intent>
@@ -107,9 +109,15 @@
         android:hardwareAccelerated="true"
         android:resizeableActivity="true"
         android:supportsRtl="true"
+        android:appCategory="game"
         android:theme="@style/YueBrowserTheme">
 
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="distractionOptimized" android:value="true" />
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="1" />
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
 
         <provider
             android:name=".data.YueDataProvider"
@@ -152,6 +160,26 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+        </activity>
+
+        <!-- Android Auto / Automotive head-unit entry: single-tab car browser (parked + passenger mode) -->
+        <activity
+            android:name=".car.YueCarActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:screenOrientation="landscape"
+            android:theme="@style/YueBrowserTheme"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection|fontScale|density|mcc|mnc|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.CAR_LAUNCHER" />
+                <category android:name="androidx.car.app.category.NAVIGATION" />
+                <category android:name="android.intent.category.APP_MAPS" />
+            </intent-filter>
+            <meta-data android:name="distractionOptimized" android:value="true" />
+            <meta-data android:name="android.max_aspect" android:value="4.0" />
         </activity>
 
         <activity
