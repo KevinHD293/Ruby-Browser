@@ -109,7 +109,6 @@
         android:hardwareAccelerated="true"
         android:resizeableActivity="true"
         android:supportsRtl="true"
-        android:appCategory="game"
         android:theme="@style/YueBrowserTheme">
 
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />

@@ -122,4 +122,7 @@ dependencies {
     // Legacy unofficial Android Auto projection SDK (same AAR used by CarWeb/AABrowser)
     // — lets head units that don't support parked-app declarations still project the car UI.
     implementation(files("libs/aauto.aar"))
+    // Car App Library (projected variant) — merges CarAppMetadataHolderService and
+    // related components that AA requires to recognize the app as a car app.
+    implementation("androidx.car.app:app-projected:1.7.0")
 }
