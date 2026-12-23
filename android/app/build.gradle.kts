@@ -119,4 +119,7 @@ android {
 dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Legacy unofficial Android Auto projection SDK (same AAR used by CarWeb/AABrowser)
+    // — lets head units that don't support parked-app declarations still project the car UI.
+    implementation(files("libs/aauto.aar"))
 }
