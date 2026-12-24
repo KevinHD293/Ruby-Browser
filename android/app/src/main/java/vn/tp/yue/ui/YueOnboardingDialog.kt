@@ -52,6 +52,8 @@ object YueOnboardingDialog {
         val watermarkIv = ImageView(act).apply {
             scaleType = ImageView.ScaleType.CENTER
             alpha = if (palette.isDark) 0.07f else 0.06f
+            // ruby_logo fills its canvas edge-to-edge; inset it so it isn't zoomed.
+            setPadding(YueTheme.dp(act, 34f), YueTheme.dp(act, 34f), YueTheme.dp(act, 34f), YueTheme.dp(act, 34f))
         }
         root.addView(watermarkIv, FrameLayout.LayoutParams(YueTheme.dp(act, 190f), YueTheme.dp(act, 190f)).apply {
             gravity = Gravity.TOP or Gravity.END
@@ -178,6 +180,7 @@ object YueOnboardingDialog {
                         background = YueTheme.rounded(palette.accentSoft, 24f, act, palette.accent, 1.2f)
                         addView(ImageView(act).apply {
                             scaleType = ImageView.ScaleType.CENTER
+                            setPadding(YueTheme.dp(act, 14f), YueTheme.dp(act, 14f), YueTheme.dp(act, 14f), YueTheme.dp(act, 14f))
                             setImageDrawable(rubyMarkDrawable(act, palette.accent))
                         }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
                     }
