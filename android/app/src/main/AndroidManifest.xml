@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -181,6 +182,16 @@
             <meta-data android:name="distractionOptimized" android:value="true" />
             <meta-data android:name="android.max_aspect" android:value="4.0" />
         </activity>
+
+        <!-- Hosted by YueCarService on the legacy CATEGORY_PROJECTION path -->
+        <activity
+            android:name=".car.YueCarActivityAuto"
+            android:exported="false"
+            tools:ignore="Instantiatable"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:theme="@style/YueBrowserTheme"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|locale|layoutDirection|fontScale|density|mcc|mnc|navigation" />
 
         <!-- Legacy Android Auto projection service (old-school trick, same as CarWeb):
              surfaces Ruby on AA versions/head units that don't list parked apps. -->
