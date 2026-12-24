@@ -1032,6 +1032,7 @@
     <string name="car_url_hint">Tìm kiếm hoặc nhập địa chỉ</string>
     <string name="car_passenger_mode">Chế độ hành khách</string>
     <string name="car_open_browser">Mở Ruby Browser</string>
+    <string name="car_toggle_dock">Ẩn/hiện thanh công cụ</string>
     <string name="car_driving_title">Xe đang di chuyển</string>
     <string name="car_driving_body">Trình duyệt trên xe tạm dừng khi lái để an toàn. Hành khách có thể bật Chế độ hành khách để tiếp tục xem.</string>
     <string name="car_enable_passenger">Bật chế độ hành khách</string>

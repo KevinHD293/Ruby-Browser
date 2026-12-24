@@ -39,9 +39,13 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
     private lateinit var urlField: EditText
     private lateinit var passengerBtn: ImageView
     private lateinit var drivingOverlay: View
+    private lateinit var dockView: View
+    private lateinit var dockToggle: ImageView
+    private lateinit var contentView: View
     private var rootView: ViewGroup = this
     private var fullscreenView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var dockVisible = true
     private var vehicleMoving = false
     private val drivingListener: (Boolean) -> Unit = { moving ->
         vehicleMoving = moving
@@ -74,18 +78,41 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
 
     private fun buildContent() {
         val content = FrameLayout(context)
+        contentView = content
         webView = WebView(context)
         content.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        dockToggle = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(YueIcons.stroke(context, YueIcons.DESKTOP, palette.textPrimary, 20f))
+            contentDescription = context.getString(R.string.car_toggle_dock)
+            background = YueTheme.rounded(palette.pillBg, 12f, context)
+            alpha = 0.75f
+            setPadding(YueTheme.dp(context, 8f), YueTheme.dp(context, 8f),
+                YueTheme.dp(context, 8f), YueTheme.dp(context, 8f))
+            setOnClickListener { toggleDock() }
+        }
+        content.addView(dockToggle, FrameLayout.LayoutParams(
+            YueTheme.dp(context, 40f), YueTheme.dp(context, 40f), Gravity.BOTTOM or Gravity.END).apply {
+            bottomMargin = YueTheme.dp(context, 10f)
+            marginEnd = YueTheme.dp(context, 10f)
+        })
 
         drivingOverlay = buildDrivingOverlay()
         content.addView(drivingOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(content, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        addView(buildDock(), LayoutParams(
+        dockView = buildDock()
+        addView(dockView, LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, YueTheme.dp(context, 58f)))
         refreshPassengerBtn()
+    }
+
+    private fun toggleDock() {
+        dockVisible = !dockVisible
+        dockView.visibility = if (dockVisible) View.VISIBLE else View.GONE
     }
 
     private fun iconBtn(path: String, desc: String, onClick: () -> Unit): ImageView {
@@ -208,6 +235,14 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
                     true
                 } else false
             }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                android.util.Log.d("YueCarScreen", "pageFinished: $url")
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                android.util.Log.w("YueCarScreen", "loadError ${request?.url}: ${error?.description}")
+            }
         }
         if (playerGuardJs.isNotEmpty()) {
             try {
@@ -233,6 +268,10 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
                 }
                 fullscreenView = view
                 customViewCallback = callback
+                // Hide everything else so the video gets the whole surface —
+                // the LinearLayout root would otherwise keep the dock visible.
+                contentView.visibility = View.GONE
+                dockView.visibility = View.GONE
                 rootView.addView(view, ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 view.bringToFront()
@@ -300,6 +339,8 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
         customViewCallback?.onCustomViewHidden()
         fullscreenView = null
         customViewCallback = null
+        contentView.visibility = View.VISIBLE
+        dockView.visibility = if (dockVisible) View.VISIBLE else View.GONE
     }
 
     fun isFullscreen(): Boolean = fullscreenView != null

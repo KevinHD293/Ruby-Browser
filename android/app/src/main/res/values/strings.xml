@@ -1032,6 +1032,7 @@
     <string name="car_url_hint">Search or enter address</string>
     <string name="car_passenger_mode">Passenger mode</string>
     <string name="car_open_browser">Open Ruby Browser</string>
+    <string name="car_toggle_dock">Show/hide toolbar</string>
     <string name="car_driving_title">Vehicle is moving</string>
     <string name="car_driving_body">Car browser pauses while driving for safety. A passenger can enable Passenger mode to keep watching.</string>
     <string name="car_enable_passenger">Enable passenger mode</string>

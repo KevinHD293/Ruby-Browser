@@ -108,12 +108,14 @@ object CarDrivingState {
     private fun onEvent(event: CarSensorEvent) {
         if (event.sensorType != CarSensorManager.SENSOR_TYPE_DRIVING_STATUS) return
         val data = event.drivingStatusData ?: return
+        Log.d(TAG, "drivingStatus: videoRestricted=${data.isVideoRestricted()} fullyRestricted=${data.isFullyRestricted()}")
         update(data.isVideoRestricted() || data.isFullyRestricted())
     }
 
     private fun update(moving: Boolean) {
         if (driving == moving) return
         driving = moving
+        Log.d(TAG, "driving=$moving")
         mainHandler.post {
             listeners.forEach { runCatching { it(moving) } }
         }
