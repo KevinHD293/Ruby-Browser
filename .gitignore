@@ -24,3 +24,4 @@ __pycache__/
 
 # Local APK backups
 apk-backups/
+car_crash.log
