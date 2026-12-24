@@ -126,4 +126,7 @@ dependencies {
     // related components that AA requires to recognize the app as a car app.
     implementation("androidx.car.app:app-projected:1.7.0")
     implementation("androidx.media:media:1.7.0")
+    // androidx.fragment/appcompat stack: aauto.aar's android.support.v4 references
+    // are rewritten to androidx.* by Jetifier at build time.
+    implementation("androidx.appcompat:appcompat:1.8.0")
 }
