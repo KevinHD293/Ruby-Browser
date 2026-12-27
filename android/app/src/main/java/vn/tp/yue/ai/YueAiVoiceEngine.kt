@@ -2,8 +2,6 @@ package vn.tp.yue.ai
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.Build
@@ -11,12 +9,12 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import vn.tp.yue.nativecore.YueNative
 import vn.tp.yue.ui.YueLocaleHelper
 import vn.tp.yue.userscripts.YueEdgeTts
+import vn.tp.yue.userscripts.YueGeminiTts
 import vn.tp.yue.userscripts.YueTtsController
 import java.io.File
 import java.net.HttpURLConnection
@@ -61,7 +59,7 @@ class YueAiVoiceEngine(
     @Volatile
     private var cloudThread: Thread? = null
     @Volatile
-    private var geminiTrack: AudioTrack? = null
+    private var geminiHandle: YueGeminiTts.PlaybackHandle? = null
     @Volatile
     private var geminiThread: Thread? = null
 
@@ -223,18 +221,10 @@ class YueAiVoiceEngine(
     }
 
     private fun stopGeminiInternal() {
+        geminiHandle?.cancel()
+        geminiHandle = null
         geminiThread?.interrupt()
         geminiThread = null
-        val tr = geminiTrack
-        geminiTrack = null
-        if (tr != null) {
-            runCatching {
-                if (tr.state == AudioTrack.STATE_INITIALIZED && tr.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    tr.stop()
-                }
-            }
-            runCatching { tr.release() }
-        }
     }
 
     fun release() {
@@ -280,11 +270,12 @@ class YueAiVoiceEngine(
 
     private fun findSentenceBoundary(text: String, flushAll: Boolean): Int {
         val isGemini = YueAiKeyStore.getVoiceEngine(appCtx) == "gemini"
-        val maxLen = if (isGemini) 280 else 140
-        val minPunct = if (isGemini) 40 else 10
+        // Batch Gemini TTS up to ~1,200 chars per request to cut free-tier RPM/RPD usage 4x-6x.
+        val maxLen = if (isGemini) 1200 else 140
+        val minPunct = if (isGemini) 650 else 10
         for (i in text.indices) {
             val c = text[i]
-            if (c == '\n' && i >= 6) return i + 1
+            if (c == '\n' && i >= (if (isGemini) 650 else 6)) return i + 1
             if ((c == '.' || c == '?' || c == '!') && i >= minPunct) {
                 val next = text.getOrNull(i + 1)
                 if (next == null || next.isWhitespace()) return i + 1
@@ -345,115 +336,27 @@ class YueAiVoiceEngine(
 
         val style = VoiceStyle.fromId(YueAiKeyStore.getVoiceStyle(appCtx))
         val customDir = YueAiKeyStore.getVoiceCustomStyle(appCtx)
-        val director = if (customDir.isNotEmpty()) "$customDir:" else style.geminiDirective
+        val director = if (customDir.isNotEmpty()) customDir else style.geminiDirective
         val voiceName = YueAiKeyStore.getGeminiVoiceName(appCtx)
         val rateOffset = YueAiKeyStore.getVoiceRateOffset(appCtx)
-        val payloadStr = buildGeminiTtsPayload(text, voiceName, director).toString()
+        val preferQuality = customDir.isNotEmpty() || style.id in QUALITY_STYLES
+        val handle = YueGeminiTts.PlaybackHandle()
+        geminiHandle = handle
 
         val t = Thread({
-            var spokenOk = false
-            for (key in keys) {
-                if (activeUid != uid || Thread.currentThread().isInterrupted) break
-                var conn: HttpURLConnection? = null
-                var track: AudioTrack? = null
-                try {
-                    val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
-                    conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        doOutput = true
-                        connectTimeout = 5000
-                        readTimeout = 15000
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("x-goog-api-key", key)
-                    }
-                    conn.outputStream.use { it.write(payloadStr.toByteArray(Charsets.UTF_8)) }
-                    if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                        continue
-                    }
-                    val respText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val root = JSONObject(respText)
-                    val parts = root.optJSONArray("candidates")?.optJSONObject(0)
-                        ?.optJSONObject("content")?.optJSONArray("parts") ?: continue
-                    var audioB64 = ""
-                    var mimeType = "audio/L16;codec=pcm;rate=24000"
-                    for (pIdx in 0 until parts.length()) {
-                        val inline = parts.optJSONObject(pIdx)?.optJSONObject("inlineData") ?: continue
-                        val d = inline.optString("data")
-                        if (d.isNotBlank()) {
-                            audioB64 = d
-                            val m = inline.optString("mimeType")
-                            if (m.isNotBlank()) mimeType = m
-                            break
-                        }
-                    }
-                    if (audioB64.isEmpty()) continue
-                    val pcm = Base64.decode(audioB64, Base64.DEFAULT)
-                    if (pcm.size < 64 || activeUid != uid || Thread.currentThread().isInterrupted) continue
-                    val sampleRate = parsePcmSampleRate(mimeType)
-                    val minBuf = AudioTrack.getMinBufferSize(
-                        sampleRate,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT
-                    ).coerceAtLeast(4096)
-                    track = AudioTrack.Builder()
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
-                        .setAudioFormat(
-                            AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(sampleRate)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build()
-                        )
-                        .setBufferSizeInBytes(maxOf(minBuf, 8192))
-                        .setTransferMode(AudioTrack.MODE_STREAM)
-                        .build()
-                    if (track.state != AudioTrack.STATE_INITIALIZED) continue
-                    if (rateOffset != 1.0f && Build.VERSION.SDK_INT >= 23) {
-                        runCatching {
-                            track.playbackParams = PlaybackParams().setSpeed(rateOffset.coerceIn(0.75f, 1.40f))
-                        }
-                    }
-                    if (activeUid != uid || Thread.currentThread().isInterrupted) break
-                    geminiTrack = track
-                    track.play()
-                    var off = 0
-                    while (off < pcm.size && activeUid == uid && !Thread.currentThread().isInterrupted) {
-                        val len = minOf(4096, pcm.size - off)
-                        val written = track.write(pcm, off, len)
-                        if (written <= 0) break
-                        off += written
-                    }
-                    val totalFrames = (pcm.size / 2).toLong()
-                    val maxWaitMs = System.currentTimeMillis() + ((totalFrames * 1000L / sampleRate) + 900L).coerceAtMost(25_000L)
-                    while (activeUid == uid && !Thread.currentThread().isInterrupted &&
-                        track.playbackHeadPosition.toLong() < totalFrames - 256 &&
-                        System.currentTimeMillis() < maxWaitMs
-                    ) {
-                        Thread.sleep(30L)
-                    }
-                    spokenOk = activeUid == uid && !Thread.currentThread().isInterrupted
-                    if (spokenOk) break
-                } catch (_: InterruptedException) {
-                    break
-                } catch (_: Exception) {
-                    // Try next Gemini key before falling back
-                } finally {
-                    runCatching { conn?.disconnect() }
-                    if (geminiTrack === track) geminiTrack = null
-                    runCatching {
-                        if (track != null && track.state == AudioTrack.STATE_INITIALIZED && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                            track.stop()
-                        }
-                    }
-                    runCatching { track?.release() }
-                }
-            }
+            val (spokenOk, _) = YueGeminiTts.synthesizeAndPlay(
+                ctx = appCtx,
+                keys = keys,
+                text = text,
+                voiceName = voiceName,
+                directorPrompt = director,
+                rate = rateOffset,
+                preferQuality = preferQuality,
+                maxWaitCapMs = 120_000L,
+                handle = handle
+            )
             main.post {
+                if (geminiHandle === handle) geminiHandle = null
                 if (activeUid != uid) return@post
                 if (spokenOk) {
                     onSentenceFinished()
@@ -735,6 +638,24 @@ class YueAiVoiceEngine(
             0.97f,
             "\u0110\u1ECDc b\u1EB1ng ti\u1EBFng Vi\u1EC7t t\u1EF1 nhi\u00EAn, gi\u1ECDng nh\u1EB9 nh\u00E0ng, \u1EA5m \u00E1p, khoan thai v\u00E0 thanh nh\u00E3 ki\u1EC3u c\u1ED5 phong, ng\u1EAFt ngh\u1EC9 truy\u1EC1n c\u1EA3m:"
         ),
+        TVB_SOUTH(
+            "tvb_south",
+            1.00f,
+            1.05f,
+            "S\u1EED d\u1EE5ng gi\u1ECDng n\u1EEF Vi\u1EC7t Nam mi\u1EC1n Nam, mang phong c\u00E1ch l\u1ED3ng ti\u1EBFng phim truy\u1EC1n h\u00ECnh Trung Qu\u1ED1c v\u00E0 H\u1ED3ng K\u00F4ng \u0111\u01B0\u1EE3c Vi\u1EC7t h\u00F3a.\n" +
+                "Gi\u1ECDng n\u1EEF tr\u1EBB trung, \u0111\u00E1ng y\u00EAu, ng\u1ECDt ng\u00E0o, trong tr\u1EBBo, h\u01A1i cao v\u00E0 c\u00F3 ch\u00FAt tinh ngh\u1ECBch. Ch\u1EA5t gi\u1ECDng m\u1EC1m m\u1EA1i, duy\u00EAn d\u00E1ng, c\u00F3 n\u00E9t \u0111i\u1EC7u \u0111\u00E0 t\u1EF1 nhi\u00EAn nh\u01B0 c\u00E1c n\u1EEF di\u1EC5n vi\u00EAn l\u1ED3ng ti\u1EBFng chuy\u00EAn nghi\u1EC7p.\n" +
+                "Ph\u00E1t \u00E2m ti\u1EBFng Vi\u1EC7t mi\u1EC1n Nam chu\u1EA9n, mang \u00E2m s\u1EAFc S\u00E0i G\u00F2n, nh\u1EB9 nh\u00E0ng v\u00E0 th\u00E2n thi\u1EC7n. Gi\u1EEF r\u00F5 ph\u1EE5 \u00E2m \u0111\u1EA7u v\u00E0 thanh \u0111i\u1EC7u mi\u1EC1n Nam t\u1EF1 nhi\u00EAn, kh\u00F4ng l\u1EABn gi\u1ECDng B\u1EAFc v\u00E0 kh\u00F4ng nu\u1ED1t ch\u1EEF. C\u00E1ch nh\u1EA3 ch\u1EEF m\u1EC1m, \u00E2m cu\u1ED1i kh\u00F4ng qu\u00E1 n\u1EB7ng, ng\u1EEF \u0111i\u1EC7u linh ho\u1EA1t v\u00E0 c\u00F3 \u0111\u1ED9 ng\u00E2n nh\u1EB9 \u1EDF nh\u1EEFng t\u1EEB bi\u1EC3u c\u1EA3m.\n" +
+                "Di\u1EC5n \u0111\u1EA1t nh\u01B0 \u0111ang th\u1EF1c s\u1EF1 nh\u1EADp vai: l\u1EDDi d\u1EABn m\u1EC1m m\u1EA1i m\u01B0\u1EE3t m\u00E0, c\u00E2u tho\u1EA1i linh ho\u1EA1t theo ng\u1EEF c\u1EA3nh:\n" +
+                "- Khi vui: gi\u1ECDng t\u01B0\u01A1i t\u1EAFn, l\u00ED l\u1EAFc, \u0111\u00E1ng y\u00EAu.\n" +
+                "- Khi ng\u1EA1c nhi\u00EAn: ng\u1EEF \u0111i\u1EC7u cao h\u01A1n, t\u1EF1 nhi\u00EAn v\u00E0 sinh \u0111\u1ED9ng.\n" +
+                "- Khi l\u00E0m n\u0169ng: gi\u1ECDng m\u1EC1m, h\u01A1i n\u0169ng n\u1ECBu, ng\u1ECDt ng\u00E0o.\n" +
+                "- Khi tr\u00F2 chuy\u1EC7n: th\u00E2n m\u1EADt, duy\u00EAn d\u00E1ng, c\u00F3 ch\u00FAt tinh ngh\u1ECBch.\n" +
+                "- Khi bu\u1ED3n: nh\u1EB9 nh\u00E0ng, gi\u00E0u c\u1EA3m x\u00FAc, kh\u00F4ng bi l\u1EE5y qu\u00E1 m\u1EE9c.\n" +
+                "- Khi c\u0103ng th\u1EB3ng ho\u1EB7c nghi\u00EAm t\u00FAc: h\u1EA1 nh\u1ECBp nh\u1EB9, r\u00F5 r\u00E0ng v\u00E0 v\u1EABn gi\u1EEF ch\u1EA5t gi\u1ECDng m\u1EC1m.\n" +
+                "Nh\u1ECBp \u0111\u1ECDc t\u1EF1 nhi\u00EAn, c\u00F3 l\u00EAn xu\u1ED1ng ng\u1EEF \u0111i\u1EC7u, l\u1EA5y h\u01A1i nh\u1EB9 \u1EDF c\u00E2u d\u00E0i, ng\u1EAFt ngh\u1EC9 \u0111\u00FAng d\u1EA5u c\u00E2u v\u00E0 ng\u1EEF c\u1EA3nh. X\u1EED l\u00FD t\u1EF1 nhi\u00EAn c\u1EA3 t\u1EEB H\u00E1n Vi\u1EC7t, t\u00EAn ri\u00EAng v\u00E0 t\u1EEB ti\u1EBFng Anh xen k\u1EBD.\n" +
+                "Tr\u00E1nh gi\u1ECDng \u0111\u1ECDc ph\u00E1t thanh vi\u00EAn, gi\u1ECDng tr\u01B0\u1EDFng th\u00E0nh qu\u00E1 tr\u1EA7m, gi\u1ECDng AI \u0111\u1EC1u \u0111\u1EC1u, ph\u00E1t \u00E2m c\u1EE9ng ho\u1EB7c c\u1ED1 t\u00ECnh l\u00E0m gi\u1ECDng tr\u1EBB con qu\u00E1 m\u1EE9c. Ch\u1EC9 \u0111\u1ECDc \u0111\u00FAng nguy\u00EAn v\u0103n n\u1ED9i dung \u0111\u01B0\u1EE3c cung c\u1EA5p, kh\u00F4ng \u0111\u1ECDc l\u1EA1i ch\u1EC9 d\u1EABn v\u00E0 kh\u00F4ng th\u00EAm t\u1EEB ngo\u00E0i v\u0103n b\u1EA3n.\n" +
+                "Duy tr\u00EC nh\u1EA5t qu\u00E1n gi\u1ECDng n\u1EEF mi\u1EC1n Nam trong to\u00E0n b\u1ED9 n\u1ED9i dung."
+        ),
         NATURAL(
             "natural",
             1.04f,
@@ -774,6 +695,7 @@ class YueAiVoiceEngine(
 
         val EDGE_VI_VOICES: List<String> = listOf("vi-VN-HoaiMyNeural", "vi-VN-NamMinhNeural")
         val GEMINI_VOICES: List<String> = listOf("Aoede", "Kore", "Leda", "Zephyr", "Puck", "Charon", "Fenrir")
+        private val QUALITY_STYLES: Set<String> = setOf("tvb_south", "storyteller", "tich_phong")
 
         internal fun computeProsody(
             styleId: String,
@@ -799,17 +721,21 @@ class YueAiVoiceEngine(
             return rate.coerceIn(0.65f, 1.65f) to pitch.coerceIn(0.75f, 1.35f)
         }
 
-        internal fun buildGeminiTtsPayload(text: String, voiceName: String, directorPrompt: String): JSONObject =
-            JSONObject()
+        /**
+         * Builds a Gemini 3.8 TTS REST payload: verbatim text stays clean in `parts[0].text`
+         * and acting/style instructions live strictly in `parts[0].speechMetadata.style`.
+         */
+        internal fun buildGeminiTtsPayload(text: String, voiceName: String, directorPrompt: String): JSONObject {
+            val cleanStyle = directorPrompt.trim().removeSuffix(":").trim()
+            val part = JSONObject().put("text", text)
+            if (cleanStyle.isNotEmpty()) {
+                part.put("speechMetadata", JSONObject().put("style", cleanStyle))
+            }
+            return JSONObject()
                 .put(
                     "contents",
                     JSONArray().put(
-                        JSONObject().put(
-                            "parts",
-                            JSONArray().put(
-                                JSONObject().put("text", "$directorPrompt\n\"$text\"")
-                            )
-                        )
+                        JSONObject().put("parts", JSONArray().put(part))
                     )
                 )
                 .put(
@@ -827,6 +753,7 @@ class YueAiVoiceEngine(
                             )
                         )
                 )
+        }
 
         internal fun parsePcmSampleRate(mimeType: String): Int =
             PCM_RATE_RE.find(mimeType)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(8000, 48000) ?: 24000

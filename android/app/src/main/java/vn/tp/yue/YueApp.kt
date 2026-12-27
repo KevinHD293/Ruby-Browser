@@ -33,6 +33,10 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
             return
         }
         isIncognitoProcess = process.endsWith(":incognito")
+        if (!isIncognitoProcess) {
+            // Apply any staged WebView Cookie DB restore strictly BEFORE any WebView initializes.
+            vn.tp.yue.data.YueCookieBackup.applyStagedIfPresent(this)
+        }
         ShieldsManager.initAsync(this)
         vn.tp.yue.media.SniffRules.init(this, allowNetwork = !isIncognitoProcess)
         if (!isIncognitoProcess) {

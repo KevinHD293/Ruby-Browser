@@ -248,6 +248,7 @@ internal class YueAiSettingsPage(
         card {
             for ((id, titleRes, descRes) in listOf(
                 Triple("tich_phong", R.string.ai_voice_style_tich_phong, R.string.ai_voice_style_tich_phong_desc),
+                Triple("tvb_south", R.string.ai_voice_style_tvb_south, R.string.ai_voice_style_tvb_south_desc),
                 Triple("natural", R.string.ai_voice_style_natural, R.string.ai_voice_style_natural_desc),
                 Triple("cheerful", R.string.ai_voice_style_cheerful, R.string.ai_voice_style_cheerful_desc),
                 Triple("storyteller", R.string.ai_voice_style_storyteller, R.string.ai_voice_style_storyteller_desc),

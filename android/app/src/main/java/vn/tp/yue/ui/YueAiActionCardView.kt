@@ -572,7 +572,7 @@ object YueAiActionCardView {
         palette: YueTheme.Palette,
         onQuickAction: ((String) -> Unit)?
     ): LinearLayout {
-        val isMusic = card.kind == "music" || card.actionPackage == "vn.tp.nhacquan" || card.actionUrl.startsWith("nhacquan://")
+        val isMusic = card.kind == "music" || card.actionPackage == "vn.io.nhacquan" || card.actionPackage == "vn.tp.nhacquan" || card.actionUrl.startsWith("nhacquan://")
         val icon = when {
             isMusic -> YueIcons.AUDIO
             card.kind == "web" -> YueIcons.EXTERNAL

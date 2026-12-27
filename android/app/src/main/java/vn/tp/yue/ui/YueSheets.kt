@@ -190,7 +190,7 @@ object YueSheets {
             setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(act)?.honorLiquidGlass == true, 32)
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(act)?.honorLiquidGlass == true, 26)
         }
         dialog.show()
         return dialog
@@ -205,15 +205,17 @@ object YueSheets {
         }
         var dialog: Dialog? = null
 
-        val isGlassMenu = YueThemeEngine.activeSkin(act)?.honorLiquidGlass == true
+        val menuSkin = YueThemeEngine.activeSkin(act)
+        val isGlassMenu = menuSkin?.honorLiquidGlass == true
+        val isFrostMistMenu = isGlassMenu && menuSkin?.useBaseUiColors == true
         val enabledScripts = YuePrefsClient.loadUserscripts(act).filter { it.enabled }
         if (enabledScripts.isNotEmpty()) {
             val extBox = LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
-                background = if (isGlassMenu) {
-                    HonorLiquidGlassCompat.glassButtonDrawable(act, 18f, palette.isDark)
-                } else {
-                    YueTheme.rounded(palette.pillBg, 18f, act)
+                background = when {
+                    isFrostMistMenu -> HonorLiquidGlassCompat.frostMistButtonDrawable(act, palette.surface, 18f, palette.isDark)
+                    isGlassMenu -> HonorLiquidGlassCompat.glassButtonDrawable(act, 18f, palette.isDark)
+                    else -> YueTheme.rounded(palette.pillBg, 18f, act)
                 }
                 setPadding(YueTheme.dp(act, 10f), YueTheme.dp(act, 8f), YueTheme.dp(act, 10f), YueTheme.dp(act, 8f))
                 layoutParams = LinearLayout.LayoutParams(
@@ -359,10 +361,10 @@ object YueSheets {
         val quickStrip = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = if (isGlassMenu) {
-                HonorLiquidGlassCompat.glassButtonDrawable(act, 18f, palette.isDark)
-            } else {
-                YueTheme.rounded(palette.pillBg, 18f, act)
+            background = when {
+                isFrostMistMenu -> HonorLiquidGlassCompat.frostMistButtonDrawable(act, palette.surface, 18f, palette.isDark)
+                isGlassMenu -> HonorLiquidGlassCompat.glassButtonDrawable(act, 18f, palette.isDark)
+                else -> YueTheme.rounded(palette.pillBg, 18f, act)
             }
             setPadding(YueTheme.dp(act, 4f), YueTheme.dp(act, 3f), YueTheme.dp(act, 4f), YueTheme.dp(act, 3f))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -473,12 +475,12 @@ object YueSheets {
                             val tileBox = ImageView(act).apply {
                                 scaleType = ImageView.ScaleType.CENTER
                                 setImageDrawable(t.customDrawable ?: YueIcons.stroke(act, t.icon, icTint, iconDp))
-                                background = if (isGlassMenu && !t.active) {
-                                    HonorLiquidGlassCompat.glassButtonDrawable(act, 15f, palette.isDark)
-                                } else {
-                                    YueTheme.rounded(icBg, 15f, act)
+                                background = when {
+                                    isFrostMistMenu && !t.active -> HonorLiquidGlassCompat.frostMistButtonDrawable(act, palette.surface, 15f, palette.isDark)
+                                    isGlassMenu && !t.active -> HonorLiquidGlassCompat.glassButtonDrawable(act, 15f, palette.isDark)
+                                    else -> YueTheme.rounded(icBg, 15f, act)
                                 }
-                                if (isGlassMenu && android.os.Build.VERSION.SDK_INT >= 23) {
+                                if (isGlassMenu && !isFrostMistMenu && android.os.Build.VERSION.SDK_INT >= 23) {
                                     foreground = HonorLiquidGlassCompat.rimDrawable(act, 15f)
                                 }
                             }
@@ -552,10 +554,10 @@ object YueSheets {
                 val togglePill = LinearLayout(act).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
-                    background = if (isGlassMenu) {
-                        HonorLiquidGlassCompat.glassButtonDrawable(act, 14f, palette.isDark)
-                    } else {
-                        YueTheme.ripple(act, palette.pillBg, 14f, palette.isDark)
+                    background = when {
+                        isFrostMistMenu -> HonorLiquidGlassCompat.frostMistButtonDrawable(act, palette.surface, 14f, palette.isDark)
+                        isGlassMenu -> HonorLiquidGlassCompat.glassButtonDrawable(act, 14f, palette.isDark)
+                        else -> YueTheme.ripple(act, palette.pillBg, 14f, palette.isDark)
                     }
                     setPadding(YueTheme.dp(act, 14f), YueTheme.dp(act, 6f), YueTheme.dp(act, 12f), YueTheme.dp(act, 6f))
                     layoutParams = LinearLayout.LayoutParams(
@@ -1266,6 +1268,29 @@ object YueSheets {
             })
 
             // Open current URL directly in matching installed native app (YouTube, Shopee, TikTok, etc.)
+            val lowerHost = host.lowercase()
+            val isYtLink = lowerHost == "youtu.be" ||
+                lowerHost == "youtube.com" ||
+                lowerHost.endsWith(".youtube.com")
+            val hasNhacQuan = isYtLink && runCatching {
+                act.packageManager.getPackageInfo("vn.io.nhacquan", 0)
+                true
+            }.getOrDefault(false)
+            if (hasNhacQuan) {
+                col.addView(makeActionRow(act, palette, YueIcons.VIDEO, "Mở bằng Nhạc Quán") {
+                    dialog?.dismiss()
+                    runCatching {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                            .setPackage("vn.io.nhacquan")
+                            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        act.startActivity(intent)
+                    }.onFailure {
+                        YueToast.show(act, "Không mở được bằng Nhạc Quán", YueToast.Kind.ERROR)
+                    }
+                })
+            }
+
             col.addView(makeActionRow(act, palette, YueIcons.EXTERNAL, act.getString(R.string.open_in_external_app)) {
                 dialog?.dismiss()
                 if (!ExternalAppLauncher.openUrlInNativeApp(act, url)) {

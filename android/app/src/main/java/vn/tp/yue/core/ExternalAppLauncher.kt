@@ -115,10 +115,15 @@ object ExternalAppLauncher {
         // 3. Direct package fallback for OEMs without verified App Links
         val lower = url.lowercase()
         val fallbackPkgs = when {
+            lower.contains("music.youtube.com/") -> listOf(
+                "vn.io.nhacquan",
+                "com.google.android.apps.youtube.music"
+            )
             lower.contains("youtube.com/") || lower.contains("youtu.be/") -> listOf(
                 "com.google.android.youtube",
                 "app.revanced.android.youtube",
-                "app.morphe.android.youtube"
+                "app.morphe.android.youtube",
+                "vn.io.nhacquan"
             )
             lower.contains("nhacquan.io.vn") -> listOf(
                 "vn.io.nhacquan",

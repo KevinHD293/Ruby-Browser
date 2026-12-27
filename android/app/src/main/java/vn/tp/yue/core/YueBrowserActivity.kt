@@ -3995,6 +3995,7 @@ open class YueBrowserActivity : Activity() {
         val prevKey = lastSpaVideoKey.put(tab.id, spaKey)
         if (prevKey != null && prevKey != spaKey) {
             mediaSnifferRegistry.clearTab(tab.id)
+            bgMediaController.sendControl(tab.webView, "RESET_SNIFF_CACHE")
         }
         val lower = url.lowercase()
         val isWatchRoute = lower.contains("/watch") || lower.contains("/shorts/") || lower.contains("/live/")
@@ -4021,6 +4022,9 @@ open class YueBrowserActivity : Activity() {
                 bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
                 vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, url, mediaSnifferRegistry)
                 vn.tp.yue.media.XhsExtractor.probeWebView(tab.id, tab.webView, url, mediaSnifferRegistry)
+                vn.tp.yue.media.FacebookExtractor.scheduleProbe(tab.id, tab.webView, url, mediaSnifferRegistry) {
+                    !isFinishing && !isDestroyed && tab.url == url
+                }
             }
         }, 280L)
         tab.webView?.postDelayed({
@@ -4035,6 +4039,9 @@ open class YueBrowserActivity : Activity() {
         bgMediaController.injectFallbackIfNeeded(wv)
         vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, url, mediaSnifferRegistry)
         vn.tp.yue.media.XhsExtractor.probeWebView(tab.id, wv, url, mediaSnifferRegistry)
+        vn.tp.yue.media.FacebookExtractor.scheduleProbe(tab.id, wv, url, mediaSnifferRegistry) {
+            !isFinishing && !isDestroyed && tab.url == url
+        }
         if (!isInPictureInPictureMode) {
             bgMediaController.sendControl(wv, "FS_PIP", "{active:false,resume:false}")
         }
@@ -4963,6 +4970,7 @@ open class YueBrowserActivity : Activity() {
         bgMediaController.sendControl(tab.webView, "PROBE_MEDIA")
         vn.tp.yue.media.YouTubeExtractor.probeAsync(tab.id, tab.url, mediaSnifferRegistry)
         vn.tp.yue.media.XhsExtractor.probeWebView(tab.id, tab.webView, tab.url, mediaSnifferRegistry)
+        vn.tp.yue.media.FacebookExtractor.probeWebView(tab.id, tab.webView, tab.url, mediaSnifferRegistry)
         YueMediaSnifferSheet.show(
             this,
             palette,
@@ -5523,13 +5531,14 @@ open class YueBrowserActivity : Activity() {
         if (!::aiFloatingFab.isInitialized || !::aiFloatingFabIcon.isInitialized) return
         val rimColor = YueTheme.withAlpha(palette.accent, 140)
         val bgSurface = YueTheme.withAlpha(palette.surface, if (palette.isDark) 218 else 235)
+        val fabSkin = vn.tp.yue.ui.YueThemeEngine.activeSkin(this)
         if (!vn.tp.yue.ui.HonorLiquidGlassCompat.applyGlassIfActive(
                 this,
                 aiFloatingFab,
                 bgSurface,
                 palette.isDark,
                 22f,
-                vn.tp.yue.ui.HonorLiquidGlassCompat.GlassStyle.LIQUID
+                vn.tp.yue.ui.HonorLiquidGlassCompat.styleFor(fabSkin)
             )
         ) {
             aiFloatingFab.background = YueTheme.ripple(this, bgSurface, 22f, palette.isDark, strokeColor = rimColor, strokeDp = 1.15f)

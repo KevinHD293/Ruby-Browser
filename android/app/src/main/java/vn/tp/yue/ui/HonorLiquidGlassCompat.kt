@@ -267,6 +267,16 @@ object HonorLiquidGlassCompat {
         isDark: Boolean
     ): View = child
 
+    /** Single source of truth: `useBaseUiColors` frosted themes strictly stay on `FROST`. */
+    fun styleFor(skin: YueThemeEngine.ThemeSkin?): GlassStyle =
+        if (skin?.useBaseUiColors == true) GlassStyle.FROST else GlassStyle.LIQUID
+
+    data class CardBackdropInfo(
+        val bitmap: android.graphics.Bitmap,
+        val anchorY: Float = 0.50f,
+        val veilArgb: Int = 0
+    )
+
     fun applyToolbarGlass(
         ctx: Context,
         target: View,
@@ -275,7 +285,8 @@ object HonorLiquidGlassCompat {
         alpha: Int = 204,
         cornerRadiusDp: Float = 0f,
         blurRadius: Int = 24,
-        style: GlassStyle = GlassStyle.FROST
+        style: GlassStyle = GlassStyle.FROST,
+        hairlineEdge: Int = android.view.Gravity.NO_GRAVITY
     ) {
         if (Build.VERSION.SDK_INT >= 23) {
             target.foreground = null
@@ -284,27 +295,54 @@ object HonorLiquidGlassCompat {
         val tier = resolveTier(ctx)
         val isLiquid = style == GlassStyle.LIQUID && tier == GlassTier.FULL
         val effAlpha = alpha.coerceIn(110, 255) / 255f
+        val skin = YueThemeEngine.activeSkin(ctx)
+        val accentColor = skin?.palette?.accent ?: if (isDark) 0xFF38BDF8.toInt() else 0xFF0EA5E9.toInt()
+        val isSuongVanFrost = style == GlassStyle.FROST
         val tintAlpha = if (isLiquid) {
             (effAlpha * if (isDark) 0.44f else 0.36f).coerceIn(0.18f, 0.56f)
         } else {
-            (effAlpha * if (isDark) 0.56f else 0.48f).coerceIn(0.24f, 0.68f)
-        }
+            // Tịch Phong Sương Vân toolbar mist alpha (~0.444 dark / ~0.439 light in Nhạc Quán RealGlassBackdropLayer).
+            (if (isDark) 0.45f else 0.48f) * (effAlpha / 0.77f).coerceIn(0.88f, 1.12f)
+        }.coerceIn(0.18f, 0.78f)
         val staticAlpha = if (isLiquid) {
             (effAlpha * if (isDark) 1.00f else 1.04f).coerceIn(0.76f, 0.90f)
         } else {
-            (effAlpha * if (isDark) 1.04f else 1.08f).coerceIn(0.82f, 0.95f)
+            // Balanced mist readability over WebView (WCAG >= 5.2:1 even over white/black pages).
+            if (isDark) 0.68f else 0.76f
         }
-        val maxBlur = if (tier == GlassTier.FULL) 8.5f else 5.5f
-        val effBlurDp = (blurRadius.coerceIn(6, 48) / 3.8f).coerceIn(3.5f, maxBlur)
-        val clearOverlay = makeOverlayDrawable(ctx, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
-        val staticFallback = makeOverlayDrawable(
-            ctx,
-            baseColor,
-            cornerRadiusDp,
-            isDark,
-            staticAlpha,
-            withStroke = cornerRadiusDp > 0f
-        )
+        val effBlurDp = if (isSuongVanFrost) {
+            val raw = blurRadius.coerceIn(6, 48).toFloat()
+            // Match Nhạc Quán tich-phong-suong-kinh (26dp FULL, lighter 16dp BALANCED).
+            if (tier == GlassTier.FULL) raw.coerceIn(10f, 26f) else raw.coerceIn(8f, 16f)
+        } else {
+            val maxBlur = if (tier == GlassTier.FULL) 8.5f else 5.5f
+            (blurRadius.coerceIn(6, 48) / 3.8f).coerceIn(3.5f, maxBlur)
+        }
+        val clearOverlay = if (isSuongVanFrost) {
+            makeFrostMistDrawable(
+                ctx, baseColor, accentColor, cornerRadiusDp, isDark, tintAlpha,
+                withStroke = cornerRadiusDp > 0f,
+                hairlineEdge = hairlineEdge
+            )
+        } else {
+            makeOverlayDrawable(ctx, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
+        }
+        val staticFallback = if (isSuongVanFrost) {
+            makeFrostMistDrawable(
+                ctx, baseColor, accentColor, cornerRadiusDp, isDark, staticAlpha,
+                withStroke = cornerRadiusDp > 0f,
+                hairlineEdge = hairlineEdge
+            )
+        } else {
+            makeOverlayDrawable(
+                ctx,
+                baseColor,
+                cornerRadiusDp,
+                isDark,
+                staticAlpha,
+                withStroke = cornerRadiusDp > 0f
+            )
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tier != GlassTier.LITE) {
             target.background = LiquidBackdropDrawable(
@@ -343,6 +381,101 @@ object HonorLiquidGlassCompat {
         }
     }
 
+    /**
+     * Uniform diagonal frosted-mist surface inspired by Nhạc Quán's "Tịch Phong Sương Vân":
+     * smooth top-to-bottom readability with delicate diagonal pearl/accent sheen (no hard white cut line).
+     */
+    internal fun makeFrostMistDrawable(
+        ctx: Context,
+        baseColor: Int,
+        accentColor: Int,
+        cornerRadiusDp: Float,
+        isDark: Boolean,
+        opacity: Float,
+        withStroke: Boolean = true,
+        hairlineEdge: Int = android.view.Gravity.NO_GRAVITY
+    ): Drawable {
+        val rPx = if (cornerRadiusDp > 0f) YueTheme.dpF(ctx, cornerRadiusDp) else 0f
+        val baseAlpha = (opacity.coerceIn(0.08f, 0.95f) * 255f).toInt()
+        val strokePx = Math.round(0.9f * ctx.resources.displayMetrics.density).coerceAtLeast(1)
+        val strokeColor = if (isDark) 0x3DFFFFFF else 0x8FFFFFFF.toInt()
+        val baseLayer = GradientDrawable().apply {
+            setColor(YueTheme.withAlpha(baseColor, baseAlpha))
+            if (rPx > 0f) cornerRadius = rPx
+        }
+        // Matched to NhacQuanSkinBackdrop.kt frostMistBrush stops (0.18/0.10/0.06/0.14 dark, 0.40/0.08/0.18/0.28 light).
+        val mistColors = if (isDark) {
+            intArrayOf(
+                0x2EFFFFFF, // 0.18 pearl highlight
+                YueTheme.withAlpha(accentColor, 0x1A), // 0.10 soft accent veil
+                0x0FFFFFFF, // 0.06 mist middle
+                0x24FFFFFF  // 0.14 lower specular
+            )
+        } else {
+            intArrayOf(
+                0x66FFFFFF, // 0.40 pearl highlight
+                YueTheme.withAlpha(accentColor, 0x14), // 0.08 soft accent veil
+                0x2EFFFFFF, // 0.18 mist middle
+                0x47FFFFFF  // 0.28 lower specular
+            )
+        }
+        val mistLayer = GradientDrawable(GradientDrawable.Orientation.TL_BR, mistColors).apply {
+            if (rPx > 0f) cornerRadius = rPx
+            if (withStroke) {
+                setStroke(strokePx, strokeColor)
+            }
+        }
+        if (withStroke || cornerRadiusDp > 0f || hairlineEdge == android.view.Gravity.NO_GRAVITY) {
+            return android.graphics.drawable.LayerDrawable(arrayOf(baseLayer, mistLayer))
+        }
+        val edgeLayer = GradientDrawable().apply {
+            setColor(strokeColor)
+        }
+        val layers = android.graphics.drawable.LayerDrawable(arrayOf(baseLayer, mistLayer, edgeLayer))
+        val h = strokePx.coerceAtLeast(1)
+        when (hairlineEdge) {
+            android.view.Gravity.TOP -> {
+                layers.setLayerGravity(2, android.view.Gravity.TOP or android.view.Gravity.FILL_HORIZONTAL)
+                layers.setLayerHeight(2, h)
+            }
+            android.view.Gravity.BOTTOM -> {
+                layers.setLayerGravity(2, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL)
+                layers.setLayerHeight(2, h)
+            }
+        }
+        return layers
+    }
+
+    /** Frosted-mist pill/tile drawable for controls inside glass sheets & overlays (with crisp ripple). */
+    fun frostMistButtonDrawable(
+        ctx: Context,
+        baseColor: Int,
+        cornerRadiusDp: Float,
+        isDark: Boolean
+    ): Drawable {
+        val skin = YueThemeEngine.activeSkin(ctx)
+        val accentColor = skin?.palette?.accent ?: if (isDark) 0xFF38BDF8.toInt() else 0xFF0EA5E9.toInt()
+        val mistFill = makeFrostMistDrawable(
+            ctx = ctx,
+            baseColor = baseColor,
+            accentColor = accentColor,
+            cornerRadiusDp = cornerRadiusDp,
+            isDark = isDark,
+            opacity = if (isDark) 0.22f else 0.42f,
+            withStroke = true
+        )
+        val rippleColor = if (isDark) 0x26FFFFFF else 0x1A0F172A
+        val mask = GradientDrawable().apply {
+            setColor(android.graphics.Color.WHITE)
+            if (cornerRadiusDp > 0f) cornerRadius = YueTheme.dpF(ctx, cornerRadiusDp)
+        }
+        return android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(rippleColor),
+            mistFill,
+            mask
+        )
+    }
+
     /** Applies Honor Liquid or Frost Glass onto any app card/panel when active theme enables `honorLiquidGlass`. */
     fun applyGlassIfActive(
         ctx: Context,
@@ -359,37 +492,57 @@ object HonorLiquidGlassCompat {
             target = target,
             baseColor = baseColor,
             isDark = isDark,
-            alpha = if (style == GlassStyle.FROST) skin.toolbarAlpha.coerceAtLeast(210) else skin.toolbarAlpha,
+            alpha = if (style == GlassStyle.FROST) skin.toolbarAlpha.coerceAtLeast(196) else skin.toolbarAlpha,
             cornerRadiusDp = cornerRadiusDp,
-            blurRadius = skin.blurRadius.takeIf { it > 0 } ?: 32,
+            blurRadius = skin.blurRadius.takeIf { it > 0 } ?: 26,
             style = style
         )
         return true
     }
 
     /**
-     * Lightweight crisp frosted glass surface for cards sitting INSIDE a GlassBackdropSource (e.g. NTP cards).
-     * Avoids nested RenderEffect FBO churn while preserving the translucent glass look + specular rim.
+     * Frosted-mist surface for cards sitting inside a scrollable screen (e.g. NTP cards, Settings cards).
+     * Matches Tịch Phong Sương Vân (0.62 dark / 0.72 light) and draws a coordinate-aligned pre-blurred
+     * wallpaper bitmap behind the mist sheen when [backdropRoot] + [backdropProvider] are supplied.
      */
     fun applyCardGlassIfActive(
         ctx: Context,
         target: View,
         baseColor: Int,
         isDark: Boolean,
-        cornerRadiusDp: Float = 20f
+        cornerRadiusDp: Float = 20f,
+        backdropRoot: View? = null,
+        backdropProvider: (() -> CardBackdropInfo?)? = null
     ): Boolean {
         val skin = YueThemeEngine.activeSkin(ctx)
         if (skin?.honorLiquidGlass != true) return false
-        val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
-        val cardAlpha = (effAlpha * if (isDark) 0.86f else 0.92f).coerceIn(0.68f, 0.86f)
-        target.background = makeOverlayDrawable(
+        val accentColor = skin.palette.accent
+        val cardAlpha = if (skin.useBaseUiColors) {
+            if (isDark) 0.62f else 0.72f
+        } else {
+            val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
+            (effAlpha * if (isDark) 0.86f else 0.92f).coerceIn(0.68f, 0.86f)
+        }
+        val mistOverlay = makeFrostMistDrawable(
             ctx = ctx,
             baseColor = baseColor,
+            accentColor = accentColor,
             cornerRadiusDp = cornerRadiusDp,
             isDark = isDark,
             opacity = cardAlpha,
             withStroke = true
         )
+        target.background = if (backdropRoot != null && backdropProvider != null) {
+            FrostedCardBackdropDrawable(
+                host = target,
+                root = backdropRoot,
+                overlay = mistOverlay,
+                radiusPx = if (cornerRadiusDp > 0f) YueTheme.dpF(ctx, cornerRadiusDp) else 0f,
+                backdropProvider = backdropProvider
+            )
+        } else {
+            mistOverlay
+        }
         if (Build.VERSION.SDK_INT >= 23) {
             target.foreground = null
         }
@@ -454,19 +607,45 @@ object HonorLiquidGlassCompat {
         if (skin?.honorLiquidGlass != true) return false
         val tier = resolveTier(act)
         val rPx = YueTheme.dpF(act, cornerRadiusDp)
-        val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
-        val maxBlur = if (tier == GlassTier.FULL) 8.5f else 5.5f
-        val effBlurDp = ((skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3.8f).coerceIn(3.5f, maxBlur)
-        val tintAlpha = (effAlpha * if (isDark) 0.50f else 0.44f).coerceIn(0.28f, 0.62f)
-        val clearOverlay = makeOverlayDrawable(act, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
-        val staticFallback = makeOverlayDrawable(
-            act,
-            baseColor,
-            cornerRadiusDp,
-            isDark,
-            if (isDark) 0.84f else 0.88f,
-            withStroke = true
-        )
+        val isSuongVanFrost = skin.useBaseUiColors
+        val accentColor = skin.palette.accent
+        val effBlurDp = if (isSuongVanFrost) {
+            val raw = (skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 26).toFloat()
+            if (tier == GlassTier.FULL) raw.coerceIn(10f, 26f) else raw.coerceIn(8f, 16f)
+        } else {
+            val maxBlur = if (tier == GlassTier.FULL) 8.5f else 5.5f
+            ((skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3.8f).coerceIn(3.5f, maxBlur)
+        }
+        val windowBlurOn = shouldUseWindowBlur(act)
+        val tintAlpha = if (isSuongVanFrost) {
+            if (isDark) 0.54f else 0.62f
+        } else {
+            val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
+            (effAlpha * if (isDark) 0.50f else 0.44f).coerceIn(0.28f, 0.62f)
+        }
+        val clearOverlay = if (isSuongVanFrost) {
+            makeFrostMistDrawable(act, baseColor, accentColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
+        } else {
+            makeOverlayDrawable(act, baseColor, cornerRadiusDp, isDark, tintAlpha, withStroke = false)
+        }
+        val frostStaticAlpha = when {
+            windowBlurOn && isDark -> 0.68f // >= 5.2:1 over white webpage behind live 26dp FLAG_BLUR_BEHIND
+            windowBlurOn -> 0.72f
+            isDark -> 0.78f
+            else -> 0.84f
+        }
+        val staticFallback = if (isSuongVanFrost) {
+            makeFrostMistDrawable(act, baseColor, accentColor, cornerRadiusDp, isDark, frostStaticAlpha, withStroke = true)
+        } else {
+            makeOverlayDrawable(
+                act,
+                baseColor,
+                cornerRadiusDp,
+                isDark,
+                if (isDark) 0.84f else 0.88f,
+                withStroke = true
+            )
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tier != GlassTier.LITE) {
             val contentRoot = act.findViewById<View>(android.R.id.content) ?: act.window?.decorView
             target.background = DialogLiquidBackdropDrawable(
@@ -477,7 +656,8 @@ object HonorLiquidGlassCompat {
                 radius = rPx,
                 density = act.resources.displayMetrics.density,
                 blurDp = effBlurDp,
-                tier = tier
+                tier = tier,
+                isLiquid = !isSuongVanFrost
             )
         } else {
             target.background = staticFallback
@@ -487,9 +667,9 @@ object HonorLiquidGlassCompat {
     }
 
     fun glassButtonDrawable(ctx: Context, cornerRadiusDp: Float, isDark: Boolean): Drawable {
-        val fill = if (isDark) 0x2AFFFFFF else 0x52FFFFFF
-        val stroke = if (isDark) 0x40FFFFFF else 0xA8FFFFFF.toInt()
-        return YueTheme.ripple(ctx, fill, cornerRadiusDp, isDark, stroke, 0.9f)
+        val fill = if (isDark) 0x22FFFFFF else 0x59FFFFFF
+        val stroke = if (isDark) 0x2AFFFFFF else 0x80FFFFFF.toInt()
+        return YueTheme.ripple(ctx, fill, cornerRadiusDp, isDark, stroke, 0.85f)
     }
 
     fun clearGlass(target: View) {
@@ -500,14 +680,19 @@ object HonorLiquidGlassCompat {
         target.clipToOutline = false
     }
 
-    fun applyWindowGlassIfSupported(window: Window?, enable: Boolean, blurRadius: Int = 32) {
+    fun windowBlurRadiusPx(ctx: Context, blurRadiusDp: Int = 26): Int {
+        val px = (blurRadiusDp.coerceIn(8, 36) * ctx.resources.displayMetrics.density).toInt()
+        return px.coerceIn(24, 96)
+    }
+
+    fun applyWindowGlassIfSupported(window: Window?, enable: Boolean, blurRadiusDp: Int = 26) {
         if (window == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val allow = enable && shouldUseWindowBlur(window.context)
         try {
             if (allow) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                 window.attributes = window.attributes.apply {
-                    blurBehindRadius = blurRadius.coerceIn(8, 32)
+                    blurBehindRadius = windowBlurRadiusPx(window.context, blurRadiusDp)
                 }
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -518,8 +703,8 @@ object HonorLiquidGlassCompat {
         } catch (_: Throwable) {}
     }
 
-    fun applyWindowGlassIfSupported(activity: Activity, enable: Boolean, blurRadius: Int = 32) {
-        applyWindowGlassIfSupported(activity.window, enable, blurRadius)
+    fun applyWindowGlassIfSupported(activity: Activity, enable: Boolean, blurRadiusDp: Int = 26) {
+        applyWindowGlassIfSupported(activity.window, enable, blurRadiusDp)
     }
 
     private fun readHonorTransparencyMode(ctx: Context): Int {
@@ -908,7 +1093,8 @@ private class DialogLiquidBackdropDrawable(
     private val radius: Float,
     private val density: Float,
     private val blurDp: Float,
-    private val tier: HonorLiquidGlassCompat.GlassTier
+    private val tier: HonorLiquidGlassCompat.GlassTier,
+    private val isLiquid: Boolean = false
 ) : Drawable() {
 
     private val node = RenderNode("yue-dialog-liquid")
@@ -996,6 +1182,7 @@ private class DialogLiquidBackdropDrawable(
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     tier == HonorLiquidGlassCompat.GlassTier.FULL &&
+                    isLiquid &&
                     r > 0f
                 ) {
                     val lens = lensShader ?: MeeTubeGlassShaders.createLens().also { lensShader = it }
@@ -1145,7 +1332,8 @@ half4 main(float2 coord) {
 
     fun saturateEffect(): RenderEffect {
         sSaturate?.let { return it }
-        val cm = android.graphics.ColorMatrix().apply { setSaturation(1.35f) }
+        // Matched to Tịch Phong Sương Vân (soft, clear mist without oversaturation).
+        val cm = android.graphics.ColorMatrix().apply { setSaturation(1.12f) }
         return RenderEffect.createColorFilterEffect(android.graphics.ColorMatrixColorFilter(cm))
             .also { sSaturate = it }
     }
@@ -1193,4 +1381,77 @@ half4 main(float2 coord) {
         shader.setFloatUniform("size", w.toFloat(), h.toFloat())
         shader.setFloatUniform("radius", radius)
     }
+}
+
+private class FrostedCardBackdropDrawable(
+    private val host: View,
+    private val root: View,
+    private val overlay: Drawable,
+    private val radiusPx: Float,
+    private val backdropProvider: () -> HonorLiquidGlassCompat.CardBackdropInfo?
+) : Drawable() {
+    private val loc = IntArray(2)
+    private val rootLoc = IntArray(2)
+    private val matrix = android.graphics.Matrix()
+    private val imgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+    private val veilPaint = android.graphics.Paint()
+    private val rect = RectF()
+    private val clipPath = android.graphics.Path()
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        overlay.bounds = bounds
+    }
+
+    override fun draw(canvas: Canvas) {
+        val w = bounds.width().toFloat()
+        val h = bounds.height().toFloat()
+        if (w <= 0f || h <= 0f) return
+        val info = backdropProvider()
+        val bmp = info?.bitmap
+        if (info != null && bmp != null && !bmp.isRecycled && root.width > 0 && root.height > 0 && host.isAttachedToWindow) {
+            host.getLocationInWindow(loc)
+            root.getLocationInWindow(rootLoc)
+            val vw = root.width.toFloat()
+            val vh = root.height.toFloat()
+            val bw = bmp.width.toFloat().coerceAtLeast(1f)
+            val bh = bmp.height.toFloat().coerceAtLeast(1f)
+            val scale = maxOf(vw / bw, vh / bh)
+            val dx = (vw - bw * scale) * 0.5f + (rootLoc[0] - loc[0])
+            val dy = (vh - bh * scale) * info.anchorY + (rootLoc[1] - loc[1])
+            matrix.setScale(scale, scale)
+            matrix.postTranslate(dx, dy)
+            val save = canvas.save()
+            if (radiusPx > 0f) {
+                rect.set(bounds)
+                clipPath.reset()
+                clipPath.addRoundRect(rect, radiusPx, radiusPx, android.graphics.Path.Direction.CW)
+                canvas.clipPath(clipPath)
+            } else {
+                canvas.clipRect(bounds)
+            }
+            canvas.drawBitmap(bmp, matrix, imgPaint)
+            if (info.veilArgb != 0) {
+                veilPaint.color = info.veilArgb
+                canvas.drawRect(bounds, veilPaint)
+            }
+            canvas.restoreToCount(save)
+        }
+        overlay.draw(canvas)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        imgPaint.alpha = alpha
+        overlay.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        imgPaint.colorFilter = colorFilter
+        overlay.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

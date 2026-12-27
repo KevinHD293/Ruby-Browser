@@ -12,7 +12,9 @@ data class YueNhacQuanCommand(
     val playlist: String = "",
     val newName: String = "",
     val endOfTrack: Boolean = false,
-    val videoMode: Boolean = false
+    val videoMode: Boolean = false,
+    val source: String = "",
+    val kind: String = ""
 ) {
     companion object {
         private const val PL = "(?:playlist|danh sách phát|danh sach phat)"
@@ -53,7 +55,32 @@ data class YueNhacQuanCommand(
         private val AUDIO_INFO = re("(?:xem\\s+)?(?:chất lượng|chat luong|thông số|thong so)\\s+(?:âm thanh|am thanh|nhạc|nhac)(?:\\s+(?:đang phát|dang phat|hiện tại))?")
         private val DOWNLOAD_CURRENT = re("(?:tải|tai|lưu offline|luu offline)\\s+$SONG?(?:này|nay|đang phát|dang phat)")
         private val MEDITATION_STOP = re("(?:tắt|tat|dừng|dung)\\s+(?:toàn bộ\\s+)?(?:âm thanh\\s+)?(?:thiên nhiên|thiền|toa thien|tọa thiền)")
+        private val MEDITATION_COMBO = re("(?:bật|bat|mở|mo|phát|phat)\\s+(?:âm\\s+)?(?:cảnh\\s+|tổ hợp\\s+)?(?:thiền|toa thien|tọa thiền)\\s+(.{2,40})")
+        private val MEDITATION_CH = re("(?:bật|bat|mở|mo|nghe)\\s+tiếng\\s+(gió|gio|suối|suoi|mưa|mua|chim|lửa|lua|tĩnh bát|tinh bat|chuông chùa|chuong chua)(?:\\s+(?:thiền|toa thien|tọa thiền))?")
         private val OPEN_SC = re("(?:mở|mo|vào|vao)\\s+(?:mini app\\s+)?(?:soundcloud|sound cloud|sc)")
+        private val OPEN_SHORTS = re("(?:mở|mo|vào|vao|xem)\\s+(?:chiếu âm\\s+)?(?:shorts|reels)(?:\\s+nhạc quán)?")
+        private val OPEN_SKINS = re("(?:mở|mo|vào|vao)\\s+(?:kho\\s+|bộ sưu tập\\s+)?skins?(?:\\s+nhạc quán)?")
+        private val OPEN_HWA = re("(?:mở|mo|vào|vao)\\s+(?:cài đặt\\s+)?(?:bluetooth\\s+)?(?:hwa|lhdc|ldac)")
+        private val OPEN_TPUS = re("(?:mở|mo|vào|vao)\\s+(?:cài đặt\\s+)?(?:động cơ\\s+)?tpus")
+        private val OPEN_SESSIONS = re("(?:mở|mo|vào|vao)\\s+(?:quản lý\\s+)?(?:phiên thiết bị|device sessions)")
+        private val OPEN_WIDGETS = re("(?:mở|mo|vào|vao)\\s+(?:kho\\s+)?widgets?(?:\\s+nhạc quán)?")
+        private val OPEN_MEMBER = re("(?:mở|mo|vào|vao)\\s+(?:trung tâm\\s+)?(?:hội viên|member)")
+        private val PLAY_ARTIST = re("$PLAY\\s+(?:nhạc|các bài|bài)?\\s*(?:của\\s+(?:nghệ sĩ\\s+|ca sĩ\\s+)?|(?:nghệ sĩ|ca sĩ)\\s+)(.{2,50})")
+        private val PLAY_ALBUM = re("$PLAY\\s+(?:đĩa nhạc|album)\\s+(.{2,60})")
+        private val PLAY_SHOW = re("$PLAY\\s+(?:ost|nhạc phim|show|chương trình)\\s+(.{2,60})")
+        private val PLAY_CHANNEL = re("$PLAY\\s+kênh\\s+(tiết khí|vạn thanh lưu|tùy phong|phong vân|khí thế)")
+        private val RADIO_SCENE = re("(?:đổi|chuyển|bật|mở)\\s+(?:bối cảnh\\s+)?(?:đài|radio)\\s+(?:sang\\s+|về\\s+)?(tự động|tiết khí|sớm mai|ban mai|tĩnh tâm|ngày mưa|mưa|hoài niệm|đêm khuya|khí thế|đêm|sáng)")
+        private val IPTV_PLAY = re("(?:mở|xem|bật)\\s+(?:kênh\\s+)?iptv\\s+(.{2,40})")
+        private val CONNECT_HANDOFF = re("(?:chuyển|đẩy|phát tiếp)\\s+nhạc\\s+(?:sang|qua)\\s+(?:máy|thiết bị)\\s*(?:khác)?")
+        private val APP_SET_BILINGUAL = re("(bật|tắt)\\s+(?:lời|phụ đề)(?:\\s+bài hát)?\\s+song ngữ")
+        private val APP_SET_STATUS_LYRIC = re("(bật|tắt)\\s+lời(?:\\s+bài hát)?\\s+(?:trên\\s+)?thanh trạng thái")
+        private val APP_SET_PET = re("(bật|tắt|ẩn|hiện)\\s+(?:linh vật\\s+)?tiểu miêu")
+        private val APP_SET_LANDSCAPE = re("(bật|tắt)\\s+(?:trình phát\\s+)?màn ngang")
+        private val APP_SET_LUFS = re("(?:đặt|chỉnh|chuẩn hóa)\\s+(?:mục tiêu\\s+)?(?:âm lượng\\s+)?(?:lufs\\s*)?-?(14|16|18)\\s*(?:lufs)?")
+        private val BIEN_TAU = re("(?:(bật|tắt)\\s+)?(?:biến tấu\\s+)?(chậm sâu vang|slow\\s*\\+?\\s*reverb|slowed|thanh nhanh|bright fast|nightcore|nguyên bản)|(?:tắt\\s+biến tấu)")
+        private val PROFILE_INFO = re("(?:xem\\s+)?(?:tu vi|cảnh giới|linh thạch|hồ sơ tu luyện)(?:\\s+nhạc quán)?")
+        private val TAROT_CMD = re("(?:gieo quẻ|xem quẻ)(?:\\s+(?:nhạc|âm nhạc))?(?:\\s+hôm nay)?")
+        private val DOWNLOAD_VIDEO = re("(?:tải|lưu offline)\\s+(?:video|mv)(?:\\s+chiếu âm)?(?:\\s+(.{2,70}))?")
         private val QUEUE_ADD = re("(?:thêm|them|cho)\\s+$SONG?(.+?)\\s+(?:vào|vao)\\s+(?:cuối\\s+)?$QUEUE")
         private val QUEUE_NEXT = re("(?:$PLAY|cho|thêm|them)\\s+$SONG?(.+?)\\s+(?:tiếp theo|tiep theo|kế tiếp|ke tiep|ngay sau bài này|sau bài này|sau bai nay)")
         private val QUEUE_REMOVE = re("(?:xóa|xoá|xoa|bỏ|bo|gỡ)\\s+$SONG?(.+?)\\s+(?:khỏi|khoi|ra khỏi|trong)\\s+$QUEUE")
@@ -120,7 +147,38 @@ data class YueNhacQuanCommand(
             m(AUDIO_INFO)?.let { return YueNhacQuanCommand("audio_info") }
             m(DOWNLOAD_CURRENT)?.let { return YueNhacQuanCommand("download_song") }
             m(MEDITATION_STOP)?.let { return YueNhacQuanCommand("meditation_stop") }
+            m(MEDITATION_COMBO)?.let { return YueNhacQuanCommand("meditation_combo", it[1]) }
+            m(MEDITATION_CH)?.let { return YueNhacQuanCommand("meditation_channel", it[1]) }
             m(OPEN_SC)?.let { return YueNhacQuanCommand("navigate", "soundcloud") }
+            m(OPEN_SHORTS)?.let { return YueNhacQuanCommand("navigate", "shorts") }
+            m(OPEN_SKINS)?.let { return YueNhacQuanCommand("navigate", "settings/skins") }
+            m(OPEN_HWA)?.let { return YueNhacQuanCommand("navigate", "settings/hwa") }
+            m(OPEN_TPUS)?.let { return YueNhacQuanCommand("navigate", "settings/tpus") }
+            m(OPEN_SESSIONS)?.let { return YueNhacQuanCommand("navigate", "settings/sessions") }
+            m(OPEN_WIDGETS)?.let { return YueNhacQuanCommand("navigate", "settings/widgets") }
+            m(OPEN_MEMBER)?.let { return YueNhacQuanCommand("navigate", "member") }
+            m(APP_SET_BILINGUAL)?.let { return YueNhacQuanCommand("app_setting", query = if (YueMusicRouting.normalize(it[1]) == "tat") "off" else "on", source = "bilingual_lyrics") }
+            m(APP_SET_STATUS_LYRIC)?.let { return YueNhacQuanCommand("app_setting", query = if (YueMusicRouting.normalize(it[1]) == "tat") "off" else "on", source = "status_bar_lyric") }
+            m(APP_SET_PET)?.let {
+                val off = YueMusicRouting.normalize(it[1]) in setOf("tat", "an")
+                return YueNhacQuanCommand("app_setting", query = if (off) "off" else "on", source = "pet")
+            }
+            m(APP_SET_LANDSCAPE)?.let { return YueNhacQuanCommand("app_setting", query = if (YueMusicRouting.normalize(it[1]) == "tat") "off" else "on", source = "landscape") }
+            m(APP_SET_LUFS)?.let { return YueNhacQuanCommand("app_setting", query = "-${it[1]}", source = "target_lufs") }
+            m(BIEN_TAU)?.let {
+                val off = YueMusicRouting.normalize(it[1]) == "tat" || it[2].isEmpty()
+                return YueNhacQuanCommand("set_eq", if (off) "nguyên bản" else it[2])
+            }
+            m(RADIO_SCENE)?.let { return YueNhacQuanCommand("radio_scene", it[1]) }
+            m(IPTV_PLAY)?.let { return YueNhacQuanCommand("iptv_play", it[1]) }
+            m(CONNECT_HANDOFF)?.let { return YueNhacQuanCommand("connect_handoff") }
+            m(PROFILE_INFO)?.let { return YueNhacQuanCommand("profile_info") }
+            m(TAROT_CMD)?.let { return YueNhacQuanCommand("tarot") }
+            m(DOWNLOAD_VIDEO)?.let { return YueNhacQuanCommand("download_video", it[1]) }
+            m(PLAY_ARTIST)?.let { return YueNhacQuanCommand("play_artist", it[1]) }
+            m(PLAY_ALBUM)?.let { return YueNhacQuanCommand("play_album", it[1]) }
+            m(PLAY_SHOW)?.let { return YueNhacQuanCommand("play_show", it[1]) }
+            m(PLAY_CHANNEL)?.let { return YueNhacQuanCommand("play_channel", it[1]) }
             m(PL_RENAME)?.let { return YueNhacQuanCommand("playlist_rename", playlist = it[1], newName = it[2]) }
             m(PL_ADD)?.let { return YueNhacQuanCommand("playlist_add", songOf(it[1]), playlist = it[2]) }
             m(PL_REMOVE)?.let { return YueNhacQuanCommand("playlist_remove", songOf(it[1]), playlist = it[2]) }

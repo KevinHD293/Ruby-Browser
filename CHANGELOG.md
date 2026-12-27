@@ -1,5 +1,44 @@
 # Nhật ký thay đổi — Yue Browser
 
+## `v1.2.6`
+
+Nâng cấp toàn diện **Sao lưu & Khôi phục v2 (`.yuebak` mã hóa)**, bổ sung **giọng lồng tiếng miền Nam phim HK/Trung (`tvb_south`)**, **chia sẻ API key Gemini từ A Yue cho Yue Voice (`v1.5.0`)**, và nâng lõi TTS lên **Gemini 3.8** (đã kiểm chứng live) — vẫn giữ chuẩn **100% an toàn với app ngân hàng VN / VNeID & Play Protect** *(không thêm quyền nguy hiểm, giữ `android:allowBackup="false"`, `0` `addJavascriptInterface`)* và gọn dưới trần **`7.00 MB`**.
+
+- **Sao lưu & Khôi phục v2 + tệp mã hóa `.yuebak` (`YueBackupManager`, `YueCookieBackup`, `YueBackupDialogs`, `ai_core/mod.rs`):**
+  - Định dạng mới `yue_backup_v2` (vẫn khôi phục tương thích ngược `yue_backup_v1`), chạy nền I/O kèm thanh tiến độ và xem trước thời điểm sao lưu (`exportedMs`).
+  - Khắc phục triệt để việc sao lưu/khôi phục **Cài đặt trình duyệt** (áp dụng nóng ngay sau khi restore, đồng bộ `YueThemeEngine`, `YueNetBypass`, `YueDnsVpnService`, lọc bỏ khóa cục bộ thiết bị; chỉ mang `KEY_ISP_BYPASS_HOSTS` khi chọn kèm Lịch sử).
+  - Bổ sung đầy đủ: **Lịch sử duyệt web** (giữ `visited_ms`, tăng trần lên `500`, có nút xuất riêng `.json`), **thư mục & thứ tự Dấu trang** (kèm xuất/nhập HTML nền), **toàn bộ 26 thiết lập A Yue AI** (`custom_models`, `daily_brief`, `audio_route`), **bộ nhớ / kỹ năng (cả `ai_removed_skills` & trạng thái bật/tắt) / nhắc việc (bỏ qua nhắc 1 lần quá hạn, tự dời lịch lặp, giữ trạng thái tạm dừng) / theo dõi trang / lịch sử chat AI / tab đang mở (tùy chọn)**.
+  - Bổ sung **container mã hóa `YUEB1` bằng Rust** (`PBKDF2-HMAC-SHA256` 210.000 vòng + `ChaCha20-Poly1305`, AAD chống sửa đổi, giới hạn nén gzip `32 MB`) để sao lưu tùy chọn **API key A Yue** (tự mã hóa lại theo thiết bị đích) và **Cookie WebView** (snapshot SQLite `wal_checkpoint`, kiểm tra header + trần `8 MB`, hoán đổi an toàn trước khi khởi tạo WebView khi mở lại ứng dụng). Tệp JSON thường luôn từ chối trường nhạy cảm giả mạo.
+- **Lõi Gemini 3.8 TTS & giọng miền Nam HK/Trung (`YueGeminiTts`, `YueAiVoiceEngine`, `YueAiKeyStore`, `YueAiSettingsPage`):**
+  - Gộp toàn bộ gọi REST / xoay key / `AudioTrack` vào `YueGeminiTts` dùng chung giữa **A Yue** và **Yue Voice** (bỏ hoàn toàn model cũ `gemini-2.5-flash-preview-tts` bị gán cứng).
+  - Tự dò danh sách model TTS sống từ `GET /v1beta/models` (cache 24h) và ưu tiên dòng **Gemini 3.8**:
+    - **Yue Voice** & phong cách diễn cảm (`tvb_south`, `storyteller`, `tich_phong`, `custom`): ưu tiên **`gemini-3.8-flash-tts`** → `gemini-3.8-flash-lite-tts`.
+    - **A Yue** phong cách nhanh (`natural`, `cheerful`, `brisk`): ưu tiên **`gemini-3.8-flash-lite-tts`** → `gemini-3.8-flash-tts`.
+  - Cập nhật **schema Gemini 3.8** (chỉ dẫn diễn xuất tách sang `speechMetadata.style`, `parts[0].text` giữ nguyên văn) và thêm bộ **bóc chunk `RIFF/WAVE` (`fmt ` + `data`)** loại bỏ header `44B` cùng **`~7.7 KB` metadata cuối file** (hết tiếng nổ đầu & rè cuối câu), vẫn tương thích ngược `audio/L16` thô.
+  - Thêm phong cách **Miền Nam lồng tiếng HK/Trung (`tvb_south`)** kèm chỉ dẫn ngữ điệu, lấy hơi, Hán Việt; nâng trần custom prompt từ `160` lên **`2000` ký tự**.
+  - **Tiết kiệm quota Gemini TTS (giảm 4×–6× lượt gọi):** gộp đoạn đọc lên **`1200–1250` ký tự/request** (cả A Yue lẫn Yue Voice `v1.5.1`, trần `1800` ký tự/request, tự fallback về từng đoạn khi đổi sang Edge/giọng máy), bổ sung **cache PCM RAM LRU** (`4` mục / `<= 10 MB` cho pause/replay 0 request), và **cooldown `429` `60s` theo từng model** (giới hạn tối đa `2` model mỗi lượt).
+- **Yue Voice `v1.5.1` dùng chung API key A Yue & khóa bảo mật (`YueUserscriptEngine`, `extensions/yue-voice-reader.user.js`):**
+  - Nếu A Yue đã nhập API key Gemini, **Yue Voice** dùng thẳng không cần nhập lại; **raw API key tuyệt đối không bao giờ lọt vào WebView JS**.
+  - Khóa cứng quyền gọi `engine: "gemini"` và `GM_tts.getAiStatus()` chỉ cho script **Yue Voice chính chủ** dựa trên `sourceUrl` bất biến từ kho `doccosau/Yue-Browser` (chặn script bên thứ 3 giả mạo `@author`/`@namespace`/`@updateURL`).
+- **Ổn định hóa bắt link & tải video Facebook (`FacebookExtractor`, `bg_play_bridge.js`):**
+  - Thêm `FacebookExtractor` riêng (chạy thích ứng `300ms / 1.2s / 2.8s` và dừng ngay khi bắt được video), ưu tiên đúng `video_id` / `/reel/<id>` đang xem thay vì video feed bên cạnh.
+  - Quét Relay/Comet `<script>` tới `1.6 MB` và phản hồi **`/api/graphql/`** / `/video/playback/` khi lướt Feed/Reels SPA; bổ sung `progressive_url`, `hd_src` / `sd_src` / `*_no_ratelimit`, giải mã đầy đủ escape JSON/XML.
+  - Bóc **`dash_manifest` / `dash_manifest_xml_string`** ghép video H.264 độ phân giải cao nhất với âm thanh AAC qua `recordDash` (không mất tiếng); bổ sung fallback tách `bytestart`/`byteend` riêng cho `fbcdn.net` và lệnh `RESET_SNIFF_CACHE` khi đổi trang SPA.
+- **Đồng bộ YueBridge `v4` với Tịch Phong Nhạc Quán `v2.5.0`:**
+  - Vá fallback mở Full Player (`vn.io.nhacquan.action.OPEN_PLAYER`), mở cờ `soundcloud_unrepost`/`soundcloud_unfollow`, thêm `supportsCapability()` báo nâng cấp khi gặp Nhạc Quán cũ.
+  - Hỗ trợ `kind` filter Morphe cho `chieu_am_search`, tải video Chiếu Âm vào Tàng Ảnh Các (`download_video`), bật/tắt lời song ngữ (`bilingual_lyrics`), biến tấu âm thanh (`SLOW_REVERB`/`BRIGHT_FAST`/`ORIGINAL`), mở các màn mới (`shorts`, `settings/skins`, `settings/hwa`, `settings/tpus`, `settings/widgets`, `settings/sessions`, `member`).
+  - Mở rộng bộ lệnh 0-token (`YueNhacQuanCommand`) và cập nhật tri thức hệ sinh thái `v2.5.0` (`YueAiEcosystemKnowledge`, `ai-manifest.json`).
+- **Tích hợp Nhạc Quán (`vn.io.nhacquan`):**
+  - Cập nhật package ID sang `vn.io.nhacquan` và bổ sung nút **Mở bằng Nhạc Quán** trong menu chia sẻ/trang khi mở link YouTube / `music.youtube.com` (nếu đã cài).
+- **Tinh chỉnh theme Kính mờ (`Frosted Glass` / `honor-liquid-glass` `v1.0.5`) theo chất Tịch Phong Sương Vân:**
+  - Giữ nguyên tên/ID & bảng màu Sáng/Tối gốc; thêm `HonorLiquidGlassCompat.styleFor(skin)` để mọi bề mặt (toolbar, dock tab switcher, nút nổi A Yue, sheet) đi đúng nhánh kính sương mờ `FROST` (bỏ AGSL lens/noise và không còn gọi cứng `LIQUID`).
+  - Nâng độ mờ `RenderEffect` về đúng chuẩn **`26dp` FULL / `16dp` BALANCED**, hạ bão hòa nền `1.35f → 1.12f`, cân lại alpha live toolbar `0.45 / 0.48` và bổ sung viền sáng mảnh `hairlineEdge` cho thanh toolbar dính cạnh; chuyển `FLAG_BLUR_BEHIND` / `setBackgroundBlurRadius` sang đơn vị `dp` (`26dp`, trần `96px`) cho Sheet, Dialog, Cài đặt và A Yue để xuyên rõ trang web mờ sống phía sau (khi duyệt `WebView`, thanh dính giữ sương tĩnh `0.68 / 0.76` đảm bảo 120Hz).
+  - Thêm `YueThemeEngine.loadBlurredThemeWallpaper()` + `blurBitmapFast()` (`<=180px`, ~1ms) và `FrostedCardBackdropDrawable` để **tất cả thẻ trên NTP** (thanh tìm kiếm, **thẻ Lối tắt**, **chip Yêu thích**, thẻ bảo vệ) đều có nền mờ thật + sương chéo `0.62` Dark / `0.72` Light. Đồng bộ `frostMistButtonDrawable()` trên menu/quick strip/omnibox/A Yue composer và gói `themes/honor-liquid-glass.yth` lên `1.0.5` (`toolbarAlpha: 196`, `blurRadius: 26`, `pillRadiusDp: 26`).
+- **Kiểm thử & song ngữ:**
+  - Đồng bộ 100% EN/VI (`1474` keys, 0 emoji/symbol), **`6.80 MB`** (đạt 10/10 cổng `verify_yue_apk.py`), Kotlin unit test `136 passed / 0 failed / 3 skipped`, Rust unit test `59 passed / 0 failed` (`YueBackupManagerTest`, `YueNhacQuanBridgeV4Test`, `FacebookExtractorTest`, `YueGeminiTts`, `YueSkillsAgentsTest`).
+
+---
+
 ## `v1.2.5`
 
 Nâng cấp lõi **vượt chặn nhà mạng toàn cục (`net_bypass.rs`)** cho mọi trang bị đầu độc DNS và chặn SNI DPI có ghép gói TCP (điển hình `rou.video` và các trang Cloudflare/CDN tương tự), bổ sung quản lý từng trang trong Cài đặt và gợi ý 1 chạm bật lại trên trang lỗi — vẫn giữ chuẩn **100% an toàn với app ngân hàng VN / VNeID & Play Protect** *(không VPN toàn máy, không thêm quyền mới, không giải mã HTTPS)* và gọn dưới trần **`7.00 MB`**.

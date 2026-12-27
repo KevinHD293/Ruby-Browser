@@ -63,8 +63,10 @@ class YueNtpView(
     private var cachedWpPath: String = ""
     private var cachedWpModified: Long = 0L
     private var cachedWpBitmap: android.graphics.Bitmap? = null
+    private var cachedWpBlurred: android.graphics.Bitmap? = null
     private var cachedWpIsLight: Boolean = false
     private var appliedAutoScrim: Boolean = false
+    private var cardBackdropInfo: HonorLiquidGlassCompat.CardBackdropInfo? = null
 
     init {
         addView(wallpaperIv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -203,7 +205,11 @@ class YueNtpView(
             val searchPill = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                if (!HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 26f)) {
+                if (HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 26f, this@YueNtpView) { cardBackdropInfo }) {
+                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                        foreground = YueTheme.ripple(context, Color.TRANSPARENT, 26f, palette.isDark)
+                    }
+                } else {
                     background = YueTheme.ripple(context, palette.surface, 26f, palette.isDark, palette.divider, 0.75f)
                 }
                 outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -260,7 +266,9 @@ class YueNtpView(
         if (showShortcuts) {
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = YueTheme.rounded(palette.surface, 22f, context, palette.divider, 0.6f)
+                if (!HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 22f, this@YueNtpView) { cardBackdropInfo }) {
+                    background = YueTheme.rounded(palette.surface, 22f, context, palette.divider, 0.6f)
+                }
                 elevation = YueTheme.dpF(context, if (palette.isDark) 1f else 1.5f)
                 setPadding(YueTheme.dp(context, 10f), YueTheme.dp(context, 16f), YueTheme.dp(context, 10f), YueTheme.dp(context, 4f))
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -304,7 +312,7 @@ class YueNtpView(
             val telemetryCard = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                if (!HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 20f)) {
+                if (!HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 20f, this@YueNtpView) { cardBackdropInfo }) {
                     background = YueTheme.rounded(palette.surface, 20f, context, palette.divider, 0.6f)
                 }
                 elevation = YueTheme.dpF(context, if (palette.isDark) 1f else 1.5f)
@@ -368,6 +376,7 @@ class YueNtpView(
 
     private fun loadWallpaperIfConfigured() {
         appliedAutoScrim = false
+        cardBackdropInfo = null
         if (incognito) {
             wallpaperIv.visibility = View.GONE
             scrimView.visibility = View.GONE
@@ -384,8 +393,6 @@ class YueNtpView(
                 val sa = skin.scrimAlpha
                 val veilColor = when {
                     sa > 0 -> 0xFF000000.toInt()
-                    palette.isDark && isLightWp -> palette.bg
-                    !palette.isDark && !isLightWp -> palette.bg
                     else -> palette.bg
                 }
                 val veilAlpha = when {
@@ -399,6 +406,23 @@ class YueNtpView(
                     context, palette, skin, veilColor = veilColor, veilAlpha = veilAlpha
                 )
                 if (drawable != null) {
+                    if (skin.honorLiquidGlass) {
+                        val blurred = YueThemeEngine.loadBlurredThemeWallpaper(context, skin, wantWide = wantWide)
+                        if (blurred != null) {
+                            val anchorY = when (skin.wallpaperAnchor) {
+                                "bottom" -> 0.80f
+                                "top" -> 0.20f
+                                else -> 0.50f
+                            }
+                            val effVeil = when {
+                                palette.isDark && isLightWp -> maxOf(veilAlpha, 190)
+                                !palette.isDark && !isLightWp -> maxOf(veilAlpha, 190)
+                                else -> veilAlpha
+                            }.coerceIn(0, 240)
+                            val veilArgb = if (effVeil > 0) YueTheme.withAlpha(veilColor, effVeil) else 0
+                            cardBackdropInfo = HonorLiquidGlassCompat.CardBackdropInfo(blurred, anchorY, veilArgb)
+                        }
+                    }
                     wallpaperIv.scaleType = ImageView.ScaleType.FIT_XY
                     wallpaperIv.setImageDrawable(drawable)
                     wallpaperIv.visibility = View.VISIBLE
@@ -418,10 +442,17 @@ class YueNtpView(
                 cachedWpPath = path
                 cachedWpModified = mtime
                 cachedWpBitmap = decoded
+                cachedWpBlurred = decoded?.let { YueThemeEngine.blurBitmapFast(it, radius = 6, maxDim = 180) }
                 cachedWpIsLight = decoded?.let { isBitmapLight(it) } ?: false
                 decoded
             }
             if (bmp != null) {
+                if (YueThemeEngine.activeSkin(context)?.honorLiquidGlass == true) {
+                    val blurred = cachedWpBlurred ?: YueThemeEngine.blurBitmapFast(bmp, radius = 6, maxDim = 180).also { cachedWpBlurred = it }
+                    if (blurred != null) {
+                        cardBackdropInfo = HonorLiquidGlassCompat.CardBackdropInfo(blurred, 0.50f, 0x55000000)
+                    }
+                }
                 wallpaperIv.scaleType = ImageView.ScaleType.CENTER_CROP
                 wallpaperIv.setImageBitmap(bmp)
                 wallpaperIv.visibility = View.VISIBLE
@@ -433,6 +464,7 @@ class YueNtpView(
         cachedWpPath = ""
         cachedWpModified = 0L
         cachedWpBitmap = null
+        cachedWpBlurred = null
         cachedWpIsLight = false
         wallpaperIv.setImageDrawable(null)
         wallpaperIv.visibility = View.GONE
@@ -476,6 +508,8 @@ class YueNtpView(
     override fun onDetachedFromWindow() {
         wallpaperIv.setImageDrawable(null)
         cachedWpBitmap = null
+        cachedWpBlurred = null
+        cardBackdropInfo = null
         cachedWpPath = ""
         cachedWpModified = 0L
         super.onDetachedFromWindow()
@@ -519,7 +553,13 @@ class YueNtpView(
             val chip = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = YueTheme.ripple(context, palette.surface, 18f, palette.isDark, palette.divider, 0.6f)
+                if (HonorLiquidGlassCompat.applyCardGlassIfActive(context, this, palette.surface, palette.isDark, 18f, this@YueNtpView) { cardBackdropInfo }) {
+                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                        foreground = YueTheme.ripple(context, Color.TRANSPARENT, 18f, palette.isDark)
+                    }
+                } else {
+                    background = YueTheme.ripple(context, palette.surface, 18f, palette.isDark, palette.divider, 0.6f)
+                }
                 setPadding(YueTheme.dp(context, 8f), 0, YueTheme.dp(context, 14f), 0)
                 addView(siteBadge(bm.url, bm.title, shortcutAccentFor(bm.url, idx), 24f, 8f), LinearLayout.LayoutParams(YueTheme.dp(context, 24f), YueTheme.dp(context, 24f)))
                 addView(YueTheme.text(context, bm.title.ifBlank { host }, 12.5f, palette.textPrimary).apply {

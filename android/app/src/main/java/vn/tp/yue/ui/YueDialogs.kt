@@ -302,7 +302,7 @@ object YueDialogs {
             if (containsEditText(body)) {
                 setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true, 22)
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true, 26)
         }
         dialog.show()
         return dialog

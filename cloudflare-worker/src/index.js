@@ -595,14 +595,14 @@ const THEME_SEEDS = [
     id: "honor-liquid-glass",
     name: "Frosted Glass",
     author: "Yue Browser Official Team",
-    version: "1.0.4",
+    version: "1.0.5",
     category: "honor",
     isDark: false,
     honorLiquidGlass: true,
     useBaseUiColors: true,
-    description: "Refractive frosted glass material on toolbars, home cards, menus, and settings.",
+    description: "Soft misty frosted glass across toolbars, home cards, menus, and dialogs (auto Light/Dark).",
     colors: { bg: "#F2F6FA", toolbarBg: "#CCFFFFFF", surface: "#D9FFFFFF", pillBg: "#B3E8F0F8", divider: "#260F172A", textPrimary: "#0F172A", textSecondary: "#475569", accent: "#0EA5E9", accentSoft: "#240EA5E9", danger: "#DC2626" },
-    effects: { honorLiquidGlass: true, toolbarAlpha: 204, blurRadius: 36, pillRadiusDp: 22 },
+    effects: { honorLiquidGlass: true, toolbarAlpha: 196, blurRadius: 26, pillRadiusDp: 26 },
     ntp: { useLunarHalo: true, pattern: "prism-sheen", patternAlpha: 24, backgroundImage: "ntp_bg.webp", backgroundImageWide: "ntp_bg_wide.webp", anchor: "center", scrimAlpha: 0 }
   },
   {

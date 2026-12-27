@@ -102,6 +102,24 @@ object YueThemeEngine {
     @Volatile
     private var cachedWpWideBmp: Bitmap? = null
 
+    @Volatile
+    private var cachedWpBlurredPath: String = ""
+
+    @Volatile
+    private var cachedWpBlurredMtime: Long = 0L
+
+    @Volatile
+    private var cachedWpBlurredBmp: Bitmap? = null
+
+    @Volatile
+    private var cachedWpWideBlurredPath: String = ""
+
+    @Volatile
+    private var cachedWpWideBlurredMtime: Long = 0L
+
+    @Volatile
+    private var cachedWpWideBlurredBmp: Bitmap? = null
+
     private val wpLock = Any()
 
     @Volatile
@@ -119,7 +137,102 @@ object YueThemeEngine {
             cachedWpWideMtime = 0L
             cachedWpWideBmp = null
             cachedWpWideIsLight = false
+            cachedWpBlurredPath = ""
+            cachedWpBlurredMtime = 0L
+            cachedWpBlurredBmp = null
+            cachedWpWideBlurredPath = ""
+            cachedWpWideBlurredMtime = 0L
+            cachedWpWideBlurredBmp = null
         }
+    }
+
+    /** Returns a lightweight (~180px) pre-blurred copy of the active theme wallpaper for frosted NTP cards. */
+    fun loadBlurredThemeWallpaper(ctx: Context, skin: ThemeSkin?, wantWide: Boolean = false): Bitmap? {
+        val widePath = skin?.ntpWideImagePath.orEmpty()
+        val useWide = wantWide && widePath.isNotEmpty() && File(widePath).isFile
+        val path = if (useWide) widePath else skin?.ntpImagePath.orEmpty()
+        if (path.isEmpty()) return null
+        val file = File(path)
+        if (!file.isFile) return null
+        val mtime = file.lastModified()
+        if (useWide) {
+            val c = cachedWpWideBlurredBmp
+            if (c != null && !c.isRecycled && path == cachedWpWideBlurredPath && mtime == cachedWpWideBlurredMtime) return c
+        } else {
+            val c = cachedWpBlurredBmp
+            if (c != null && !c.isRecycled && path == cachedWpBlurredPath && mtime == cachedWpBlurredMtime) return c
+        }
+        val base = loadThemeWallpaper(ctx, skin, wantWide)?.first ?: return null
+        val blurred = blurBitmapFast(base, radius = 6, maxDim = 180) ?: return null
+        synchronized(wpLock) {
+            if (useWide) {
+                cachedWpWideBlurredPath = path
+                cachedWpWideBlurredMtime = mtime
+                cachedWpWideBlurredBmp = blurred
+            } else {
+                cachedWpBlurredPath = path
+                cachedWpBlurredMtime = mtime
+                cachedWpBlurredBmp = blurred
+            }
+        }
+        return blurred
+    }
+
+    /** Fast downscaled 2-pass box blur (API 24+, ~1ms once per wallpaper, ~75 KB RAM). */
+    fun blurBitmapFast(src: Bitmap, radius: Int = 6, maxDim: Int = 180): Bitmap? {
+        if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
+        return runCatching {
+            val scale = maxDim.toFloat() / max(src.width, src.height).toFloat()
+            val w = (src.width * min(scale, 1f)).toInt().coerceAtLeast(16)
+            val h = (src.height * min(scale, 1f)).toInt().coerceAtLeast(16)
+            val small = Bitmap.createScaledBitmap(src, w, h, true)
+            val pixels = IntArray(w * h)
+            val temp = IntArray(w * h)
+            small.getPixels(pixels, 0, w, 0, 0, w, h)
+            if (small !== src) small.recycle()
+            val r = radius.coerceIn(1, 16)
+            val div = r * 2 + 1
+            repeat(2) {
+                // Horizontal pass
+                for (y in 0 until h) {
+                    val row = y * w
+                    var rSum = 0; var gSum = 0; var bSum = 0
+                    for (i in -r..r) {
+                        val c = pixels[row + i.coerceIn(0, w - 1)]
+                        rSum += (c ushr 16) and 0xFF
+                        gSum += (c ushr 8) and 0xFF
+                        bSum += c and 0xFF
+                    }
+                    for (x in 0 until w) {
+                        temp[row + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                        val cOut = pixels[row + (x - r).coerceIn(0, w - 1)]
+                        val cIn = pixels[row + (x + r + 1).coerceIn(0, w - 1)]
+                        rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                        gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                        bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                    }
+                }
+                // Vertical pass
+                for (x in 0 until w) {
+                    var rSum = 0; var gSum = 0; var bSum = 0
+                    for (i in -r..r) {
+                        val c = temp[i.coerceIn(0, h - 1) * w + x]
+                        rSum += (c ushr 16) and 0xFF
+                        gSum += (c ushr 8) and 0xFF
+                        bSum += c and 0xFF
+                    }
+                    for (y in 0 until h) {
+                        pixels[y * w + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                        val cOut = temp[(y - r).coerceIn(0, h - 1) * w + x]
+                        val cIn = temp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                        rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                        gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                        bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                    }
+                }
+            }
+            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        }.getOrNull()
     }
 
     /** Returns the active theme's downsampled wallpaper bitmap (portrait or wide for tablets/foldables). */

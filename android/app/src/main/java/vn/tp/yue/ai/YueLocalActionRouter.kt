@@ -163,7 +163,7 @@ object YueLocalActionRouter {
         "thu vien|com.hihonor.photos,com.android.gallery3d,gallery,photos",
         "anh|com.hihonor.photos,com.google.android.apps.photos,gallery,photos",
         "tin nhan|com.android.mms,com.google.android.apps.messaging,messages",
-        "nhac quan|vn.tp.nhacquan,nhac quan",
+        "nhac quan|vn.io.nhacquan,nhac quan",
         "shopee|com.shopee.vn",
         "tiktok|com.ss.android.ugc.trill,com.ss.android.ugc.aweme,douyin",
         "douyin|com.ss.android.ugc.aweme"
@@ -282,10 +282,12 @@ object YueLocalActionRouter {
             ctx = ctx,
             action = cmd.action,
             query = cmd.query,
+            source = cmd.source,
             videoMode = cmd.videoMode,
             playlist = cmd.playlist,
             newName = cmd.newName,
-            endOfTrack = cmd.endOfTrack
+            endOfTrack = cmd.endOfTrack,
+            kind = cmd.kind
         )
         val ok = res.json.optBoolean("ok", false)
         // "Phát playlist buồn" is a mood, not a saved playlist: let the model ask Tri Âm.

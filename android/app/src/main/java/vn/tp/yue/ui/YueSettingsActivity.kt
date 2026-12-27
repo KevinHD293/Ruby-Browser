@@ -127,6 +127,8 @@ class YueSettingsActivity : Activity() {
     // Predictive back between a sub-page and the settings hub (Android 13+/14+)
     private var settingsSwipe: YueMotion.PageSwipe? = null
     private var backReg: YueBack.Registration? = null
+    private var pendingExportOptions: YueBackupManager.BackupOptions? = null
+    private var pendingAuthExportOptions: YueBackupManager.BackupOptions? = null
 
     /** Where back leads inside Settings, or null when it should leave. On tablets the rail is the hub. */
     private fun upPage(): Page? =
@@ -257,7 +259,7 @@ class YueSettingsActivity : Activity() {
         if (isGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { setTranslucent(true) }
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, (skin?.blurRadius?.takeIf { it > 0 } ?: 24).coerceAtMost(24))
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, (skin?.blurRadius?.takeIf { it > 0 } ?: 26).coerceIn(12, 28))
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 runCatching { setTranslucent(false) }
@@ -2332,12 +2334,32 @@ class YueSettingsActivity : Activity() {
         addSectionHeader(getString(R.string.backup_section_title))
         val backupCard = startCardGroup()
         appendToCard(backupCard, buildNavRow(YueIcons.BACKUP, getString(R.string.backup_export_title), getString(R.string.backup_export_desc)) {
-            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "yue_backup.json")
+            uiScope.launch {
+                val counts = withContext(Dispatchers.IO) { YueBackupManager.readCurrentCounts(this@YueSettingsActivity) }
+                if (isFinishing || isDestroyed) return@launch
+                YueBackupDialogs.showExportDialog(this@YueSettingsActivity, palette, counts) { opts ->
+                    if (opts.includeCookies) {
+                        val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+                        if (km != null && km.isDeviceSecure) {
+                            @Suppress("DEPRECATION")
+                            val auth = km.createConfirmDeviceCredentialIntent(
+                                getString(R.string.backup_export_title),
+                                getString(R.string.backup_cookie_auth_desc)
+                            )
+                            if (auth != null) {
+                                pendingAuthExportOptions = opts
+                                runCatching { startActivityForResult(auth, REQ_BACKUP_AUTH) }
+                                    .onFailure {
+                                        pendingAuthExportOptions = null
+                                        launchExportDocument(opts)
+                                    }
+                                return@showExportDialog
+                            }
+                        }
+                    }
+                    launchExportDocument(opts)
+                }
             }
-            startActivityForResult(intent, REQ_EXPORT_BACKUP)
         })
         appendToCard(backupCard, buildNavRow(YueIcons.IMPORT, getString(R.string.backup_import_title), getString(R.string.backup_import_desc)) {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -2489,7 +2511,9 @@ class YueSettingsActivity : Activity() {
         val hasWp = !isGlass && skin?.ntpImagePath?.isNotEmpty() == true
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (isGlass) {
+            if (isGlass && skin?.useBaseUiColors == true) {
+                HonorLiquidGlassCompat.applyCardGlassIfActive(this@YueSettingsActivity, this, YueTheme.settingsCard(palette), palette.isDark, 20f)
+            } else if (isGlass) {
                 val fill = YueTheme.withAlpha(YueTheme.settingsCard(palette), if (palette.isDark) 156 else 176)
                 background = YueTheme.rounded(fill, 20f, this@YueSettingsActivity)
                 if (Build.VERSION.SDK_INT >= 23) {
@@ -2849,6 +2873,12 @@ class YueSettingsActivity : Activity() {
         if (shieldsPage?.handleActivityResult(requestCode, resultCode, data) == true) return
         if (dnsPage?.handleActivityResult(requestCode, resultCode, data) == true) return
         if (userscriptsPage?.handleActivityResult(requestCode, resultCode, data) == true) return
+        if (requestCode == REQ_BACKUP_AUTH) {
+            val opts = pendingAuthExportOptions
+            pendingAuthExportOptions = null
+            if (resultCode == RESULT_OK && opts != null) launchExportDocument(opts)
+            return
+        }
         if (resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         when (requestCode) {
@@ -2887,27 +2917,117 @@ class YueSettingsActivity : Activity() {
                 }
             }
             REQ_EXPORT_BACKUP -> {
-                val ok = YueBackupManager.exportBackupJson(this, uri)
-                YueToast.show(this, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
+                val opts = pendingExportOptions ?: YueBackupManager.BackupOptions()
+                pendingExportOptions = null
+                if (opts.includeCookies) vn.tp.yue.data.YueCookieBackup.flushCookieManager()
+                val prog = YueDialogs.showProgress(this, getString(R.string.backup_exporting), YueIcons.BACKUP, palette)
+                uiScope.launch {
+                    val expRes = YueBackupManager.exportBackup(this@YueSettingsActivity, uri, opts)
+                    prog?.dismiss()
+                    if (isFinishing || isDestroyed) return@launch
+                    val msg = if (expRes.ok) getString(R.string.backup_export_ok_count, expRes.count) else getString(R.string.export_failed)
+                    YueToast.show(this@YueSettingsActivity, msg, if (expRes.ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
+                    if (expRes.ok && expRes.cookieSkipped) {
+                        YueToast.show(this@YueSettingsActivity, getString(R.string.backup_cookie_skipped), YueToast.Kind.INFO, long = true)
+                    }
+                }
             }
             REQ_IMPORT_BACKUP -> {
                 uiScope.launch {
-                    val (ok, count) = YueBackupManager.importBackupJson(this@YueSettingsActivity, uri)
+                    val encrypted = withContext(Dispatchers.IO) { YueBackupManager.isEncryptedUri(this@YueSettingsActivity, uri) }
                     if (isFinishing || isDestroyed) return@launch
-                    YueToast.show(this@YueSettingsActivity, if (ok) getString(R.string.backup_import_ok, count) else getString(R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
-                    if (ok) {
-                        setResult(RESULT_OK)
-                        renderCurrentPage(scrollToTop = false)
+                    if (encrypted) {
+                        YueBackupDialogs.showPasswordPrompt(this@YueSettingsActivity, palette) { pw ->
+                            inspectAndRestoreBackup(uri, pw)
+                        }
+                    } else {
+                        inspectAndRestoreBackup(uri, null)
                     }
                 }
             }
             REQ_EXPORT_BOOKMARKS -> {
-                val ok = YueBackupManager.exportBookmarksHtml(this, uri)
-                YueToast.show(this, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
+                uiScope.launch {
+                    val ok = withContext(Dispatchers.IO) { YueBackupManager.exportBookmarksHtml(this@YueSettingsActivity, uri) }
+                    if (isFinishing || isDestroyed) return@launch
+                    YueToast.show(this@YueSettingsActivity, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
+                }
             }
             REQ_IMPORT_BOOKMARKS -> {
-                val n = YueBackupManager.importBookmarksHtml(this, uri)
-                YueToast.show(this, getString(R.string.bookmarks_imported_count, n), YueToast.Kind.SUCCESS)
+                uiScope.launch {
+                    val n = withContext(Dispatchers.IO) { YueBackupManager.importBookmarksHtml(this@YueSettingsActivity, uri) }
+                    if (isFinishing || isDestroyed) return@launch
+                    YueToast.show(this@YueSettingsActivity, getString(R.string.bookmarks_imported_count, n), YueToast.Kind.SUCCESS)
+                }
+            }
+        }
+    }
+
+    private fun launchExportDocument(opts: YueBackupManager.BackupOptions) {
+        pendingExportOptions = opts
+        val isEnc = !opts.encryptPassword.isNullOrEmpty()
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (isEnc) "application/octet-stream" else "application/json"
+            putExtra(Intent.EXTRA_TITLE, if (isEnc) "yue_backup.yuebak" else "yue_backup.json")
+        }
+        startActivityForResult(intent, REQ_EXPORT_BACKUP)
+    }
+
+    private fun inspectAndRestoreBackup(uri: Uri, password: String?) {
+        uiScope.launch {
+            val preview = YueBackupManager.inspectBackup(this@YueSettingsActivity, uri, password)
+            if (isFinishing || isDestroyed) return@launch
+            if (!preview.ok) {
+                val err = if (preview.wrongPassword) R.string.backup_wrong_password else R.string.export_failed
+                YueToast.show(this@YueSettingsActivity, getString(err), YueToast.Kind.ERROR)
+                return@launch
+            }
+            YueBackupDialogs.showRestorePreviewDialog(this@YueSettingsActivity, palette, preview) { opts ->
+                val prog = YueDialogs.showProgress(this@YueSettingsActivity, getString(R.string.backup_importing), YueIcons.IMPORT, palette)
+                uiScope.launch {
+                    val res = YueBackupManager.importBackup(this@YueSettingsActivity, uri, opts, password)
+                    prog?.dismiss()
+                    if (isFinishing || isDestroyed) return@launch
+                    if (!res.ok) {
+                        val err = if (res.wrongPassword) R.string.backup_wrong_password else R.string.export_failed
+                        YueToast.show(this@YueSettingsActivity, getString(err), YueToast.Kind.ERROR)
+                        return@launch
+                    }
+                    setResult(RESULT_OK)
+                    YueToast.show(this@YueSettingsActivity, getString(R.string.backup_import_ok, res.count), YueToast.Kind.SUCCESS, long = true)
+                    if (res.needsSubscriptionRefresh) {
+                        YueToast.show(this@YueSettingsActivity, getString(R.string.backup_subs_hint), YueToast.Kind.INFO, long = true)
+                    }
+                    if (res.needsRestartForCookies) {
+                        val msgRes = if (res.cookieVersionMismatch) R.string.backup_restart_cookie_mismatch else R.string.backup_restart_cookie_msg
+                        YueDialogs.showConfirm(
+                            ctx = this@YueSettingsActivity,
+                            title = getString(R.string.backup_restart_cookie_title),
+                            message = getString(msgRes),
+                            positiveText = getString(R.string.backup_restart_now),
+                            negativeText = getString(R.string.backup_restart_later),
+                            iconPath = YueIcons.RELOAD,
+                            palette = palette,
+                            onPositive = {
+                                val launch = packageManager.getLaunchIntentForPackage(packageName)
+                                if (launch?.component != null) {
+                                    startActivity(Intent.makeRestartActivityTask(launch.component))
+                                    window.decorView.postDelayed({
+                                        android.os.Process.killProcess(android.os.Process.myPid())
+                                    }, 150L)
+                                }
+                            },
+                            onNegative = {
+                                if (res.needsRecreate) recreate()
+                                else renderCurrentPage(scrollToTop = false)
+                            }
+                        )
+                    } else if (res.needsRecreate) {
+                        recreate()
+                    } else {
+                        renderCurrentPage(scrollToTop = false)
+                    }
+                }
             }
         }
     }
@@ -2919,6 +3039,7 @@ class YueSettingsActivity : Activity() {
         private const val REQ_IMPORT_BACKUP = 4404
         private const val REQ_EXPORT_BOOKMARKS = 4405
         private const val REQ_IMPORT_BOOKMARKS = 4406
+        private const val REQ_BACKUP_AUTH = 4407
         const val REQ_AI_LOCATION_PERM = 9205
         const val REQ_AI_MIC_PERM = 9206
         private const val STATE_PAGE = "yue_settings_page"

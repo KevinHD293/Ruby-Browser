@@ -730,6 +730,42 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiUnsealSecret<
 }
 
 #[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeEncryptBackup<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    plain: JByteArray<'a>,
+    password: JString<'a>,
+) -> JByteArray<'a> {
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(raw) = env.convert_byte_array(&plain) else {
+            return Vec::new();
+        };
+        let pw = read_jstring(&mut env, password);
+        ai_core::encrypt_backup(&raw, &pw)
+    }))
+    .unwrap_or_default();
+    env.byte_array_from_slice(&bytes).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDecryptBackup<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    blob: JByteArray<'a>,
+    password: JString<'a>,
+) -> JByteArray<'a> {
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(raw) = env.convert_byte_array(&blob) else {
+            return Vec::new();
+        };
+        let pw = read_jstring(&mut env, password);
+        ai_core::decrypt_backup(&raw, &pw)
+    }))
+    .unwrap_or_default();
+    env.byte_array_from_slice(&bytes).unwrap_or_default()
+}
+
+#[no_mangle]
 pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeAiParseSseDelta<'a>(
     mut env: JNIEnv<'a>,
     _class: JClass<'a>,

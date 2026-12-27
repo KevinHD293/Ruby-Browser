@@ -742,8 +742,25 @@ class YueSkillsAgentsTest {
 
         YueAiKeyStore.setVoiceStyle(ctx, "storyteller")
         assertEquals("storyteller", YueAiKeyStore.getVoiceStyle(ctx))
+        YueAiKeyStore.setVoiceStyle(ctx, "tvb_south")
+        assertEquals("tvb_south", YueAiKeyStore.getVoiceStyle(ctx))
+        assertTrue(YueAiVoiceEngine.VoiceStyle.TVB_SOUTH.geminiDirective.contains("mi\u1EC1n Nam"))
+        assertTrue(YueAiVoiceEngine.VoiceStyle.TVB_SOUTH.geminiDirective.contains("S\u00E0i G\u00F2n"))
         YueAiKeyStore.setVoiceStyle(ctx, "unknown_style")
         assertEquals("tich_phong", YueAiKeyStore.getVoiceStyle(ctx))
+
+        // Long dubbing prompts up to 2000 chars are preserved cleanly
+        val longPrompt = "P".repeat(1200)
+        YueAiKeyStore.setVoiceCustomStyle(ctx, longPrompt)
+        assertEquals(1200, YueAiKeyStore.getVoiceCustomStyle(ctx).length)
+        YueAiKeyStore.setVoiceCustomStyle(ctx, "")
+
+        // Shared Yue Voice AI TTS status exposes availability/voice/style, never the raw API key
+        YueAiKeyStore.setRawKeys(ctx, AiProvider.GEMINI, "AIzaSySecretKeyNeverExpose")
+        val aiStatus = vn.tp.yue.userscripts.YueGeminiTts.statusJson(ctx)
+        assertTrue(aiStatus.getBoolean("available"))
+        assertFalse(aiStatus.toString().contains("AIzaSySecretKeyNeverExpose"))
+        YueAiKeyStore.setRawKeys(ctx, AiProvider.GEMINI, "")
 
         YueAiKeyStore.setEdgeVoiceId(ctx, "vi-VN-NamMinhNeural")
         assertEquals("vi-VN-NamMinhNeural", YueAiKeyStore.getEdgeVoiceId(ctx))
@@ -782,6 +799,89 @@ class YueSkillsAgentsTest {
             "Aoede",
             genCfg.getJSONObject("speechConfig").getJSONObject("voiceConfig").getJSONObject("prebuiltVoiceConfig").getString("voiceName")
         )
+        val part0 = payload.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0)
+        assertEquals("Xin chao", part0.getString("text"))
+        assertTrue(part0.has("speechMetadata"))
+        val styleText = part0.getJSONObject("speechMetadata").getString("style")
+        assertFalse(styleText.endsWith(":"))
+        assertTrue(styleText.contains("ti\u1EBFng Vi\u1EC7t"))
+
+        // Verify RIFF/WAVE header + trailing metadata bytes (~7.7 KB on Gemini 3.8 TTS) are stripped cleanly
+        val pcmSamples = ByteArray(256) { (it and 0x7F).toByte() }
+        val trailingMeta = ByteArray(7716) { 0x5A.toByte() }
+        val wavBuf = java.nio.ByteBuffer.allocate(44 + pcmSamples.size + trailingMeta.size)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        wavBuf.put("RIFF".toByteArray(Charsets.US_ASCII))
+        wavBuf.putInt(36 + pcmSamples.size + trailingMeta.size)
+        wavBuf.put("WAVE".toByteArray(Charsets.US_ASCII))
+        wavBuf.put("fmt ".toByteArray(Charsets.US_ASCII))
+        wavBuf.putInt(16) // fmt chunk size
+        wavBuf.putShort(1) // PCM
+        wavBuf.putShort(1) // mono
+        wavBuf.putInt(24000) // sample rate
+        wavBuf.putInt(24000 * 2) // byte rate
+        wavBuf.putShort(2) // block align
+        wavBuf.putShort(16) // bps
+        wavBuf.put("data".toByteArray(Charsets.US_ASCII))
+        wavBuf.putInt(pcmSamples.size)
+        wavBuf.put(pcmSamples)
+        wavBuf.put(trailingMeta)
+        val (strippedPcm, wavRate) = vn.tp.yue.userscripts.YueGeminiTts.extractPcmFromAudioBytes(wavBuf.array(), "audio/wav")
+        assertEquals(24000, wavRate)
+        assertEquals(pcmSamples.size, strippedPcm.size)
+        assertTrue(pcmSamples.contentEquals(strippedPcm))
+
+        // Verify raw headerless audio/L16 PCM fallback still works
+        val rawPcm = ByteArray(128) { 0x12.toByte() }
+        val (fallbackPcm, fallbackRate) = vn.tp.yue.userscripts.YueGeminiTts.extractPcmFromAudioBytes(rawPcm, "audio/L16;codec=pcm;rate=16000")
+        assertEquals(16000, fallbackRate)
+        assertEquals(128, fallbackPcm.size)
+        assertTrue(rawPcm.contentEquals(fallbackPcm))
+
+        // Verify live TTS model ranking puts Gemini 3.8 ahead of older 3.1/2.5 models
+        val liveList = listOf(
+            "models/gemini-2.5-flash-preview-tts",
+            "models/gemini-2.5-pro-preview-tts",
+            "models/gemini-3.1-flash-tts-preview",
+            "models/gemini-3.8-flash-lite-tts",
+            "models/gemini-3.8-flash-tts",
+            "models/gemini-3.5-flash-lite" // non-TTS must be filtered out
+        )
+        val qualityOrder = vn.tp.yue.userscripts.YueGeminiTts.rankLiveTtsModels(liveList, preferQuality = true)
+        assertEquals(listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview"), qualityOrder.take(3))
+        assertEquals(5, qualityOrder.size)
+        val fastOrder = vn.tp.yue.userscripts.YueGeminiTts.rankLiveTtsModels(liveList, preferQuality = false)
+        assertEquals(listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview"), fastOrder.take(3))
+
+        // Verify per-model 429 cooldown skips exhausted model and caps retries to 2 models per call
+        val nowMs = 1_000_000L
+        val cooled = mapOf("gemini-3.8-flash-tts" to (nowMs + 30_000L))
+        assertEquals(
+            listOf("gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview"),
+            vn.tp.yue.userscripts.YueGeminiTts.selectRunnableModels(qualityOrder, nowMs, cooled)
+        )
+        assertEquals(
+            listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"),
+            vn.tp.yue.userscripts.YueGeminiTts.selectRunnableModels(qualityOrder, nowMs + 60_000L, cooled)
+        )
+
+        // Verify official Yue Voice sourceUrl gate rejects spoofed metadata
+        val officialEntry = vn.tp.yue.data.YuePrefsClient.UserscriptEntry(
+            name = "Yue Voice",
+            code = "",
+            sourceUrl = "https://raw.githubusercontent.com/doccosau/Yue-Browser/main/extensions/yue-voice-reader.user.js"
+        )
+        val spoofedEntry = vn.tp.yue.data.YuePrefsClient.UserscriptEntry(
+            name = "Yue Voice",
+            author = "Yue Browser Official Team",
+            namespace = "https://doccosau.github.io/Yue-Browser/",
+            updateUrl = "https://raw.githubusercontent.com/doccosau/Yue-Browser/main/extensions/yue-voice-reader.user.js",
+            sourceUrl = "https://evil.example/steal-quota.user.js",
+            code = ""
+        )
+        assertTrue(vn.tp.yue.userscripts.YueUserscriptEngine.isOfficialYueVoiceScript(officialEntry))
+        assertFalse(vn.tp.yue.userscripts.YueUserscriptEngine.isOfficialYueVoiceScript(spoofedEntry))
+
         assertEquals(24000, YueAiVoiceEngine.parsePcmSampleRate("audio/L16;codec=pcm;rate=24000"))
         assertEquals(24000, YueAiVoiceEngine.parsePcmSampleRate("audio/pcm"))
     }

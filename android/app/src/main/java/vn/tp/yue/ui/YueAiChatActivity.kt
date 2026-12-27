@@ -630,9 +630,21 @@ class YueAiChatActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
-            background = YueTheme.rounded(palette.pillBg, composerRadius, this@YueAiChatActivity)
-            if (skin?.honorLiquidGlass == true) {
-                foreground = HonorLiquidGlassCompat.rimDrawable(this@YueAiChatActivity, composerRadius)
+            if (skin?.honorLiquidGlass == true && skin.useBaseUiColors) {
+                background = HonorLiquidGlassCompat.makeFrostMistDrawable(
+                    this@YueAiChatActivity,
+                    palette.pillBg,
+                    palette.accent,
+                    composerRadius,
+                    palette.isDark,
+                    opacity = if (palette.isDark) 0.56f else 0.68f,
+                    withStroke = true
+                )
+            } else {
+                background = YueTheme.rounded(palette.pillBg, composerRadius, this@YueAiChatActivity)
+                if (skin?.honorLiquidGlass == true) {
+                    foreground = HonorLiquidGlassCompat.rimDrawable(this@YueAiChatActivity, composerRadius)
+                }
             }
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(dp(12f), dp(4f), dp(12f), dp(10f))
@@ -786,7 +798,9 @@ class YueAiChatActivity : Activity() {
 
     private fun backdropBlurGoal(): Int {
         if (!HonorLiquidGlassCompat.shouldUseWindowBlur(this)) return 0
-        return if (!isExpandedFullscreen || YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true) BACKDROP_BLUR else 0
+        return if (!isExpandedFullscreen || YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true) {
+            HonorLiquidGlassCompat.windowBlurRadiusPx(this, BACKDROP_BLUR_DP)
+        } else 0
     }
 
     @Suppress("DEPRECATION")
@@ -954,6 +968,7 @@ class YueAiChatActivity : Activity() {
                 setStroke(dp(1f), strokeCol)
             }
             cardBase = baseBg
+            val isSuongVanFrost = isGlass && skin?.useBaseUiColors == true
             val wpBg = if (!isGlassWindow) {
                 YueThemeEngine.createThemeWallpaperDrawable(
                     this,
@@ -967,6 +982,15 @@ class YueAiChatActivity : Activity() {
                 )
             } else null
             sheetCard.background = when {
+                isSuongVanFrost && wpBg == null -> HonorLiquidGlassCompat.makeFrostMistDrawable(
+                    this,
+                    palette.surface,
+                    palette.accent,
+                    cardRadius,
+                    palette.isDark,
+                    opacity = if (palette.isDark) 0.68f else 0.72f,
+                    withStroke = true
+                )
                 wpBg != null -> wpBg
                 pat.isNotEmpty() && !isGlass -> YueThemePatternDrawable(
                     this,
@@ -977,7 +1001,7 @@ class YueAiChatActivity : Activity() {
                 )
                 else -> baseBg
             }
-            sheetCard.foreground = if (isGlass && android.os.Build.VERSION.SDK_INT >= 23) {
+            sheetCard.foreground = if (isGlass && !isSuongVanFrost && android.os.Build.VERSION.SDK_INT >= 23) {
                 HonorLiquidGlassCompat.rimDrawable(this, cardRadius)
             } else null
         }
@@ -2511,7 +2535,7 @@ class YueAiChatActivity : Activity() {
     companion object {
         private const val OPEN_MS = 680L
         private const val CLOSE_MS = 260L
-        private const val BACKDROP_BLUR = 32
+        private const val BACKDROP_BLUR_DP = 26
         private val LINEAR = android.view.animation.LinearInterpolator()
 
         private const val REQ_MIC_PERMISSION = 9201

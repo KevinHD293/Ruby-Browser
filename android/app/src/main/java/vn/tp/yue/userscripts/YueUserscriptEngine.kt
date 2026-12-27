@@ -454,13 +454,40 @@ object YueUserscriptEngine {
                 val lang = obj.optString("lang", "vi-VN")
                 val voice = obj.optString("voice", "")
                 if (uid.isNotEmpty()) {
-                    if (obj.optString("engine", "") == "edge") {
-                        YueTtsController.stop(tab.id)
-                        YueEdgeTts.speak(ctx, tab.id, wv, text, voice, rate, pitch, uid)
-                    } else {
-                        YueEdgeTts.stop(tab.id)
-                        YueTtsController.speak(ctx, tab.id, wv, text, rate, pitch, lang, voice, uid)
+                    when (obj.optString("engine", "")) {
+                        "gemini" -> {
+                            YueTtsController.stop(tab.id)
+                            YueEdgeTts.stop(tab.id)
+                            if (isOfficialYueVoiceScript(gateScript)) {
+                                YueGeminiTts.speak(ctx, tab.id, wv, text, rate, voice, uid)
+                            } else {
+                                val qId = JSONObject.quote(uid)
+                                wv?.post {
+                                    wv.evaluateJavascript(
+                                        "if(window.__yueGmRuntime && window.__yueGmRuntime.onTtsEvent)window.__yueGmRuntime.onTtsEvent($qId,\"error\",\"UNAUTHORIZED\");",
+                                        null
+                                    )
+                                }
+                            }
+                        }
+                        "edge" -> {
+                            YueTtsController.stop(tab.id)
+                            YueGeminiTts.stop(tab.id)
+                            YueEdgeTts.speak(ctx, tab.id, wv, text, voice, rate, pitch, uid)
+                        }
+                        else -> {
+                            YueEdgeTts.stop(tab.id)
+                            YueGeminiTts.stop(tab.id)
+                            YueTtsController.speak(ctx, tab.id, wv, text, rate, pitch, lang, voice, uid)
+                        }
                     }
+                }
+                return true
+            }
+            "US_TTS_AI_STATUS" -> {
+                val reqId = obj.optString("reqId", "")
+                if (reqId.isNotEmpty()) {
+                    YueGeminiTts.fetchStatusAsync(ctx, wv, reqId, authorized = isOfficialYueVoiceScript(gateScript))
                 }
                 return true
             }
@@ -488,6 +515,7 @@ object YueUserscriptEngine {
                 return true
             }
             "US_TTS_STOP" -> {
+                YueGeminiTts.stop(tab.id)
                 YueTtsController.stop(tab.id)
                 return true
             }
@@ -538,6 +566,19 @@ object YueUserscriptEngine {
             }
         }
         return false
+    }
+
+    /**
+     * Restricts shared Gemini API key TTS usage strictly to the official Yue Voice script
+     * verified by its immutable install `sourceUrl` (never spoofable metadata like `@author`).
+     */
+    internal fun isOfficialYueVoiceScript(script: YuePrefsClient.UserscriptEntry): Boolean {
+        val cleanUrl = script.sourceUrl.trim().substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        val officialRepo = cleanUrl.startsWith("https://raw.githubusercontent.com/doccosau/yue-browser/") ||
+            cleanUrl.startsWith("https://cdn.jsdelivr.net/gh/doccosau/yue-browser@") ||
+            cleanUrl.startsWith("https://github.com/doccosau/yue-browser/") ||
+            cleanUrl.startsWith("https://doccosau.github.io/yue-browser/")
+        return officialRepo && cleanUrl.endsWith("/yue-voice-reader.user.js")
     }
 
     /** Host-level check of @match rules against the frame's verified origin; @include rules are trusted as-is. */
@@ -594,6 +635,7 @@ object YueUserscriptEngine {
         "US_TTS_VOICES" to listOf("GM_tts", "GM.tts"),
         "US_TTS_PREFETCH" to listOf("GM_tts", "GM.tts"),
         "US_TTS_EDGE_VOICES" to listOf("GM_tts", "GM.tts"),
+        "US_TTS_AI_STATUS" to listOf("GM_tts", "GM.tts"),
         "US_TTS_STOP" to listOf("GM_tts", "GM.tts"),
         "US_TTS_SESSION" to listOf("GM_tts", "GM.tts"),
         "US_TTS_SESSION_END" to listOf("GM_tts", "GM.tts"),
@@ -1469,6 +1511,12 @@ object YueUserscriptEngine {
                 var rid = __rid('tev_' + sid + '_');
                 __ttsVoiceMap[rid] = cb;
                 post({ type: 'US_TTS_EDGE_VOICES', sid: sid, reqId: rid });
+              },
+              // Checks whether A Yue already has a Gemini API key (returns {available, voice, style}, never the key).
+              getAiStatus: function(cb) {
+                var rid = __rid('tai_' + sid + '_');
+                __ttsVoiceMap[rid] = cb;
+                post({ type: 'US_TTS_AI_STATUS', sid: sid, reqId: rid });
               },
               getVoices: function(cb) {
                 var rid = __rid('tv_' + sid + '_');

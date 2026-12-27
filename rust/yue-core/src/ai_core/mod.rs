@@ -7,6 +7,15 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
 use ring::hkdf::{Salt, HKDF_SHA256};
+use ring::pbkdf2;
+use std::num::NonZeroU32;
+
+const BACKUP_MAGIC: &[u8; 5] = b"YUEB1";
+const BACKUP_ITERS: u32 = 210_000;
+const BACKUP_HEADER_LEN: usize = 5 + 4 + 16; // magic + iters + salt
+const BACKUP_NONCE_LEN: usize = 12;
+const BACKUP_TAG_LEN: usize = 16;
+const BACKUP_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 static CODE_BLOCK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)```.*?```").unwrap());
 static MD_LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[([^\]]+)\]\([^)]+\)").unwrap());
@@ -139,6 +148,78 @@ pub fn unseal_secret(sealed: &str, install_salt: &str) -> String {
         return String::new();
     };
     String::from_utf8_lossy(plain).into_owned()
+}
+
+fn derive_password_key(password: &str, salt: &[u8], iters: u32) -> Option<LessSafeKey> {
+    let nz = NonZeroU32::new(iters)?;
+    let mut key_bytes = [0u8; 32];
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        nz,
+        salt,
+        password.as_bytes(),
+        &mut key_bytes,
+    );
+    let unbound = UnboundKey::new(&CHACHA20_POLY1305, &key_bytes).ok()?;
+    Some(LessSafeKey::new(unbound))
+}
+
+/// Encrypts a backup blob with PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305 (`YUEB1`).
+/// Format: `magic(5) || iters_be(4) || salt(16) || nonce(12) || ciphertext+tag`.
+pub fn encrypt_backup(plain: &[u8], password: &str) -> Vec<u8> {
+    if plain.is_empty() || plain.len() > BACKUP_MAX_BYTES || password.is_empty() {
+        return Vec::new();
+    }
+    let mut salt = [0u8; 16];
+    let mut nonce_bytes = [0u8; BACKUP_NONCE_LEN];
+    if getrandom::getrandom(&mut salt).is_err() || getrandom::getrandom(&mut nonce_bytes).is_err() {
+        return Vec::new();
+    }
+    let Some(key) = derive_password_key(password, &salt, BACKUP_ITERS) else {
+        return Vec::new();
+    };
+    let mut header = [0u8; BACKUP_HEADER_LEN];
+    header[..5].copy_from_slice(BACKUP_MAGIC);
+    header[5..9].copy_from_slice(&BACKUP_ITERS.to_be_bytes());
+    header[9..25].copy_from_slice(&salt);
+    let mut buf = plain.to_vec();
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    if key.seal_in_place_append_tag(nonce, Aad::from(&header[..]), &mut buf).is_err() {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(BACKUP_HEADER_LEN + BACKUP_NONCE_LEN + buf.len());
+    out.extend_from_slice(&header);
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&buf);
+    out
+}
+
+/// Decrypts a `YUEB1` backup blob. Returns empty `Vec` on wrong password, tampered data, or bad header.
+pub fn decrypt_backup(blob: &[u8], password: &str) -> Vec<u8> {
+    if password.is_empty()
+        || blob.len() < BACKUP_HEADER_LEN + BACKUP_NONCE_LEN + BACKUP_TAG_LEN
+        || blob.len() > BACKUP_MAX_BYTES + 1024
+        || &blob[..5] != BACKUP_MAGIC
+    {
+        return Vec::new();
+    }
+    let iters = u32::from_be_bytes([blob[5], blob[6], blob[7], blob[8]]);
+    if !(10_000..=1_000_000).contains(&iters) {
+        return Vec::new();
+    }
+    let header = &blob[..BACKUP_HEADER_LEN];
+    let salt = &blob[9..25];
+    let mut nonce_bytes = [0u8; BACKUP_NONCE_LEN];
+    nonce_bytes.copy_from_slice(&blob[BACKUP_HEADER_LEN..BACKUP_HEADER_LEN + BACKUP_NONCE_LEN]);
+    let Some(key) = derive_password_key(password, salt, iters) else {
+        return Vec::new();
+    };
+    let mut cipher = blob[BACKUP_HEADER_LEN + BACKUP_NONCE_LEN..].to_vec();
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let Ok(plain) = key.open_in_place(nonce, Aad::from(header), &mut cipher) else {
+        return Vec::new();
+    };
+    plain.to_vec()
 }
 
 /// Parses a single SSE JSON payload for either `"gemini"` (filtering `thought: true` parts)
@@ -674,6 +755,27 @@ mod tests {
         assert!(sealed.starts_with("v1:"));
         assert_eq!(unseal_secret(&sealed, salt), secret);
         assert_eq!(unseal_secret(&sealed, "wrong.salt"), "");
+    }
+
+    #[test]
+    fn backup_encrypt_decrypt_roundtrip_and_tamper_checks() {
+        let payload = br#"{"format":"yue_backup_v2","ok":true}"#;
+        let enc = encrypt_backup(payload, "mat-khau-test");
+        assert!(enc.starts_with(BACKUP_MAGIC));
+        assert_eq!(decrypt_backup(&enc, "mat-khau-test"), payload);
+        assert!(decrypt_backup(&enc, "sai-mat-khau").is_empty());
+
+        let mut bad_ct = enc.clone();
+        let last = bad_ct.len() - 1;
+        bad_ct[last] ^= 0x01;
+        assert!(decrypt_backup(&bad_ct, "mat-khau-test").is_empty());
+
+        let mut bad_hdr = enc.clone();
+        bad_hdr[10] ^= 0xFF;
+        assert!(decrypt_backup(&bad_hdr, "mat-khau-test").is_empty());
+
+        assert!(encrypt_backup(payload, "").is_empty());
+        assert!(decrypt_backup(b"NOT_YUEB1", "mat-khau-test").is_empty());
     }
 
     #[test]

@@ -489,13 +489,162 @@
   }
 
   // A response that says it is audio or video is media, whatever its link looks like.
-  // Range answers (206) are players feeding MSE buffers piece by piece: not a whole file.
+  // Range answers (206) are usually MSE segments; for fbcdn.net we strip bytestart/byteend
+  // as a low-priority fallback when JSON/DASH extraction hasn't surfaced a clean URL.
+  function isFacebookPageHost() {
+    var h = (location.hostname || '').toLowerCase();
+    return h === 'facebook.com' || h.endsWith('.facebook.com') ||
+      h === 'fb.watch' || h.endsWith('.fb.watch') || h === 'fb.com' || h.endsWith('.fb.com');
+  }
+
+  function stripFbByteRange(url) {
+    try {
+      var u = new URL(url, location.href);
+      var h = (u.hostname || '').toLowerCase();
+      if (h !== 'fbcdn.net' && !h.endsWith('.fbcdn.net')) return '';
+      if (/\.(jpg|jpeg|png|webp|gif|avif|svg|js|css|woff2?|ico)$/i.test(u.pathname || '')) return '';
+      if (!u.searchParams.has('bytestart') && !u.searchParams.has('byteend')) return '';
+      u.searchParams.delete('bytestart');
+      u.searchParams.delete('byteend');
+      return u.href;
+    } catch (_) { return ''; }
+  }
+
   function reportByType(url, ct, status) {
-    if (!url || status === 206) return;
+    if (!url) return;
     ct = (ct || '').toLowerCase();
+    if (status === 206) {
+      var cleanFb = stripFbByteRange(url);
+      if (cleanFb && (ct.indexOf('video/') === 0 || ct.indexOf('audio/') === 0)) {
+        reportSniffed(cleanFb, ct.indexOf('audio/') === 0 ? 'audio' : 'video', false, { ct: ct.split(';')[0] });
+      }
+      return;
+    }
     if (ct.indexOf('video/') === 0 || ct.indexOf('audio/') === 0 || ct.indexOf('dash+xml') >= 0) {
       reportSniffed(url, ct.indexOf('audio/') === 0 ? 'audio' : 'video', false, { ct: ct.split(';')[0] });
     }
+  }
+
+  function unescapeFbJsonStr(raw) {
+    try { return JSON.parse('"' + raw + '"').replace(/&amp;/g, '&'); } catch (_) {}
+    return String(raw || '')
+      .replace(/\\\\\//g, '/').replace(/\\\//g, '/')
+      .replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&').replace(/\\u0025/gi, '%')
+      .replace(/\\u003C/gi, '<').replace(/\\u003E/gi, '>').replace(/\\u003D/gi, '=')
+      .replace(/\\"/g, '"').replace(/&amp;/g, '&');
+  }
+
+  function parseFbDashAndReport(xmlStr, title) {
+    if (!xmlStr || (xmlStr.indexOf('<AdaptationSet') < 0 && xmlStr.indexOf('<Representation') < 0)) return 0;
+    var count = 0;
+    var dur = 0;
+    var dm = /mediaPresentationDuration="([^"]+)"/i.exec(xmlStr);
+    if (dm) dur = isoDurationSec(dm[1]);
+    var setRx = /<AdaptationSet\b([^>]*)>([\s\S]*?)<\/AdaptationSet>/gi;
+    var repRx = /<Representation\b([^>]*)>([\s\S]*?)<\/Representation>/gi;
+    var baseRx = /<BaseURL[^>]*>([\s\S]*?)<\/BaseURL>/i;
+    var videos = [];
+    var bestAudio = '';
+    var bestAudioScore = -1;
+    function readAttr(s, name) {
+      var m = new RegExp(name + '\\s*=\\s*"([^"]*)"', 'i').exec(s || '');
+      return m ? m[1] : '';
+    }
+    function consumeRep(isAudSet, isVidSet, attrs, body) {
+      var bm = baseRx.exec(body || '');
+      if (!bm) return;
+      var u = unescapeFbJsonStr(bm[1].trim());
+      if (u.indexOf('http') !== 0) return;
+      var mime = readAttr(attrs, 'mimeType').toLowerCase();
+      var codecs = readAttr(attrs, 'codecs').toLowerCase();
+      var bw = Number(readAttr(attrs, 'bandwidth')) || 0;
+      var w = Number(readAttr(attrs, 'width')) || 0;
+      var h = Number(readAttr(attrs, 'height')) || 0;
+      var isAud = isAudSet || mime.indexOf('audio/') === 0 || codecs.indexOf('mp4a') === 0 || codecs.indexOf('opus') === 0;
+      var isVid = isVidSet || mime.indexOf('video/') === 0 || (!isAud && h > 0);
+      if (isAud) {
+        var score = ((codecs.indexOf('mp4a') === 0 || mime.indexOf('mp4') >= 0) ? 100000000 : 0) + bw;
+        if (score > bestAudioScore) { bestAudioScore = score; bestAudio = u; }
+      } else if (isVid) {
+        var rank = codecs.indexOf('avc') === 0 ? 3 : ((codecs.indexOf('hev') === 0 || codecs.indexOf('hvc') === 0) ? 2 : 1);
+        videos.push({ url: u, w: w, h: h, bw: bw, rank: rank });
+      }
+    }
+    var sm;
+    var foundSet = false;
+    while ((sm = setRx.exec(xmlStr)) !== null) {
+      foundSet = true;
+      var sMime = readAttr(sm[1], 'mimeType').toLowerCase();
+      var sType = readAttr(sm[1], 'contentType').toLowerCase();
+      var isAudS = sType === 'audio' || sMime.indexOf('audio/') === 0;
+      var isVidS = sType === 'video' || sMime.indexOf('video/') === 0;
+      repRx.lastIndex = 0;
+      var rm;
+      while ((rm = repRx.exec(sm[2])) !== null) consumeRep(isAudS, isVidS, rm[1], rm[2]);
+    }
+    if (!foundSet) {
+      repRx.lastIndex = 0;
+      var rm2;
+      while ((rm2 = repRx.exec(xmlStr)) !== null) consumeRep(false, false, rm2[1], rm2[2]);
+    }
+    if (!videos.length || !bestAudio) return 0;
+    var byH = {};
+    for (var i = 0; i < videos.length; i++) {
+      var v = videos[i];
+      var key = v.h || v.w || 0;
+      var cur = byH[key];
+      if (!cur || v.rank > cur.rank || (v.rank === cur.rank && v.bw > cur.bw)) byH[key] = v;
+    }
+    for (var k in byH) {
+      var e = byH[k];
+      reportSniffed(e.url, 'video', false, { ct: 'video/mp4', w: e.w, h: e.h, dur: dur, title: title, audio: bestAudio, dash: 1 });
+      count++;
+    }
+    return count;
+  }
+
+  function scanFbPayloadText(txt, title) {
+    if (!txt || txt.length < 40 || txt.length > 1600000) return 0;
+    if (txt.indexOf('playable_url') < 0 && txt.indexOf('progressive_url') < 0 &&
+        txt.indexOf('browser_native_') < 0 && txt.indexOf('dash_manifest') < 0 &&
+        txt.indexOf('hd_src') < 0 && txt.indexOf('sd_src') < 0) return 0;
+    var found = 0;
+    var cleanTitle = String(title || document.title || '').replace(/\s*[|\-]\s*Facebook\s*$/i, '').trim().slice(0, 140);
+    // Keep a small ring buffer for FacebookExtractor.probeWebView() when GraphQL lands asynchronously.
+    try {
+      if (!Array.isArray(window.__yueFbMediaHits)) window.__yueFbMediaHits = [];
+      var snippetRx = /"(?:playable_url_quality_hd|browser_native_hd_url|hd_src_no_ratelimit|hd_src|progressive_url|playable_url|browser_native_sd_url|sd_src_no_ratelimit|sd_src|dash_manifest|dash_manifest_xml_string)"\s*:\s*"(?:\\.|[^"\\])+"/g;
+      var snippets = [];
+      var sm;
+      while ((sm = snippetRx.exec(txt)) !== null && snippets.length < 24) {
+        if (sm[0].length < 40000) snippets.push(sm[0]);
+      }
+      if (snippets.length) {
+        window.__yueFbMediaHits.unshift(snippets.join('\n'));
+        if (window.__yueFbMediaHits.length > 8) window.__yueFbMediaHits.length = 8;
+      }
+    } catch (_) {}
+    var dashRx = /"(?:dash_manifest|dash_manifest_xml_string)"\s*:\s*"((?:\\.|[^"\\])+)"/g;
+    var dm;
+    while ((dm = dashRx.exec(txt)) !== null && found < 60) {
+      found += parseFbDashAndReport(unescapeFbJsonStr(dm[1]), cleanTitle);
+    }
+    var fbVidRx = /"(?:playable_url_quality_hd|browser_native_hd_url|hd_src_no_ratelimit|hd_src|progressive_url|playable_url|browser_native_sd_url|sd_src_no_ratelimit|sd_src)"\s*:\s*"(https?:[^"]+)"/g;
+    var vm;
+    while ((vm = fbVidRx.exec(txt)) !== null && found < 60) {
+      var u = unescapeFbJsonStr(vm[1]);
+      if (u.indexOf('http') === 0 && u.indexOf('facebook.com/tr') < 0) {
+        reportSniffed(u, 'video', isLikelyHlsPath(u), { title: cleanTitle });
+        found++;
+      }
+    }
+    return found;
+  }
+
+  function isFbGraphqlUrl(u) {
+    if (!u || !isFacebookPageHost()) return false;
+    var lower = String(u).toLowerCase();
+    return lower.indexOf('/api/graphql') >= 0 || lower.indexOf('/video/playback') >= 0;
   }
 
   function isoDurationSec(v) {
@@ -520,6 +669,14 @@
       h.indexOf('soundcloud.com') >= 0 || h.indexOf('bandcamp.com') >= 0 ||
       h.indexOf('zingmp3.vn') >= 0 || h.indexOf('nhaccuatui.com') >= 0;
     if (!isTarget) return;
+    if (isFacebookPageHost()) {
+      var fbScripts = document.querySelectorAll('script:not([src])');
+      var fbSeen = 0;
+      for (var fi = 0; fi < fbScripts.length && fbSeen < 60; fi++) {
+        fbSeen += scanFbPayloadText(fbScripts[fi].textContent || '', document.title || '');
+      }
+      return;
+    }
     var vidRx = /"(?:playable_url_quality_hd|playable_url|browser_native_hd_url|browser_native_sd_url|video_url|playAddr|downloadAddr|masterUrl|originUrl|mp4_url|hls_url|fallback_url|stream_url)"\s*:\s*"(https?:[^"]+)"/g;
     var audRx = /"(?:audio_url|mp3_url|m4a_url|flac_url|track_url|320|128)"\s*:\s*"(https?:[^"]+)"/g;
     var imgRx = /"(?:urlDefault|urlPre|origin_url|display_url)"\s*:\s*"(https?:[^"]+)"/g;
@@ -656,6 +813,10 @@
                     reportSniffed(resp.url || reqUrl, 'video', true);
                   }
                 }).catch(function () {});
+              } else if (isFbGraphqlUrl(resp.url || reqUrl) && (ct.indexOf('json') >= 0 || ct.indexOf('javascript') >= 0 || ct.indexOf('text/') >= 0)) {
+                resp.clone().text().then(function (txt) {
+                  if (txt && txt.length <= 1500000) scanFbPayloadText(txt, document.title || '');
+                }).catch(function () {});
               }
             } catch (_) {}
           }).catch(function () {});
@@ -680,6 +841,8 @@
               var txt = this.responseText;
               if (txt && txt.length >= 7 && txt.trimStart().startsWith('#EXTM3U')) {
                 reportSniffed(this.responseURL || this.__yueUrl, 'video', true);
+              } else if (txt && txt.length <= 1500000 && isFbGraphqlUrl(this.responseURL || this.__yueUrl)) {
+                scanFbPayloadText(txt, document.title || '');
               }
             }
           } catch (_) {}
@@ -1082,6 +1245,9 @@
         break;
       case 'PROBE_MEDIA':
         probeAllDomMedia();
+        break;
+      case 'RESET_SNIFF_CACHE':
+        seenMediaUrls = Object.create(null);
         break;
       case 'FS_PIP':
         setFsPipClean(!!(arg && arg.active), !!(arg && arg.resume));

@@ -111,6 +111,16 @@ object YueEcosystemBridge {
         return cachedBridgeVersion >= 3
     }
 
+    /** True when the installed Nhạc Quán build explicitly advertises [capability]. */
+    fun supportsCapability(ctx: Context, capability: String): Boolean {
+        if (cachedBridgeVersion == 0) warmup(ctx)
+        if (cachedCapabilities.isEmpty()) return cachedBridgeVersion >= 4
+        return capability in cachedCapabilities
+    }
+
+    private fun needsUpdateOutcome(label: String): BridgeOutcome =
+        BridgeOutcome(false, "Cần cập nhật Nhạc Quán lên bản mới để dùng tính năng $label.")
+
     fun getStatus(ctx: Context): BridgeOutcome {
         val obj = callBridge(ctx, "get_status", null, null) ?: return notReadyOutcome(ctx)
         if (!obj.optBoolean("ok")) return BridgeOutcome(false, obj.optString("error", "Unavailable"), obj)
@@ -260,7 +270,8 @@ object YueEcosystemBridge {
         ctx: Context,
         query: String,
         autoPlay: Boolean = true,
-        videoMode: Boolean = false
+        videoMode: Boolean = false,
+        filter: String = ""
     ): BridgeOutcome {
         val q = query.trim()
         if (q.isEmpty()) return BridgeOutcome(false, "Thiếu từ khóa tìm kiếm trên Chiếu Âm.")
@@ -268,6 +279,7 @@ object YueEcosystemBridge {
             putBoolean("auto_play", autoPlay)
             putBoolean("video_mode", videoMode)
             putInt("play_index", if (autoPlay) 0 else -1)
+            if (filter.isNotBlank()) putString("filter", filter.trim())
         }
         val obj = callBridge(ctx, "chieu_am_search", q, extras)
         if (obj != null) {
@@ -653,6 +665,22 @@ object YueEcosystemBridge {
         if (!isNhacQuanInstalled(ctx)) return notReadyOutcome(ctx)
         val obj = callBridge(ctx, "navigate", destination, null)
         if (obj != null && !obj.optBoolean("ok")) {
+            if (destination.equals("player", ignoreCase = true)) {
+                return runCatching {
+                    ctx.startActivity(
+                        Intent("vn.io.nhacquan.action.OPEN_PLAYER").apply {
+                            setPackage(NHAC_QUAN_PKG)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                    BridgeOutcome(
+                        ok = true,
+                        message = "Đã mở Trình phát Tịch Phong Nhạc Quán.",
+                        rawJson = JSONObject().put("ok", true),
+                        card = AgentActionCard("app", "Trình Phát Nhạc Quán", "Mở bài đang phát", actionUrl = "nhacquan://player", actionPackage = NHAC_QUAN_PKG)
+                    )
+                }.getOrElse { notReadyOutcome(ctx) }
+            }
             return BridgeOutcome(false, obj.optString("error", "Không tìm thấy màn hình này trong Nhạc Quán."), obj)
         }
         val deep = obj?.optString("deepLink").takeIf { !it.isNullOrBlank() } ?: "nhacquan://home"
@@ -869,8 +897,17 @@ object YueEcosystemBridge {
         )
     }
 
-    fun downloadTrack(ctx: Context, kind: String = "song", query: String = ""): BridgeOutcome =
-        simple(ctx, "download_track", kind.trim(), Bundle().apply { putString("query", query.trim()) }, "Tải ngoại tuyến")
+    fun downloadTrack(ctx: Context, kind: String = "song", query: String = "", maxHeight: Int = 720): BridgeOutcome {
+        val cleanKind = kind.trim().lowercase(Locale.ROOT).ifBlank { "song" }
+        if (cleanKind == "video" && !supportsCapability(ctx, "download_video")) {
+            return needsUpdateOutcome("tải video Chiếu Âm vào Tàng Ảnh Các")
+        }
+        val extras = Bundle().apply {
+            putString("query", query.trim())
+            if (cleanKind == "video") putInt("max_height", maxHeight)
+        }
+        return simple(ctx, "download_track", cleanKind, extras, if (cleanKind == "video") "Tải video Chiếu Âm" else "Tải ngoại tuyến")
+    }
 
     fun meditation(ctx: Context, op: String, id: String = "", volume: Float = -1f): BridgeOutcome {
         val extras = Bundle().apply {
@@ -917,8 +954,13 @@ object YueEcosystemBridge {
         return BridgeOutcome(true, msg, obj, AgentActionCard("app", "NQ Connect", msg.take(48), actionUrl = "nhacquan://home", actionPackage = NHAC_QUAN_PKG))
     }
 
-    fun appSetting(ctx: Context, key: String, value: String): BridgeOutcome =
-        simple(ctx, "app_setting", key.trim(), Bundle().apply { putString("value", value.trim()) }, "Cài đặt Nhạc Quán")
+    fun appSetting(ctx: Context, key: String, value: String): BridgeOutcome {
+        val cleanKey = key.trim().lowercase(Locale.ROOT)
+        if (cleanKey == "bilingual_lyrics" && !supportsCapability(ctx, "bilingual_lyrics")) {
+            return needsUpdateOutcome("bật/tắt lời bài hát song ngữ")
+        }
+        return simple(ctx, "app_setting", cleanKey, Bundle().apply { putString("value", value.trim()) }, "Cài đặt Nhạc Quán")
+    }
 
     fun companionInfo(ctx: Context, kind: String = "profile"): BridgeOutcome {
         val obj = callBridge(ctx, "companion_info", kind.trim().ifBlank { "profile" }, null) ?: return notReadyOutcome(ctx)

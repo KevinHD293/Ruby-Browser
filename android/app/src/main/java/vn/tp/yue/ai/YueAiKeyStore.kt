@@ -280,10 +280,10 @@ object YueAiKeyStore {
         prefs(ctx).getString(K_VOICE_CUSTOM_STYLE, "")?.trim().orEmpty()
 
     fun setVoiceCustomStyle(ctx: Context, stylePrompt: String) {
-        prefs(ctx).edit().putString(K_VOICE_CUSTOM_STYLE, stylePrompt.trim().take(160)).apply()
+        prefs(ctx).edit().putString(K_VOICE_CUSTOM_STYLE, stylePrompt.trim().take(2000)).apply()
     }
 
-    private val ALLOWED_VOICE_STYLES = setOf("tich_phong", "natural", "cheerful", "storyteller", "brisk")
+    private val ALLOWED_VOICE_STYLES = setOf("tich_phong", "tvb_south", "natural", "cheerful", "storyteller", "brisk")
 
     const val STT_MODE_DEVICE = "device"
     const val STT_MODE_AI = "ai"

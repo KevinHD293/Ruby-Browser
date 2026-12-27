@@ -400,6 +400,20 @@ object YuePrefsClient {
         call(ctx, YueDataProvider.METHOD_DELETE_HISTORY_ITEM, null, b)
     }
 
+    fun importHistory(ctx: Context, entries: List<HistoryEntry>): Int {
+        if (entries.isEmpty()) return 0
+        var total = 0
+        for (chunk in entries.chunked(200)) {
+            val b = Bundle().apply {
+                putStringArrayList("urls", ArrayList(chunk.map { it.url }))
+                putStringArrayList("titles", ArrayList(chunk.map { it.title }))
+                putStringArrayList("times", ArrayList(chunk.map { it.visitedMs.toString() }))
+            }
+            total += call(ctx, YueDataProvider.METHOD_IMPORT_HISTORY, null, b)?.getInt("added", 0) ?: 0
+        }
+        return total
+    }
+
     fun saveBookmark(ctx: Context, oldUrl: String, url: String, title: String, folder: String? = null, favorite: Boolean = false) {
         val b = Bundle().apply {
             putString("old_url", oldUrl)
@@ -433,10 +447,11 @@ object YuePrefsClient {
     fun loadBookmarkFolders(ctx: Context): List<String> =
         call(ctx, YueDataProvider.METHOD_LOAD_BOOKMARK_FOLDERS)?.getStringArrayList("names").orEmpty()
 
-    fun saveBookmarkFolder(ctx: Context, oldName: String, name: String) {
+    fun saveBookmarkFolder(ctx: Context, oldName: String, name: String, position: Int = -1) {
         call(ctx, YueDataProvider.METHOD_SAVE_BOOKMARK_FOLDER, null, Bundle().apply {
             putString("old", oldName)
             putString("name", name)
+            if (position >= 0) putInt("position", position)
         })
     }
 
@@ -498,6 +513,15 @@ object YuePrefsClient {
         call(ctx, YueDataProvider.METHOD_DELETE_SHORTCUT, null, Bundle().apply { putLong("id", id) })
     }
 
+    fun replaceShortcuts(ctx: Context, entries: List<Pair<String, String>>) {
+        if (entries.isEmpty()) return
+        val b = Bundle().apply {
+            putStringArrayList("titles", ArrayList(entries.map { it.first }))
+            putStringArrayList("urls", ArrayList(entries.map { it.second }))
+        }
+        call(ctx, YueDataProvider.METHOD_REPLACE_SHORTCUTS, null, b)
+    }
+
     fun saveTabs(ctx: Context, urls: List<String>, titles: List<String>, activeIndex: Int) {
         val b = Bundle().apply {
             putStringArrayList("urls", ArrayList(urls))
@@ -555,6 +579,14 @@ object YuePrefsClient {
             putBoolean("enabled", enabled)
         }
         call(ctx, YueDataProvider.METHOD_TOGGLE_SUBSCRIPTION, null, b)
+    }
+
+    fun setSubscriptionEnabledByUrl(ctx: Context, url: String, enabled: Boolean) {
+        val b = Bundle().apply {
+            putString("url", url)
+            putBoolean("enabled", enabled)
+        }
+        call(ctx, YueDataProvider.METHOD_SET_SUBSCRIPTION_ENABLED_BY_URL, null, b)
     }
 
     fun updateSubscriptionStats(ctx: Context, id: Long, ruleCount: Int) {

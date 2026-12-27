@@ -269,6 +269,8 @@ object YueNative {
 
     @JvmStatic external fun nativeAiSealSecret(plain: String, installSalt: String): String
     @JvmStatic external fun nativeAiUnsealSecret(sealed: String, installSalt: String): String
+    @JvmStatic external fun nativeEncryptBackup(plain: ByteArray, password: String): ByteArray
+    @JvmStatic external fun nativeDecryptBackup(blob: ByteArray, password: String): ByteArray
     @JvmStatic external fun nativeAiParseSseDelta(provider: String, jsonStr: String): String
     @JvmStatic external fun nativeAiCleanForSpeech(raw: String): String
     @JvmStatic external fun nativeAiCompressContext(raw: String, maxChars: Int): String

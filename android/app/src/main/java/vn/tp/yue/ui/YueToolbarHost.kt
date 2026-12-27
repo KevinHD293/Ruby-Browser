@@ -102,10 +102,11 @@ class YueToolbarHost(
 
         val skin = YueThemeEngine.activeSkin(ctx)
         val isLiquidGlass = skin?.honorLiquidGlass == true
+        val isSuongVanFrost = isLiquidGlass && skin?.useBaseUiColors == true
         val tbAlpha = skin?.toolbarAlpha ?: 255
         val tbBgColor = if (tbAlpha < 255) YueTheme.withAlpha(palette.toolbarBg, tbAlpha) else palette.toolbarBg
 
-        fun applySlotSurface(slot: View, floating: Boolean = false) {
+        fun applySlotSurface(slot: View, floating: Boolean = false, hairlineEdge: Int = Gravity.NO_GRAVITY) {
             HonorLiquidGlassCompat.clearGlass(slot)
             if (floating) {
                 slot.setBackgroundColor(Color.TRANSPARENT)
@@ -117,10 +118,11 @@ class YueToolbarHost(
                     target = slot,
                     baseColor = palette.toolbarBg,
                     isDark = palette.isDark,
-                    alpha = skin?.toolbarAlpha ?: 204,
+                    alpha = skin?.toolbarAlpha ?: 196,
                     cornerRadiusDp = 0f,
-                    blurRadius = skin?.blurRadius?.takeIf { it > 0 } ?: 36,
-                    style = HonorLiquidGlassCompat.GlassStyle.LIQUID
+                    blurRadius = skin?.blurRadius?.takeIf { it > 0 } ?: 26,
+                    style = HonorLiquidGlassCompat.styleFor(skin),
+                    hairlineEdge = hairlineEdge
                 )
             } else {
                 val pat = skin?.pattern.orEmpty()
@@ -142,41 +144,41 @@ class YueToolbarHost(
 
         when (preset) {
             BrowserLayoutPreset.VIA_CLASSIC -> {
-                applySlotSurface(bottomSlot)
-                bottomSlot.addView(buildDivider(ctx))
+                applySlotSurface(bottomSlot, hairlineEdge = Gravity.TOP)
+                if (!isSuongVanFrost) bottomSlot.addView(buildDivider(ctx))
                 bottomSlot.addView(progress)
                 bottomSlot.addView(buildSingleRowBar(ctx, bottomStyle = true, floating = false))
             }
             BrowserLayoutPreset.CHROME_MODERN -> {
-                applySlotSurface(topSlot)
+                applySlotSurface(topSlot, hairlineEdge = Gravity.BOTTOM)
                 topSlot.addView(buildSingleRowBar(ctx, bottomStyle = false, floating = false))
                 topSlot.addView(progress)
-                topSlot.addView(buildDivider(ctx))
+                if (!isSuongVanFrost) topSlot.addView(buildDivider(ctx))
             }
             BrowserLayoutPreset.BRAVE_COMPACT -> {
-                applySlotSurface(topSlot)
+                applySlotSurface(topSlot, hairlineEdge = Gravity.BOTTOM)
                 topSlot.addView(buildFullWidthOmniboxRow(ctx, heightDp = 54f, pillHeightDp = 40f))
                 topSlot.addView(progress)
-                topSlot.addView(buildDivider(ctx))
-                applySlotSurface(bottomSlot)
-                bottomSlot.addView(buildDivider(ctx))
+                if (!isSuongVanFrost) topSlot.addView(buildDivider(ctx))
+                applySlotSurface(bottomSlot, hairlineEdge = Gravity.TOP)
+                if (!isSuongVanFrost) bottomSlot.addView(buildDivider(ctx))
                 bottomSlot.addView(buildBraveBottomNav(ctx, heightDp = 48f))
             }
             BrowserLayoutPreset.FIREFOX_CLEAN -> {
-                applySlotSurface(bottomSlot)
-                bottomSlot.addView(buildDivider(ctx))
+                applySlotSurface(bottomSlot, hairlineEdge = Gravity.TOP)
+                if (!isSuongVanFrost) bottomSlot.addView(buildDivider(ctx))
                 bottomSlot.addView(progress)
                 bottomSlot.addView(buildFullWidthOmniboxRow(ctx, heightDp = 48f, pillHeightDp = 38f))
                 bottomSlot.addView(buildDivider(ctx))
                 bottomSlot.addView(buildBraveBottomNav(ctx, heightDp = 46f))
             }
             BrowserLayoutPreset.VIVALDI_TABS -> {
-                applySlotSurface(topSlot)
+                applySlotSurface(topSlot, hairlineEdge = Gravity.BOTTOM)
                 topSlot.addView(buildVivaldiTabStrip(ctx))
                 topSlot.addView(buildDivider(ctx))
                 topSlot.addView(buildSingleRowBar(ctx, bottomStyle = false, floating = false))
                 topSlot.addView(progress)
-                topSlot.addView(buildDivider(ctx))
+                if (!isSuongVanFrost) topSlot.addView(buildDivider(ctx))
             }
             BrowserLayoutPreset.TICH_PHONG_ZEN -> {
                 applySlotSurface(bottomSlot, floating = true)
@@ -318,8 +320,8 @@ class YueToolbarHost(
                         isDark = palette.isDark,
                         alpha = skin.toolbarAlpha,
                         cornerRadiusDp = 26f,
-                        blurRadius = skin.blurRadius.takeIf { it > 0 } ?: 36,
-                        style = HonorLiquidGlassCompat.GlassStyle.LIQUID
+                        blurRadius = skin.blurRadius.takeIf { it > 0 } ?: 26,
+                        style = HonorLiquidGlassCompat.styleFor(skin)
                     )
                     elevation = YueTheme.dpF(ctx, 4f)
                 } else {
@@ -402,6 +404,8 @@ class YueToolbarHost(
             if (skin?.honorLiquidGlass == true) {
                 if (compact) {
                     background = YueTheme.rounded(Color.TRANSPARENT, radius, ctx)
+                } else if (skin.useBaseUiColors) {
+                    background = HonorLiquidGlassCompat.frostMistButtonDrawable(ctx, palette.surface, radius, palette.isDark)
                 } else {
                     background = HonorLiquidGlassCompat.glassButtonDrawable(ctx, radius, palette.isDark)
                     if (android.os.Build.VERSION.SDK_INT >= 23) {
