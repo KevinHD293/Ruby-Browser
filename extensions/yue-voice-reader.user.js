@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Yue Voice — Đọc truyện và báo
 // @namespace    https://doccosau.github.io/Yue-Browser/
-// @version      1.5.0
+// @version      1.5.1
 // @description  Đọc to truyện chữ và bài báo trên mọi trang web. Hỗ trợ Gemini AI (dùng thẳng key từ A Yue, không cần nhập lại), giọng Microsoft Edge miễn phí (Hoài My, Nam Minh và hàng trăm giọng khác) hoặc giọng có sẵn trên máy. Tự sang chương mới, hẹn giờ tắt, tô sáng đoạn và từng từ đang đọc.
 // @author       Yue Browser Official Team
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABpUlEQVR42u3d0VFCMRBGYcnQhEVIYfIilfhkYzZhGdiAM1yEZP/cfOeZgd092SyBMBze3j+uLyijKQEBBIAAAkAAASCAABBAAAggAAQQAAIIAAEEgAAC0IfjTMF+f31ufuzpfJkip0PytZR7Cj6rkEgBzyx8uogoAT0LnyoiQsDIwqeJaCsXP+H128rJJ8RRsgU9kvCWLaP3808t4D/FeaQoo18vWkD1QSrxIBf5UUSv5BMPY8M6YMvqG1mglHjaisUfMcxjBCQWP0lC+Qyo3pd3fRK+tXpShuKtOHp2wVTfB2yU/vNHgV9T422rr/7qLmiJya40D1rF6p94e1vjJLwSbYU2T45PB+ytA/a6//fK75je3hXv60/ny7CFZAtaaQjPsj2NjLPtObkZ4msVwadKqIi/Va2cNAlV8RvCq52EQQABIIAAEEAACCCAABBAAAggACXEX85NvlirAwgAAWaAmRHRAffeepvtBxq94m8VScz+A41nxt9GJzH79fRnx3/wV4beBREAAggAAQSAAAJAAAEggAAQQAAIIAAEEAACCEAffgFNXZ5Ngy12ZwAAAABJRU5ErkJggg==
@@ -434,16 +434,39 @@
     }
   }
 
+  var GEMINI_BATCH_TARGET = 1250;
+  function buildGeminiBatch(startIdx) {
+    var parts = [];
+    var total = 0;
+    var endIdx = startIdx;
+    for (var i = startIdx; i < state.chunks.length; i++) {
+      var t = String((state.chunks[i] && state.chunks[i].text) || '').trim();
+      if (!t) { endIdx = i; continue; }
+      if (parts.length > 0 && total + t.length + 2 > GEMINI_BATCH_TARGET) break;
+      parts.push(t);
+      total += t.length + (parts.length > 1 ? 2 : 0);
+      endIdx = i;
+      if (total >= GEMINI_BATCH_TARGET) break;
+    }
+    return { text: parts.join('\n\n'), endIdx: endIdx };
+  }
+
   function speakGemini(idx, callbacks) {
     var chunk = state.chunks[idx];
-    GM_tts.speak(chunk.text, {
+    var batch = buildGeminiBatch(idx);
+    state.geminiBatchEnd = batch.endIdx;
+    GM_tts.speak(batch.text || chunk.text, {
       engine: 'gemini',
       rate: getRate(),
       voice: (sheetState.aiStatus && sheetState.aiStatus.voice) || '',
       onStart: callbacks.onStart,
-      onDone: callbacks.onDone,
+      onDone: function () {
+        if (callbacks.onBatchDone) callbacks.onBatchDone(batch.endIdx);
+        else callbacks.onDone();
+      },
       onError: function (err) {
         if (!state.playing || state.paused || state.index !== idx) return;
+        state.geminiBatchEnd = idx;
         if (getEdgeFallback()) {
           if (edgeSupported()) {
             setNotice('Gemini AI đang bận (' + (err || 'lỗi') + '). Đang đọc tạm bằng Microsoft Edge.');
@@ -510,6 +533,9 @@
       onDone: function () {
         if (state.playing && !state.paused && state.index === idx) speakAt(idx + 1);
       },
+      onBatchDone: function (endIdx) {
+        if (state.playing && !state.paused && state.index === idx) speakAt(Math.max(idx, endIdx) + 1);
+      },
       onMissingVoice: function () {
         if (!state.missingWarned) {
           state.missingWarned = true;
@@ -543,7 +569,11 @@
     if (action === 'toggle') togglePause();
     else if (action === 'play') { if (state.paused) togglePause(); }
     else if (action === 'pause') { if (!state.paused) togglePause(); }
-    else if (action === 'next') { if (state.index + 1 < state.chunks.length) speakAt(state.index + 1); }
+    else if (action === 'next') {
+      var jump = (getEngine() === 'gemini' && aiActive() && typeof state.geminiBatchEnd === 'number')
+        ? Math.max(state.index, state.geminiBatchEnd) + 1 : state.index + 1;
+      if (jump < state.chunks.length) speakAt(jump);
+    }
     else if (action === 'prev') speakAt(Math.max(0, state.index - 1));
     else if (action === 'seek') speakAt(Math.max(0, Math.min(state.chunks.length - 1, value | 0)));
     else if (action === 'stop') stopReading();
