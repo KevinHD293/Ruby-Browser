@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Yue Voice — Đọc truyện và báo
 // @namespace    https://doccosau.github.io/Yue-Browser/
-// @version      1.4.1
-// @description  Đọc to truyện chữ và bài báo trên mọi trang web. Giọng Microsoft Edge miễn phí (Hoài My, Nam Minh và hàng trăm giọng khác, cần mạng) hoặc giọng có sẵn trên máy. Tự sang chương mới, hẹn giờ tắt, tô sáng đoạn và từng từ đang đọc.
+// @version      1.5.0
+// @description  Đọc to truyện chữ và bài báo trên mọi trang web. Hỗ trợ Gemini AI (dùng thẳng key từ A Yue, không cần nhập lại), giọng Microsoft Edge miễn phí (Hoài My, Nam Minh và hàng trăm giọng khác) hoặc giọng có sẵn trên máy. Tự sang chương mới, hẹn giờ tắt, tô sáng đoạn và từng từ đang đọc.
 // @author       Yue Browser Official Team
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABpUlEQVR42u3d0VFCMRBGYcnQhEVIYfIilfhkYzZhGdiAM1yEZP/cfOeZgd092SyBMBze3j+uLyijKQEBBIAAAkAAASCAABBAAAggAAQQAAIIAAEEgAAC0IfjTMF+f31ufuzpfJkip0PytZR7Cj6rkEgBzyx8uogoAT0LnyoiQsDIwqeJaCsXP+H128rJJ8RRsgU9kvCWLaP3808t4D/FeaQoo18vWkD1QSrxIBf5UUSv5BMPY8M6YMvqG1mglHjaisUfMcxjBCQWP0lC+Qyo3pd3fRK+tXpShuKtOHp2wVTfB2yU/vNHgV9T422rr/7qLmiJya40D1rF6p94e1vjJLwSbYU2T45PB+ytA/a6//fK75je3hXv60/ny7CFZAtaaQjPsj2NjLPtObkZ4msVwadKqIi/Va2cNAlV8RvCq52EQQABIIAAEEAACCCAABBAAAggACXEX85NvlirAwgAAWaAmRHRAffeepvtBxq94m8VScz+A41nxt9GJzH79fRnx3/wV4beBREAAggAAQSAAAJAAAEggAAQQAAIIAAEEAACCEAffgFNXZ5Ngy12ZwAAAABJRU5ErkJggg==
 // @match        https://*/*
@@ -60,11 +60,15 @@
   }
   // Yue builds with the native Edge engine expose GM_tts.prefetch.
   function edgeSupported() { return typeof GM_tts.prefetch === 'function' && typeof GM_tts.getEdgeVoices === 'function'; }
+  // Yue builds sharing A Yue's Gemini API key expose GM_tts.getAiStatus (raw key never enters JS).
+  function aiSupported() { return typeof GM_tts.getAiStatus === 'function'; }
   function getEngine() {
     var e = String(initPref('voice_engine', edgeSupported() ? 'edge' : 'android'));
     if (e === 'azure') { e = 'edge'; GM_setValue('voice_engine', e); }
+    if (e === 'gemini' && aiSupported()) return 'gemini';
     return e === 'edge' && edgeSupported() ? 'edge' : 'android';
   }
+  function aiActive() { return getEngine() === 'gemini' && !!(sheetState.aiStatus && sheetState.aiStatus.available); }
   function getAndroidVoice() { return String(initPref('android_voice', '')); }
   function getEdgeVoicePref() {
     var v = String(initPref('edge_voice', 'auto'));
@@ -430,8 +434,37 @@
     }
   }
 
+  function speakGemini(idx, callbacks) {
+    var chunk = state.chunks[idx];
+    GM_tts.speak(chunk.text, {
+      engine: 'gemini',
+      rate: getRate(),
+      voice: (sheetState.aiStatus && sheetState.aiStatus.voice) || '',
+      onStart: callbacks.onStart,
+      onDone: callbacks.onDone,
+      onError: function (err) {
+        if (!state.playing || state.paused || state.index !== idx) return;
+        if (getEdgeFallback()) {
+          if (edgeSupported()) {
+            setNotice('Gemini AI đang bận (' + (err || 'lỗi') + '). Đang đọc tạm bằng Microsoft Edge.');
+            speakEdge(idx, callbacks);
+          } else {
+            setNotice('Gemini AI đang bận (' + (err || 'lỗi') + '). Đang đọc tạm bằng giọng của máy.');
+            speakAndroid(chunk.text, callbacks);
+          }
+          return;
+        }
+        state.paused = true;
+        state.edgeError = 'Gemini AI: ' + (err || 'không phản hồi');
+        setNotice(state.edgeError + '.');
+        publishSession();
+      }
+    });
+  }
+
   function speakChunk(idx, callbacks) {
-    if (edgeActive()) speakEdge(idx, callbacks);
+    if (getEngine() === 'gemini' && aiActive()) speakGemini(idx, callbacks);
+    else if (edgeActive()) speakEdge(idx, callbacks);
     else speakAndroid(state.chunks[idx].text, callbacks);
   }
 
@@ -861,6 +894,10 @@
   function fmtRate(r) { return r.toFixed(2).replace(/0$/, '').replace(/\.$/, '.0') + 'x'; }
 
   function engineLabel() {
+    if (getEngine() === 'gemini' && aiActive()) {
+      var gv = (sheetState.aiStatus && sheetState.aiStatus.voice) || 'A Yue';
+      return 'Gemini AI · ' + gv;
+    }
     if (!edgeActive()) return 'Giọng của máy';
     var pref = getEdgeVoicePref();
     if (pref !== 'auto') return 'Microsoft · ' + voiceShort(pref);
@@ -946,7 +983,23 @@
 
   // ── Settings sheet ──────────────────────────────────────────────────────
 
-  var sheetState = { engineInfo: null, voices: null, edgeLang: '', edgeQuery: '', edgeLoading: false, edgeFailed: false };
+  var sheetState = { engineInfo: null, voices: null, aiStatus: null, aiLoading: false, edgeLang: '', edgeQuery: '', edgeLoading: false, edgeFailed: false };
+
+  function loadAiStatus(cb) {
+    if (!aiSupported() || sheetState.aiLoading) return;
+    sheetState.aiLoading = true;
+    GM_tts.getAiStatus(function (info) {
+      sheetState.aiLoading = false;
+      sheetState.aiStatus = info || { available: false };
+      if (cb) cb(sheetState.aiStatus);
+      renderSettings();
+      renderPlayer();
+    });
+  }
+
+  if (aiSupported()) {
+    setTimeout(function () { loadAiStatus(); }, 250);
+  }
 
   function renderSettings() {
     if (!ui.scroll) return;
@@ -967,6 +1020,22 @@
     // Engine choice
     col.appendChild(el('div', 'sec', 'Giọng đọc'));
     var grid = el('div', 'grid');
+    if (aiSupported()) {
+      if (!sheetState.aiStatus && !sheetState.aiLoading) loadAiStatus();
+      var aiOk = !!(sheetState.aiStatus && sheetState.aiStatus.available);
+      var aiSub = aiOk ? ('Dùng key từ A Yue · ' + (sheetState.aiStatus.voice || 'Gemini')) : 'Nhập key Gemini ở A Yue';
+      grid.appendChild(tile('Gemini AI (A Yue)', aiSub, getEngine() === 'gemini', function () {
+        if (!aiOk) {
+          toast('Hãy nhập API key Gemini trong Cài đặt A Yue trước — Yue Voice sẽ tự dùng luôn.');
+          loadAiStatus();
+          return;
+        }
+        GM_setValue('voice_engine', 'gemini');
+        renderSettings();
+        renderPlayer();
+        restartCurrent();
+      }));
+    }
     grid.appendChild(tile('Microsoft Edge', edgeSupported() ? 'Miễn phí · cần mạng' : 'Cần cập nhật Yue', edgeActive(), function () {
       if (!edgeSupported()) {
         toast('Hãy cập nhật Yue lên bản mới để dùng giọng Microsoft Edge.');
@@ -977,7 +1046,7 @@
       renderPlayer();
       restartCurrent();
     }));
-    grid.appendChild(tile('Giọng của máy', 'Miễn phí · không cần mạng', !edgeActive(), function () {
+    grid.appendChild(tile('Giọng của máy', 'Miễn phí · không cần mạng', getEngine() === 'android', function () {
       GM_setValue('voice_engine', 'android');
       renderSettings();
       renderPlayer();
@@ -985,7 +1054,8 @@
     }));
     col.appendChild(grid);
 
-    if (edgeActive()) renderEdgeBox(col);
+    if (getEngine() === 'gemini') renderAiBox(col);
+    else if (edgeActive()) renderEdgeBox(col);
     else renderAndroidBox(col);
 
     var testBtn = el('button', 'btn primary', 'Nghe thử');
@@ -1172,6 +1242,28 @@
     restartCurrent();
   }
 
+  function renderAiBox(col) {
+    var box = el('div', 'box stack');
+    var st = sheetState.aiStatus || {};
+    var styleNames = {
+      tich_phong: 'Tịch Phong (dịu dàng cổ phong)',
+      tvb_south: 'Lồng tiếng miền Nam (HK / Trung)',
+      natural: 'Tự nhiên',
+      cheerful: 'Tươi sáng',
+      storyteller: 'Kể chuyện đêm khuya',
+      brisk: 'Nhanh gọn',
+      custom: 'Tùy chỉnh trong A Yue'
+    };
+    var styleTxt = styleNames[st.style] || st.style || 'Mặc định A Yue';
+    box.appendChild(el('div', 'note', 'Đang dùng trực tiếp API key Gemini đã nhập ở A Yue (không cần nhập lại, key không bao giờ lộ ra trang web).'));
+    box.appendChild(el('div', 'row-val', 'Giọng: ' + (st.voice || 'Aoede') + ' · Phong cách: ' + styleTxt));
+    switchRow(box, 'Lỗi mạng/hết lượt thì đọc tạm bằng Edge hoặc giọng máy', getEdgeFallback(), function (v) {
+      GM_setValue('edge_fallback_device', v);
+    });
+    box.appendChild(el('div', 'note', 'Đổi giọng, phong cách lồng tiếng (vd: Lồng tiếng miền Nam HK/Trung) hoặc prompt riêng ngay trong Cài đặt A Yue → Giọng nói.'));
+    col.appendChild(box);
+  }
+
   function renderEdgeBox(col) {
     var box = el('div', 'box stack');
     if (!sheetState.edgeLang) {
@@ -1241,6 +1333,16 @@
     function done() { btn.textContent = label; }
     if (state.playing && !state.paused) togglePause();
     GM_tts.stop();
+    if (getEngine() === 'gemini' && aiActive()) {
+      GM_tts.speak(PREVIEW_TEXTS.vi, {
+        engine: 'gemini',
+        rate: getRate(),
+        voice: (sheetState.aiStatus && sheetState.aiStatus.voice) || '',
+        onDone: done,
+        onError: function (err) { btn.textContent = 'Gemini AI: ' + (err || 'lỗi'); setTimeout(done, 4000); }
+      });
+      return;
+    }
     if (edgeActive()) {
       var pref = getEdgeVoicePref();
       var lang = pref === 'auto' ? (sheetState.edgeLang || 'vi') : pref.slice(0, 2).toLowerCase();
