@@ -647,7 +647,8 @@ object YueOtaUpdater {
         if (!"https".equals(uri.scheme, ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
         val path = uri.encodedPath ?: ""
-        return (host == "github.com" && path.startsWith("/doccosau/Yue-Browser/")) ||
+        return (host == "github.com" &&
+            (path.startsWith("/doccosau/Yue-Browser/") || path.startsWith("/KevinHD293/Ruby-Browser/"))) ||
             host == "objects.githubusercontent.com" ||
             host == "release-assets.githubusercontent.com"
     }

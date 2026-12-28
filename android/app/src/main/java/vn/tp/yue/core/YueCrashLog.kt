@@ -78,8 +78,8 @@ object YueCrashLog {
         runCatching {
             val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
             @Suppress("DEPRECATION")
-            append("Yue ${pi.versionName} (${if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()})")
-        }.onFailure { append("Yue ?") }
+            append("Ruby ${pi.versionName} (${if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else pi.versionCode.toLong()})")
+        }.onFailure { append("Ruby ?") }
         append(" | ${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
         if (Build.VERSION.SDK_INT >= 26) {
             runCatching {

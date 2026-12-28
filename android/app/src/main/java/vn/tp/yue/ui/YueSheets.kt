@@ -338,7 +338,8 @@ object YueSheets {
                 action()
             }
         }
-        val enabledScripts = YuePrefsClient.loadUserscripts(act).filter { it.enabled }
+        val enabledScripts = YuePrefsClient.loadUserscripts(act)
+            .filter { it.enabled && !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
         if (enabledScripts.isNotEmpty()) {
             val extBox = LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1020,7 +1021,9 @@ object YueSheets {
         onOpenStore: () -> Unit
     ) {
         val isWeb = pageUrl.startsWith("http://") || pageUrl.startsWith("https://")
+        // Built-in scripts are hidden here; they surface as dedicated toolbar tiles instead.
         val allScripts = YuePrefsClient.loadUserscripts(act)
+            .filter { !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
         val matchingHere = if (isWeb) {
             allScripts.filter { YueNative.nativeUserscriptMatchUrl(pageUrl, it.matchRules, it.includeRules, it.excludeRules) }
         } else emptyList()
