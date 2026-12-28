@@ -423,7 +423,10 @@ class YueToolbarHost(
             gravity = Gravity.CENTER_VERTICAL
             if (skin?.honorLiquidGlass != false) {
                 if (compact) {
-                    background = YueTheme.rounded(Color.TRANSPARENT, radius, ctx)
+                    // Ruby Zen: the URL field floats as an opaque elevated pill over the frosted bar.
+                    background = YueTheme.rounded(palette.surface, radius, ctx, palette.divider, 1f)
+                    elevation = YueTheme.dpF(ctx, 4f)
+                    clipToOutline = true
                 } else {
                     background = HonorLiquidGlassCompat.glassButtonDrawable(ctx, radius, palette.isDark)
                     if (android.os.Build.VERSION.SDK_INT >= 23) {
