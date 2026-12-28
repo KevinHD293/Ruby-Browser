@@ -332,16 +332,13 @@ class YueToolbarHost(
             if (floating) {
                 val skin = YueThemeEngine.activeSkin(ctx)
                 if (skin?.honorLiquidGlass != false) {
-                    // Ruby Zen: solid frosted-mist bar (same drawable family as the sheets)
-                    // — no live-backdrop machinery, always reads as frosted glass.
-                    background = HonorLiquidGlassCompat.makeFrostMistDrawable(
+                    // Ruby Zen: frosted glass bar with real backdrop blur (PixelCopy + RenderEffect).
+                    background = HonorLiquidGlassCompat.rubyFrostedBarDrawable(
                         ctx = ctx,
+                        host = this,
                         baseColor = palette.toolbarBg,
-                        accentColor = YueTheme.accentColor(ctx, palette.isDark),
-                        cornerRadiusDp = 26f,
                         isDark = palette.isDark,
-                        opacity = if (palette.isDark) 0.72f else 0.80f,
-                        withStroke = true
+                        cornerRadiusDp = 26f
                     )
                 } else {
                     val pillFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 235 else 242)

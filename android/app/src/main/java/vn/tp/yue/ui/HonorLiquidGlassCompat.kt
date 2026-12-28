@@ -288,6 +288,15 @@ object HonorLiquidGlassCompat {
     fun styleFor(skin: YueThemeEngine.ThemeSkin?): GlassStyle =
         if (skin?.useBaseUiColors != false) GlassStyle.FROST else GlassStyle.LIQUID
 
+    /** Ruby Zen: frosted bar with real backdrop blur (PixelCopy + RenderEffect, API 31+). */
+    fun rubyFrostedBarDrawable(
+        ctx: Context,
+        host: View,
+        baseColor: Int,
+        isDark: Boolean,
+        cornerRadiusDp: Float = 26f
+    ): Drawable = RubyFrostBarDrawable(ctx, host, baseColor, isDark, cornerRadiusDp)
+
     data class CardBackdropInfo(
         val bitmap: android.graphics.Bitmap,
         val anchorY: Float = 0.50f,
@@ -1472,4 +1481,189 @@ private class FrostedCardBackdropDrawable(
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
+/**
+ * Ruby Zen frosted bar: real blur of whatever is behind the view.
+ *
+ * Periodically snapshots the view's window region with [android.view.PixelCopy],
+ * downsamples + blurs it through a [RenderNode] [RenderEffect] (API 31+), then
+ * draws a thin frosted-mist veil on top — the same look as the app's sheets,
+ * but with genuine backdrop blur even over a live WebView.
+ */
+private class RubyFrostBarDrawable(
+    ctx: Context,
+    private val host: View,
+    baseColor: Int,
+    isDark: Boolean,
+    cornerRadiusDp: Float
+) : Drawable() {
+
+    private val density = ctx.resources.displayMetrics.density
+    private val radiusPx = cornerRadiusDp * density
+    private val mist = HonorLiquidGlassCompat.makeFrostMistDrawable(
+        ctx, baseColor, vn.tp.yue.ui.YueTheme.accentColor(ctx, isDark),
+        cornerRadiusDp, isDark,
+        opacity = if (isDark) 0.42f else 0.48f,
+        withStroke = true
+    )
+    private val clip = android.graphics.Path()
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val loc = IntArray(2)
+    private var activity: Activity? = findActivity(ctx)
+    private var node: RenderNode? = null
+    private var reusableBmp: android.graphics.Bitmap? = null
+    private var nodeW = 0
+    private var nodeH = 0
+    private var hasSnapshot = false
+    private var pending = false
+    private var attached = false
+
+    private val captureRunnable = object : Runnable {
+        override fun run() {
+            if (!attached || !host.isShown) {
+                handler.postDelayed(this, 500L)
+                return
+            }
+            capture()
+            handler.postDelayed(this, CAPTURE_INTERVAL_MS)
+        }
+    }
+
+    private val attachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            attached = true
+            activity = activity ?: findActivity(v.context)
+            handler.post(captureRunnable)
+        }
+        override fun onViewDetachedFromWindow(v: View) {
+            attached = false
+            handler.removeCallbacks(captureRunnable)
+        }
+    }
+
+    init {
+        host.addOnAttachStateChangeListener(attachListener)
+        if (host.isAttachedToWindow) {
+            attached = true
+            handler.post(captureRunnable)
+        }
+    }
+
+    private fun findActivity(c: Context): Activity? {
+        var cur: Context? = c
+        while (cur != null) {
+            if (cur is Activity) return cur
+            cur = (cur as? android.content.ContextWrapper)?.baseContext
+        }
+        return null
+    }
+
+    private fun capture() {
+        if (pending) return
+        val act = activity ?: findActivity(host.context).also { activity = it } ?: return
+        val win = act.window ?: return
+        if (!host.isShown || host.width <= 0 || host.height <= 0) return
+        host.getLocationInWindow(loc)
+        val rect = Rect(loc[0], loc[1], loc[0] + host.width, loc[1] + host.height)
+        if (rect.width() <= 4 || rect.height() <= 4) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        var bmp = reusableBmp
+        if (bmp == null || bmp.width != rect.width() || bmp.height != rect.height()) {
+            bmp = android.graphics.Bitmap.createBitmap(rect.width(), rect.height(), android.graphics.Bitmap.Config.ARGB_8888)
+            reusableBmp = bmp
+        }
+        pending = true
+        runCatching {
+            PixelCopyCompat.request(win, rect, bmp) { result ->
+                pending = false
+                if (result && bmp.width > 0) {
+                    processSnapshot(bmp)
+                    invalidateSelf()
+                }
+            }
+        }.onFailure { pending = false }
+    }
+
+    private fun processSnapshot(src: android.graphics.Bitmap) {
+        // ~1/4 resolution keeps the blur cheap; RenderEffect radius is in small-bmp px.
+        val scale = 4
+        val sw = (src.width / scale).coerceAtLeast(8)
+        val sh = (src.height / scale).coerceAtLeast(8)
+        val small = android.graphics.Bitmap.createScaledBitmap(src, sw, sh, true)
+        val n = node ?: RenderNode("ruby-frost-bar").also { node = it }
+        n.setPosition(0, 0, sw, sh)
+        val rec = n.beginRecording(sw, sh)
+        rec.drawBitmap(small, null, Rect(0, 0, sw, sh), paint)
+        n.endRecording()
+        n.setRenderEffect(
+            RenderEffect.createBlurEffect(BLUR_RADIUS_SMALL_PX, BLUR_RADIUS_SMALL_PX, Shader.TileMode.CLAMP)
+        )
+        nodeW = sw
+        nodeH = sh
+        hasSnapshot = true
+    }
+
+    override fun onBoundsChange(bounds: Rect) {
+        super.onBoundsChange(bounds)
+        clip.reset()
+        if (radiusPx > 0f) {
+            clip.addRoundRect(RectF(bounds), radiusPx, radiusPx, android.graphics.Path.Direction.CW)
+        } else {
+            clip.addRect(RectF(bounds), android.graphics.Path.Direction.CW)
+        }
+        mist.bounds = bounds
+    }
+
+    override fun draw(canvas: Canvas) {
+        val w = bounds.width()
+        val h = bounds.height()
+        if (w <= 0 || h <= 0) return
+        val n = node
+        if (hasSnapshot && n != null && nodeW > 0 && nodeH > 0) {
+            val save = canvas.save()
+            canvas.clipPath(clip)
+            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            canvas.scale(w.toFloat() / nodeW, h.toFloat() / nodeH)
+            canvas.drawRenderNode(n)
+            canvas.restoreToCount(save)
+        }
+        mist.draw(canvas)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        mist.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        mist.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    companion object {
+        private const val CAPTURE_INTERVAL_MS = 200L
+        private const val BLUR_RADIUS_SMALL_PX = 7f
+    }
+}
+
+private object PixelCopyCompat {
+    fun request(window: Window, rect: Rect, bmp: android.graphics.Bitmap, onDone: (Boolean) -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            onDone(false)
+            return
+        }
+        runCatching {
+            android.view.PixelCopy.request(
+                window, rect, bmp,
+                { result -> onDone(result == android.view.PixelCopy.SUCCESS) },
+                Handler(Looper.getMainLooper())
+            )
+        }.onFailure { onDone(false) }
+    }
 }
