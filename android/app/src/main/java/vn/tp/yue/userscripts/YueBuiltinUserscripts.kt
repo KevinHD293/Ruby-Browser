@@ -109,4 +109,12 @@ object YueBuiltinUserscripts {
 
     fun isBuiltin(sourceUrl: String?): Boolean =
         sourceUrl?.startsWith(SOURCE_PREFIX) == true
+
+    /**
+     * Ruby: entries seeded before `sourceUrl` was persisted (or re-imported without it)
+     * still carry the `@x-builtin-id` marker inside their metadata block — treat those
+     * as built-in too so they never leak into the Extensions manager.
+     */
+    fun isBuiltinEntry(entry: YuePrefsClient.UserscriptEntry): Boolean =
+        isBuiltin(entry.sourceUrl) || entry.code.contains("@x-builtin-id")
 }

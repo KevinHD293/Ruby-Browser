@@ -122,7 +122,7 @@ class YueToolbarHost(
         tabStripRow = null
 
         val skin = YueThemeEngine.activeSkin(ctx)
-        val isLiquidGlass = skin?.honorLiquidGlass == true
+        val isLiquidGlass = skin?.honorLiquidGlass != false
         val tbAlpha = skin?.toolbarAlpha ?: 255
         val tbBgColor = if (tbAlpha < 255) YueTheme.withAlpha(palette.toolbarBg, tbAlpha) else palette.toolbarBg
 
@@ -246,7 +246,7 @@ class YueToolbarHost(
             layoutParams = LinearLayout.LayoutParams(YueTheme.dp(ctx, 36f), YueTheme.dp(ctx, 36f))
             setOnClickListener { callbacks.onNewTabClicked() }
         }
-        val isGlass = YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass == true
+        val isGlass = YueThemeEngine.activeSkin(ctx)?.honorLiquidGlass != false
         return LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -331,13 +331,13 @@ class YueToolbarHost(
             setPadding(hPad, 0, hPad, 0)
             if (floating) {
                 val skin = YueThemeEngine.activeSkin(ctx)
-                if (skin?.honorLiquidGlass == true) {
+                if (skin?.honorLiquidGlass != false) {
                     HonorLiquidGlassCompat.applyToolbarGlass(
                         ctx = ctx,
                         target = this,
                         baseColor = palette.toolbarBg,
                         isDark = palette.isDark,
-                        alpha = skin.toolbarAlpha,
+                        alpha = skin?.toolbarAlpha ?: 210,
                         cornerRadiusDp = 26f,
                         blurRadius = 6,
                         style = HonorLiquidGlassCompat.GlassStyle.LIQUID
@@ -421,7 +421,7 @@ class YueToolbarHost(
         val pill = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            if (skin?.honorLiquidGlass == true) {
+            if (skin?.honorLiquidGlass != false) {
                 if (compact) {
                     background = YueTheme.rounded(Color.TRANSPARENT, radius, ctx)
                 } else {
@@ -521,7 +521,7 @@ class YueToolbarHost(
             marginEnd = YueTheme.dp(ctx, 4f)
         })
         pill.addView(reloadBtn)
-        val content: View = if (skin?.honorLiquidGlass == true) {
+        val content: View = if (skin?.honorLiquidGlass != false) {
             HonorLiquidGlassCompat.wrapWithVisualEffectLayout(ctx, pill, radius, palette.isDark)
         } else {
             pill

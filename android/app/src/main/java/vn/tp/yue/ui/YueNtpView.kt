@@ -426,7 +426,7 @@ class YueNtpView(
                 decoded
             }
             if (bmp != null) {
-                if (YueThemeEngine.activeSkin(context)?.honorLiquidGlass == true) {
+                if (YueThemeEngine.activeSkin(context)?.honorLiquidGlass != false) {
                     val blurred = cachedWpBlurred ?: YueThemeEngine.blurBitmapFast(bmp, radius = 6, maxDim = 180).also { cachedWpBlurred = it }
                     if (blurred != null) {
                         cardBackdropInfo = HonorLiquidGlassCompat.CardBackdropInfo(blurred, 0.50f, 0x55000000)

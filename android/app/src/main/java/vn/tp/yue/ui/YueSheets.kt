@@ -123,7 +123,7 @@ object YueSheets {
             isClickable = true
             isFocusable = true
             val skin = YueThemeEngine.activeSkin(act)
-            val isGlass = skin?.honorLiquidGlass == true
+            val isGlass = skin?.honorLiquidGlass != false
             if (!HonorLiquidGlassCompat.applyDialogCardGlass(act, this, cardBg, palette.isDark, 24f)) {
                 val wpBg = YueThemeEngine.createThemeWallpaperDrawable(
                     act,
@@ -202,7 +202,7 @@ object YueSheets {
             setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(act)?.honorLiquidGlass == true, 26)
+            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, YueThemeEngine.activeSkin(act)?.honorLiquidGlass != false, 26)
         }
         dialog.show()
         return dialog
@@ -219,7 +219,7 @@ object YueSheets {
         var showCustomizeToolsRef: (() -> Unit)? = null
 
         val menuSkin = YueThemeEngine.activeSkin(act)
-        val isGlassMenu = menuSkin?.honorLiquidGlass == true
+        val isGlassMenu = menuSkin?.honorLiquidGlass != false
         val isFrostMistMenu = isGlassMenu && menuSkin?.useBaseUiColors == true
         // Compact SiteCardMenu header (host monogram, security badge, blocked count, offline library shortcut)
         val curHost = if (actions.currentUrl.startsWith("http")) YueNative.nativeExtractHost(actions.currentUrl) else ""
@@ -339,7 +339,7 @@ object YueSheets {
             }
         }
         val enabledScripts = YuePrefsClient.loadUserscripts(act)
-            .filter { it.enabled && !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
+            .filter { it.enabled && !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltinEntry(it) }
         if (enabledScripts.isNotEmpty()) {
             val extBox = LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
@@ -611,9 +611,38 @@ object YueSheets {
             val tail = rawAllTiles.filter { it.id !in savedOrder }
             head + tail
         }
-        val visibleTiles = orderedAllTiles.filter { it.id !in hiddenSet }
-        val coreTiles = visibleTiles.take(8)
-        val proTiles = visibleTiles.drop(8)
+        // Ruby: in-sheet reorder mode (tap "Sắp xếp" pill, then tap two tiles to swap).
+        val orderIds = orderedAllTiles.map { it.id }.toMutableList()
+        var reorderMode = false
+        var selectedTileKey: String? = null
+        lateinit var rebuildTilesContent: () -> Unit
+
+        fun splitVisibleTiles(): Pair<List<Tile>, List<Tile>> {
+            val byId = rawAllTiles.associateBy { it.id }
+            val vis = orderIds.mapNotNull { byId[it] }.filter { it.id !in hiddenSet }
+            return vis.take(8) to vis.drop(8)
+        }
+
+        fun persistToolOrder() {
+            YuePrefsClient.putString(act, YuePrefsClient.KEY_MENU_TOOL_ORDER, orderIds.joinToString(","))
+        }
+
+        fun handleReorderTap(id: String) {
+            val sel = selectedTileKey
+            if (sel == null || sel == id) {
+                selectedTileKey = if (sel == null) id else null
+                rebuildTilesContent()
+                return
+            }
+            val i = orderIds.indexOf(sel)
+            val j = orderIds.indexOf(id)
+            if (i >= 0 && j >= 0) {
+                val tmp = orderIds[i]; orderIds[i] = orderIds[j]; orderIds[j] = tmp
+                persistToolOrder()
+            }
+            selectedTileKey = null
+            rebuildTilesContent()
+        }
 
         showCustomizeToolsRef = {
             val orderList = orderedAllTiles.map { it.id }.toMutableList()
@@ -728,7 +757,11 @@ object YueSheets {
                         val cell = LinearLayout(act).apply {
                             orientation = LinearLayout.VERTICAL
                             gravity = Gravity.CENTER_HORIZONTAL
-                            background = YueTheme.ripple(act, Color.TRANSPARENT, 14f, palette.isDark)
+                            background = if (reorderMode && t.id == selectedTileKey) {
+                                YueTheme.rounded(palette.accentSoft, 14f, act)
+                            } else {
+                                YueTheme.ripple(act, Color.TRANSPARENT, 14f, palette.isDark)
+                            }
                             setPadding(YueTheme.dp(act, 2f), YueTheme.dp(act, 7f), YueTheme.dp(act, 2f), YueTheme.dp(act, 7f))
 
                             val icTint = if (t.active) palette.accent else palette.textPrimary
@@ -778,11 +811,16 @@ object YueSheets {
                                 setPadding(YueTheme.dp(act, 2f), YueTheme.dp(act, 4f), YueTheme.dp(act, 2f), 0)
                             })
                             setOnClickListener {
-                                dialog?.dismiss()
-                                t.click()
+                                if (reorderMode) {
+                                    handleReorderTap(t.id)
+                                } else {
+                                    dialog?.dismiss()
+                                    t.click()
+                                }
                             }
                             if (t.onLongClick != null) {
                                 setOnLongClickListener {
+                                    if (reorderMode) return@setOnLongClickListener true
                                     dialog?.dismiss()
                                     t.onLongClick.invoke()
                                     true
@@ -800,15 +838,72 @@ object YueSheets {
             return container
         }
 
+        // Ruby: reorder affordance — tap the pill to enter reorder mode, then tap two tiles to swap.
+        val reorderHint = YueTheme.text(act, act.getString(R.string.menu_reorder_hint), 11f, palette.textSecondary).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, YueTheme.dp(act, 2f), 0, YueTheme.dp(act, 6f))
+        }
+        val editLabel = YueTheme.text(act, act.getString(R.string.bm_reorder), 12f, palette.accent, medium = true)
+        val editIcon = ImageView(act).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(YueIcons.stroke(act, YueIcons.DRAG, palette.accent, 15f))
+        }
+        val editPill = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = when {
+                isFrostMistMenu -> HonorLiquidGlassCompat.frostMistButtonDrawable(act, palette.surface, 14f, palette.isDark)
+                isGlassMenu -> HonorLiquidGlassCompat.glassButtonDrawable(act, 14f, palette.isDark)
+                else -> YueTheme.ripple(act, palette.pillBg, 14f, palette.isDark)
+            }
+            setPadding(YueTheme.dp(act, 12f), YueTheme.dp(act, 5f), YueTheme.dp(act, 12f), YueTheme.dp(act, 5f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.END
+                topMargin = YueTheme.dp(act, 2f)
+                bottomMargin = YueTheme.dp(act, 4f)
+            }
+            addView(editIcon, LinearLayout.LayoutParams(YueTheme.dp(act, 16f), YueTheme.dp(act, 16f)).apply {
+                marginEnd = YueTheme.dp(act, 5f)
+            })
+            addView(editLabel)
+            setOnClickListener {
+                reorderMode = !reorderMode
+                if (!reorderMode) {
+                    selectedTileKey = null
+                    persistToolOrder()
+                }
+                reorderHint.visibility = if (reorderMode) View.VISIBLE else View.GONE
+                editLabel.text = act.getString(if (reorderMode) R.string.done else R.string.bm_reorder)
+                editIcon.setImageDrawable(
+                    YueIcons.stroke(act, if (reorderMode) YueIcons.CHECK else YueIcons.DRAG, palette.accent, 15f)
+                )
+                rebuildTilesContent()
+            }
+        }
+        val editRow = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            addView(editPill)
+        }
+        val tilesHost = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        grid.addView(editRow)
+        grid.addView(reorderHint)
+        grid.addView(tilesHost)
+
         val menuStyle = YuePrefsClient.getInt(act, YuePrefsClient.KEY_MENU_STYLE, MENU_STYLE_COLLAPSIBLE)
-        when (menuStyle) {
+        fun renderTilesByStyle(coreTiles: List<Tile>, proTiles: List<Tile>) {
+            when (menuStyle) {
             MENU_STYLE_FULL -> {
-                grid.addView(buildTileGrid(coreTiles + proTiles))
+                tilesHost.addView(buildTileGrid(coreTiles + proTiles))
             }
             MENU_STYLE_COLLAPSIBLE -> {
-                grid.addView(buildTileGrid(coreTiles))
+                tilesHost.addView(buildTileGrid(coreTiles))
                 val extraBox = buildTileGrid(proTiles).apply { visibility = View.GONE }
-                grid.addView(extraBox)
+                tilesHost.addView(extraBox)
 
                 var expanded = false
                 val toggleLabel = YueTheme.text(act, act.getString(R.string.menu_expand_more), 12f, palette.textSecondary, medium = true)
@@ -846,7 +941,7 @@ object YueSheets {
                         )
                     }
                 }
-                grid.addView(togglePill)
+                tilesHost.addView(togglePill)
             }
             else -> {
                 // Default: Via-style sleek 2-page Horizontal Snap Pager (balanced 10 + 10 tools)
@@ -964,7 +1059,7 @@ object YueSheets {
                     overScrollMode = View.OVER_SCROLL_NEVER
                     addView(pagesRow)
                 }
-                grid.addView(pager, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                tilesHost.addView(pager, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
                 // Interactive MagicOS 11 Page Indicator Bar (tap label or dots to flip pages smoothly)
                 val indicatorRow = LinearLayout(act).apply {
@@ -1002,9 +1097,17 @@ object YueSheets {
                 indicatorRow.addView(dotsWrap)
                 indicatorRow.addView(tabProTv)
                 updateIndicator(0)
-                grid.addView(indicatorRow)
+                tilesHost.addView(indicatorRow)
             }
         }
+        }
+
+        rebuildTilesContent = {
+            tilesHost.removeAllViews()
+            val (coreTiles, proTiles) = splitVisibleTiles()
+            renderTilesByStyle(coreTiles, proTiles)
+        }
+        rebuildTilesContent()
 
         dialog = createBottomDialog(act, palette, grid)
     }
@@ -1023,7 +1126,7 @@ object YueSheets {
         val isWeb = pageUrl.startsWith("http://") || pageUrl.startsWith("https://")
         // Built-in scripts are hidden here; they surface as dedicated toolbar tiles instead.
         val allScripts = YuePrefsClient.loadUserscripts(act)
-            .filter { !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
+            .filter { !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltinEntry(it) }
         val matchingHere = if (isWeb) {
             allScripts.filter { YueNative.nativeUserscriptMatchUrl(pageUrl, it.matchRules, it.includeRules, it.excludeRules) }
         } else emptyList()

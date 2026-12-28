@@ -43,8 +43,6 @@ import vn.tp.yue.data.YueBackupManager
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.dns.YueSecureDnsPage
 import vn.tp.yue.downloads.YueDownloadsActivity
-import vn.tp.yue.ecosystem.YueDonatePage
-import vn.tp.yue.ecosystem.YueEcosystemPage
 import vn.tp.yue.shields.YueShieldsPage
 import vn.tp.yue.userscripts.YueUserscriptsPage
 import java.io.File
@@ -76,8 +74,6 @@ class YueSettingsActivity : Activity() {
         SITE_PERMISSIONS,
         MEDIA,
         STORAGE,
-        ECOSYSTEM,
-        DONATE,
         ABOUT
     }
 
@@ -100,7 +96,6 @@ class YueSettingsActivity : Activity() {
 
     private fun hasSubPageBack(): Boolean =
         !isTwoPaneWide && currentPage != Page.ROOT && !launchedDirectlyToSubPage
-    private val ecoSessionState = YueEcosystemPage.SessionState()
     private var shieldsPage: YueShieldsPage? = null
     private var dnsPage: YueSecureDnsPage? = null
     private var userscriptsPage: YueUserscriptsPage? = null
@@ -208,7 +203,7 @@ class YueSettingsActivity : Activity() {
         val canvasBg = YueTheme.settingsCanvas(palette)
 
         val skin = YueThemeEngine.activeSkin(this)
-        val isGlass = skin?.honorLiquidGlass == true
+        val isGlass = skin?.honorLiquidGlass != false
         if (isGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { setTranslucent(true) }
             window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
@@ -383,8 +378,6 @@ class YueSettingsActivity : Activity() {
             Page.SITE_PERMISSIONS -> getString(R.string.settings_site_permissions)
             Page.MEDIA -> getString(R.string.settings_media)
             Page.STORAGE -> getString(R.string.settings_storage)
-            Page.ECOSYSTEM -> getString(R.string.ecosystem_subscreen_title)
-            Page.DONATE -> getString(R.string.donate_header_title)
             Page.ABOUT -> getString(R.string.settings_about)
         }
         when (currentPage) {
@@ -433,16 +426,6 @@ class YueSettingsActivity : Activity() {
             Page.SITE_PERMISSIONS -> renderSitePermissionsPage()
             Page.MEDIA -> renderMediaPage()
             Page.STORAGE -> renderStoragePage()
-            Page.ECOSYSTEM -> YueEcosystemPage.render(
-                act = this,
-                listCol = listCol,
-                palette = palette,
-                uiScope = uiScope,
-                state = ecoSessionState,
-                onRefresh = { if (currentPage == Page.ECOSYSTEM) renderCurrentPage(scrollToTop = false) },
-                onOpenUrl = ::openUrlInBrowser
-            )
-            Page.DONATE -> YueDonatePage.render(this, listCol, palette, uiScope)
             Page.ABOUT -> YueAboutPage.render(
                 act = this,
                 listCol = listCol,
@@ -538,9 +521,6 @@ class YueSettingsActivity : Activity() {
             openDefaultBrowserSettings()
         }
 
-        addRailItem(YueIcons.MOSAIC, getString(R.string.settings_ecosystem_title), Page.ECOSYSTEM)
-        addRailItem(YueIcons.HEART, getString(R.string.settings_donate_title), Page.DONATE)
-
         addRailHeader(getString(R.string.settings_about))
         addRailItem(YueIcons.INFO, getString(R.string.settings_about), Page.ABOUT)
     }
@@ -581,7 +561,7 @@ class YueSettingsActivity : Activity() {
             "${searchEngineLabel(curSe)} \u2022 ${uaPresetLabel(YuePrefsClient.getString(this, YuePrefsClient.KEY_UA_PRESET, UserAgentManager.PRESET_DEFAULT))}"
         ) { navigateTo(Page.BROWSING) })
         val activeExt = YuePrefsClient.loadUserscripts(this)
-            .count { it.enabled && !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
+            .count { it.enabled && !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltinEntry(it) }
         appendToCard(basicsCard, buildNavRow(
             YueIcons.CODE_SCRIPT,
             getString(R.string.extensions_title),
@@ -645,16 +625,6 @@ class YueSettingsActivity : Activity() {
         addSectionHeader(getString(R.string.settings_group_project))
         val aboutCard = startCardGroup()
         appendToCard(aboutCard, buildNavRow(
-            YueIcons.MOSAIC,
-            getString(R.string.settings_ecosystem_title),
-            getString(R.string.settings_ecosystem_desc)
-        ) { navigateTo(Page.ECOSYSTEM) })
-        appendToCard(aboutCard, buildNavRow(
-            YueIcons.HEART,
-            getString(R.string.settings_donate_title),
-            getString(R.string.settings_donate_desc)
-        ) { navigateTo(Page.DONATE) })
-        appendToCard(aboutCard, buildNavRow(
             YueIcons.INFO,
             getString(R.string.settings_about),
             getString(R.string.about_version, appVersionName())
@@ -668,32 +638,7 @@ class YueSettingsActivity : Activity() {
     private fun renderAppearancePage() {
         addHeroBanner(YueIllustrations.HeroType.APPEARANCE)
 
-        addSectionHeader(getString(R.string.theme_store_title))
-        val themeStoreCard = startCardGroup()
         val activeSkin = YueThemeEngine.activeSkin(this)
-        val activeThemeName = activeSkin?.name ?: getString(R.string.theme_default_tich_phong)
-        appendToCard(themeStoreCard, buildNavRow(
-            YueIcons.MOSAIC,
-            getString(R.string.theme_store_entry_title),
-            getString(R.string.theme_store_entry_desc, activeThemeName)
-        ) {
-            startActivity(Intent(this, YueThemeStoreActivity::class.java))
-            setResult(RESULT_OK)
-        })
-        if (activeSkin != null) {
-            appendToCard(themeStoreCard, buildNavRow(
-                YueIcons.RELOAD,
-                getString(R.string.theme_reset_default),
-                getString(R.string.theme_default_tich_phong_desc)
-            ) {
-                YueThemeEngine.resetToDefault(this)
-                vn.tp.yue.userscripts.YueUserscriptEngine.invalidate()
-                setResult(RESULT_OK)
-                YueToast.show(this, getString(R.string.theme_applied_toast, getString(R.string.theme_default_tich_phong)))
-                rebuildShell()
-            })
-        }
-        listCol.addView(themeStoreCard)
 
         // 1. Visual 2-Column SVG Smartphone Wireframe Layout Studio
         addSectionHeader(getString(R.string.layout_preset))
@@ -897,7 +842,7 @@ class YueSettingsActivity : Activity() {
                 })
             }
         }
-        if (activeSkin?.honorLiquidGlass == true) {
+        if (activeSkin?.honorLiquidGlass != false) {
             val curQuality = YuePrefsClient.getInt(this, YuePrefsClient.KEY_GLASS_QUALITY, HonorLiquidGlassCompat.QUALITY_AUTO)
             val qLabels = arrayOf(
                 getString(R.string.glass_quality_auto),
@@ -2576,8 +2521,6 @@ class YueSettingsActivity : Activity() {
         PAGE_KEY_SITE_PERMISSIONS -> Page.SITE_PERMISSIONS
         PAGE_KEY_MEDIA -> Page.MEDIA
         PAGE_KEY_STORAGE -> Page.STORAGE
-        PAGE_KEY_ECOSYSTEM -> Page.ECOSYSTEM
-        PAGE_KEY_DONATE -> Page.DONATE
         PAGE_KEY_ABOUT -> Page.ABOUT
         else -> Page.ROOT
     }
@@ -2600,7 +2543,7 @@ class YueSettingsActivity : Activity() {
     }
 
     private fun startCardGroup(): LinearLayout {
-        val isGlass = YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
+        val isGlass = YueThemeEngine.activeSkin(this)?.honorLiquidGlass != false
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             if (isGlass) {
@@ -3030,8 +2973,6 @@ class YueSettingsActivity : Activity() {
         const val PAGE_KEY_SITE_PERMISSIONS = "site_permissions"
         const val PAGE_KEY_MEDIA = "media"
         const val PAGE_KEY_STORAGE = "storage"
-        const val PAGE_KEY_ECOSYSTEM = "ecosystem"
-        const val PAGE_KEY_DONATE = "donate"
         const val PAGE_KEY_ABOUT = "about"
 
         fun createIntent(ctx: Context, initialPageKey: String? = null, openTabCount: Int = -1): Intent {

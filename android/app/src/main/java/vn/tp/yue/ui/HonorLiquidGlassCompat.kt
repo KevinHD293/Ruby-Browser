@@ -50,6 +50,20 @@ object HonorLiquidGlassCompat {
     /** Ruby: glass is wired only into sheets/dialogs — always on there. */
     fun isEnabled(ctx: android.content.Context): Boolean = true
 
+    // Ruby: frosted glass is a built-in look — enabled unless an installed .yth theme opts out.
+    private const val RUBY_GLASS_TOOLBAR_ALPHA = 210
+    private const val RUBY_GLASS_BLUR_RADIUS = 26
+    private fun glassOn(skin: YueThemeEngine.ThemeSkin?): Boolean =
+        skin == null || skin.honorLiquidGlass
+    private fun glassAccent(skin: YueThemeEngine.ThemeSkin?, isDark: Boolean): Int =
+        skin?.palette?.accent ?: if (isDark) 0xFF38BDF8.toInt() else 0xFF0EA5E9.toInt()
+    private fun glassUseBaseColors(skin: YueThemeEngine.ThemeSkin?): Boolean =
+        skin?.useBaseUiColors ?: true
+    private fun glassToolbarAlpha(skin: YueThemeEngine.ThemeSkin?): Int =
+        skin?.toolbarAlpha ?: RUBY_GLASS_TOOLBAR_ALPHA
+    private fun glassBlurRadius(skin: YueThemeEngine.ThemeSkin?): Int =
+        skin?.blurRadius?.takeIf { it > 0 } ?: RUBY_GLASS_BLUR_RADIUS
+
     private const val CLS_MATERIAL_MANAGER = "com.hihonor.android.graphics.material.HnMaterialManager"
     private const val CLS_LIQUID_GLASS_MATERIAL = "com.hihonor.android.graphics.material.HnLiquidGlassMaterial"
     private const val CLS_GLASS_PARAM_EX = "com.hihonor.android.graphics.material.atomiceffect.GlassParamEx"
@@ -157,7 +171,7 @@ object HonorLiquidGlassCompat {
     fun attachFrameMonitor(act: Activity) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         if (frameListeners.containsKey(act)) return
-        if (YueThemeEngine.activeSkin(act)?.honorLiquidGlass != true) return
+        if (!glassOn(YueThemeEngine.activeSkin(act))) return
         if (YuePrefsClient.getInt(act, YuePrefsClient.KEY_GLASS_QUALITY, QUALITY_AUTO) != QUALITY_AUTO) return
         if (resolveTier(act) == GlassTier.LITE) return
 
@@ -272,7 +286,7 @@ object HonorLiquidGlassCompat {
 
     /** Single source of truth: `useBaseUiColors` frosted themes strictly stay on `FROST`. */
     fun styleFor(skin: YueThemeEngine.ThemeSkin?): GlassStyle =
-        if (skin?.useBaseUiColors == true) GlassStyle.FROST else GlassStyle.LIQUID
+        if (skin?.useBaseUiColors != false) GlassStyle.FROST else GlassStyle.LIQUID
 
     data class CardBackdropInfo(
         val bitmap: android.graphics.Bitmap,
@@ -489,15 +503,16 @@ object HonorLiquidGlassCompat {
         style: GlassStyle = GlassStyle.FROST
     ): Boolean {
         val skin = YueThemeEngine.activeSkin(ctx)
-        if (skin?.honorLiquidGlass != true) return false
+        if (!glassOn(skin)) return false
+        val toolbarAlpha = glassToolbarAlpha(skin)
         applyToolbarGlass(
             ctx = ctx,
             target = target,
             baseColor = baseColor,
             isDark = isDark,
-            alpha = if (style == GlassStyle.FROST) skin.toolbarAlpha.coerceAtLeast(196) else skin.toolbarAlpha,
+            alpha = if (style == GlassStyle.FROST) toolbarAlpha.coerceAtLeast(196) else toolbarAlpha,
             cornerRadiusDp = cornerRadiusDp,
-            blurRadius = skin.blurRadius.takeIf { it > 0 } ?: 26,
+            blurRadius = glassBlurRadius(skin),
             style = style
         )
         return true
@@ -518,12 +533,12 @@ object HonorLiquidGlassCompat {
         backdropProvider: (() -> CardBackdropInfo?)? = null
     ): Boolean {
         val skin = YueThemeEngine.activeSkin(ctx)
-        if (skin?.honorLiquidGlass != true) return false
-        val accentColor = skin.palette.accent
-        val cardAlpha = if (skin.useBaseUiColors) {
+        if (!glassOn(skin)) return false
+        val accentColor = glassAccent(skin, isDark)
+        val cardAlpha = if (glassUseBaseColors(skin)) {
             if (isDark) 0.62f else 0.72f
         } else {
-            val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
+            val effAlpha = glassToolbarAlpha(skin).coerceIn(110, 255) / 255f
             (effAlpha * if (isDark) 0.86f else 0.92f).coerceIn(0.68f, 0.86f)
         }
         val mistOverlay = makeFrostMistDrawable(
@@ -607,23 +622,23 @@ object HonorLiquidGlassCompat {
         cornerRadiusDp: Float = 24f
     ): Boolean {
         val skin = YueThemeEngine.activeSkin(act)
-        if (skin?.honorLiquidGlass != true) return false
+        if (!glassOn(skin)) return false
         val tier = resolveTier(act)
         val rPx = YueTheme.dpF(act, cornerRadiusDp)
-        val isSuongVanFrost = skin.useBaseUiColors
-        val accentColor = skin.palette.accent
+        val isSuongVanFrost = glassUseBaseColors(skin)
+        val accentColor = glassAccent(skin, isDark)
         val effBlurDp = if (isSuongVanFrost) {
-            val raw = (skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 26).toFloat()
+            val raw = (skin?.blurRadius?.takeIf { it > 0 }?.coerceIn(6, 48) ?: 26).toFloat()
             if (tier == GlassTier.FULL) raw.coerceIn(10f, 26f) else raw.coerceIn(8f, 16f)
         } else {
             val maxBlur = if (tier == GlassTier.FULL) 8.5f else 5.5f
-            ((skin.blurRadius.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3.8f).coerceIn(3.5f, maxBlur)
+            ((skin?.blurRadius?.takeIf { it > 0 }?.coerceIn(6, 48) ?: 36) / 3.8f).coerceIn(3.5f, maxBlur)
         }
         val windowBlurOn = shouldUseWindowBlur(act)
         val tintAlpha = if (isSuongVanFrost) {
             if (isDark) 0.54f else 0.62f
         } else {
-            val effAlpha = skin.toolbarAlpha.coerceIn(110, 255) / 255f
+            val effAlpha = glassToolbarAlpha(skin).coerceIn(110, 255) / 255f
             (effAlpha * if (isDark) 0.50f else 0.44f).coerceIn(0.28f, 0.62f)
         }
         val clearOverlay = if (isSuongVanFrost) {

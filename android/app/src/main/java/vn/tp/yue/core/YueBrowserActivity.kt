@@ -3154,7 +3154,7 @@ open class YueBrowserActivity : Activity() {
 
     private fun rubyVoiceScript(): YuePrefsClient.UserscriptEntry? =
         YuePrefsClient.loadUserscripts(this).firstOrNull {
-            vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl)
+            vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltinEntry(it)
         }
 
     /** Ruby Voice FAB switch state — stored in the script's own GM store (`show_fab_button`). */
@@ -3235,9 +3235,9 @@ open class YueBrowserActivity : Activity() {
         val bgOn = YuePrefsClient.getBool(this, YuePrefsClient.KEY_BG_PLAY, true)
         val activeExtCount = if (isIncognito || tab.isNtp) 0 else
             YueUserscriptEngine.matchingScripts(this, tab.url)
-                .count { it.enabled && !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
+                .count { it.enabled && !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltinEntry(it) }
         val installedExtCount = YuePrefsClient.loadUserscripts(this)
-            .count { !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
+            .count { !vn.tp.yue.userscripts.YueBuiltinUserscripts.isBuiltinEntry(it) }
         YueSheets.showBottomMenu(
             this,
             palette,
@@ -3563,7 +3563,7 @@ open class YueBrowserActivity : Activity() {
 
     private fun computeEffectivePalette(): YueTheme.Palette {
         val active = if (::tabManager.isInitialized) tabManager.activeTab() else null
-        val isLiquidGlass = !isIncognito && vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
+        val isLiquidGlass = !isIncognito && vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass != false
         return if (!isIncognito && !isLiquidGlass && dynamicTabColorCache && active != null && !active.isNtp) {
             YueTheme.forTabColor(basePalette, active.themeColor)
         } else {
@@ -4529,7 +4529,7 @@ open class YueBrowserActivity : Activity() {
         val isFloatingZen = currentPreset == BrowserLayoutPreset.TICH_PHONG_ZEN
         val isGlass = !isIncognito &&
             (::tabManager.isInitialized && tabManager.activeTab()?.isNtp != false) &&
-            vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass == true
+            vn.tp.yue.ui.YueThemeEngine.activeSkin(this)?.honorLiquidGlass != false
         val hiddenByScroll = toolbarHost.isScrollHidden()
         val wantTop = if (isGlass || hiddenByScroll) 0 else topH
         val wantBot = if (isFloatingZen || isGlass || hiddenByScroll) 0 else botH.coerceAtLeast(0)

@@ -140,7 +140,7 @@ class YueUserscriptsPage(
         // Built-in scripts (e.g. Ruby Voice) are default Ruby features driven from the
         // toolbar menu, so they are not listed in the extensions manager.
         val allItems = YuePrefsClient.loadUserscripts(act)
-            .filter { !YueBuiltinUserscripts.isBuiltin(it.sourceUrl) }
+            .filter { !YueBuiltinUserscripts.isBuiltinEntry(it) }
         val q = query.trim()
         val items = if (q.isEmpty()) allItems else allItems.filter {
             it.name.contains(q, ignoreCase = true) ||
@@ -381,7 +381,7 @@ class YueUserscriptsPage(
                 marginEnd = YueTheme.dp(act, 6f)
             }
         )
-        if (!YueBuiltinUserscripts.isBuiltin(item.sourceUrl)) {
+        if (!YueBuiltinUserscripts.isBuiltinEntry(item)) {
             actions.addView(pill(act.getString(R.string.delete), palette.danger) {
                 YueDialogs.showConfirm(
                     ctx = act,

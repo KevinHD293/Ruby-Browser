@@ -210,7 +210,7 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
         val useGlassSource = sourceNode != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             canvas.isHardwareAccelerated &&
-            YueThemeEngine.activeSkin(context)?.honorLiquidGlass == true &&
+            YueThemeEngine.activeSkin(context)?.honorLiquidGlass != false &&
             HonorLiquidGlassCompat.shouldUseLiveBackdrop(context) &&
             width > 0 && height > 0 &&
             !hasVisibleWebView(this)
