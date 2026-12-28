@@ -21,6 +21,7 @@ object YueIcons {
     // Signature Tịch Phong Crescent Moon + Tapered Silk Wind + Guiding Star brand emblem (24x24)
     const val YUE_MOON = "M13.2 3.4A8.2 8.2 0 1 0 19.6 17.1A6.6 6.6 0 1 1 13.2 3.4Z"
     const val YUE_WIND = "M3.5 17.6C9.6 15.6 15.5 13.4 21.4 8.8C16.7 14.9 11.0 17.6 3.5 17.6Z"
+    const val AI_SPARK = "M11 3Q11.9 10.6 19.5 11.5Q11.9 12.4 11 20Q10.1 12.4 2.5 11.5Q10.1 10.6 11 3ZM18.4 3.5Q18.7 5.7 20.8 6Q18.7 6.3 18.4 8.5Q18.1 6.3 16 6Q18.1 5.7 18.4 3.5Z"
     const val YUE_STAR = "M16.4 5.0Q16.6 7.3 18.8 7.5Q16.6 7.7 16.4 10.0Q16.2 7.7 14.0 7.5Q16.2 7.3 16.4 5.0Z"
 
     // Navigation & Chrome (Lucide 24x24 precision paths)
