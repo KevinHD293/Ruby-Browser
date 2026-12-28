@@ -332,15 +332,16 @@ class YueToolbarHost(
             if (floating) {
                 val skin = YueThemeEngine.activeSkin(ctx)
                 if (skin?.honorLiquidGlass != false) {
-                    HonorLiquidGlassCompat.applyToolbarGlass(
+                    // Ruby Zen: solid frosted-mist bar (same drawable family as the sheets)
+                    // — no live-backdrop machinery, always reads as frosted glass.
+                    background = HonorLiquidGlassCompat.makeFrostMistDrawable(
                         ctx = ctx,
-                        target = this,
                         baseColor = palette.toolbarBg,
-                        isDark = palette.isDark,
-                        alpha = skin?.toolbarAlpha ?: 210,
+                        accentColor = YueTheme.accentColor(ctx, palette.isDark),
                         cornerRadiusDp = 26f,
-                        blurRadius = 6,
-                        style = HonorLiquidGlassCompat.styleFor(skin)
+                        isDark = palette.isDark,
+                        opacity = if (palette.isDark) 0.72f else 0.80f,
+                        withStroke = true
                     )
                 } else {
                     val pillFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 235 else 242)
@@ -423,9 +424,8 @@ class YueToolbarHost(
             gravity = Gravity.CENTER_VERTICAL
             if (skin?.honorLiquidGlass != false) {
                 if (compact) {
-                    // Ruby Zen: the URL field floats as an opaque elevated pill over the frosted bar.
-                    background = YueTheme.rounded(palette.surface, radius, ctx, palette.divider, 1f)
-                    elevation = YueTheme.dpF(ctx, 4f)
+                    // Ruby Zen: the URL field floats as an opaque pill over the frosted bar.
+                    background = YueTheme.rounded(palette.surface, radius, ctx, palette.divider, 1.2f)
                     clipToOutline = true
                 } else {
                     background = HonorLiquidGlassCompat.glassButtonDrawable(ctx, radius, palette.isDark)
