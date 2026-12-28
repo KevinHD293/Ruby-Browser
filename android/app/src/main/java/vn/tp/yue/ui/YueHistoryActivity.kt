@@ -62,6 +62,21 @@ class YueHistoryActivity : Activity() {
             listOf(
                 ImageView(this).apply {
                     scaleType = ImageView.ScaleType.CENTER
+                    setImageDrawable(YueIcons.stroke(this@YueHistoryActivity, YueIcons.EXPORT, palette.textSecondary, 19f))
+                    background = YueTheme.ripple(this@YueHistoryActivity, Color.TRANSPARENT, 22f, palette.isDark)
+                    contentDescription = getString(R.string.backup_export_history)
+                    layoutParams = LinearLayout.LayoutParams(YueTheme.dp(this@YueHistoryActivity, 44f), YueTheme.dp(this@YueHistoryActivity, 44f))
+                    setOnClickListener {
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TITLE, "yue_history.json")
+                        }
+                        runCatching { startActivityForResult(intent, REQ_EXPORT_HISTORY) }
+                    }
+                },
+                ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER
                     setImageDrawable(YueIcons.stroke(this@YueHistoryActivity, YueIcons.SHIELD, palette.textSecondary, 19f))
                     background = YueTheme.ripple(this@YueHistoryActivity, Color.TRANSPARENT, 22f, palette.isDark)
                     contentDescription = getString(R.string.settings_privacy)
@@ -119,7 +134,7 @@ class YueHistoryActivity : Activity() {
     }
 
     private fun reloadData() {
-        allHistory = if (isIncognito) emptyList() else YuePrefsClient.loadHistory(this, 300)
+        allHistory = if (isIncognito) emptyList() else YuePrefsClient.loadHistory(this, 500)
         renderList()
     }
 
@@ -321,8 +336,24 @@ class YueHistoryActivity : Activity() {
         )
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_EXPORT_HISTORY || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        Thread {
+            val ok = vn.tp.yue.data.YueBackupManager.exportBackupJson(applicationContext, uri)
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    val msg = if (ok) getString(R.string.backup_export_ok) else getString(R.string.export_failed)
+                    YueToast.show(this, msg, if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
+                }
+            }
+        }.start()
+    }
+
     companion object {
         const val EXTRA_INCOGNITO = "incognito"
         const val EXTRA_OPEN_URL = "open_url"
+        private const val REQ_EXPORT_HISTORY = 4701
     }
 }

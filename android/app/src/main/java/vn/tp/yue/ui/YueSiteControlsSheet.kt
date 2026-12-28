@@ -116,6 +116,62 @@ object YueSiteControlsSheet {
             listOf(ctx.getString(R.string.ext_app_ask), ctx.getString(R.string.ext_app_always), ctx.getString(R.string.ext_app_never))
         ) { YuePrefsClient.setSiteExternalAppPolicy(ctx, host, it) }
 
+        val fullSiteUrl = if (url.startsWith("http")) url else "https://$host/"
+        var curZoom = vn.tp.yue.data.YueSiteRules.textZoom(ctx, fullSiteUrl)
+        val zoomRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, YueTheme.dp(ctx, 8f), 0, YueTheme.dp(ctx, 8f))
+        }
+        val zoomLabel = YueTheme.text(ctx, ctx.getString(R.string.site_text_zoom, curZoom), 14f, palette.textPrimary, medium = true)
+        zoomRow.addView(zoomLabel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        fun zoomBtn(label: String, dir: Int): TextView = YueTheme.text(ctx, label, 13.5f, palette.accent, medium = true).apply {
+            gravity = Gravity.CENTER
+            background = YueTheme.ripple(ctx, palette.pillBg, 10f, palette.isDark)
+            setPadding(YueTheme.dp(ctx, 12f), YueTheme.dp(ctx, 6f), YueTheme.dp(ctx, 12f), YueTheme.dp(ctx, 6f))
+            setOnClickListener {
+                curZoom = if (dir == 0) 100 else vn.tp.yue.data.YueSiteRules.stepZoom(curZoom, dir)
+                vn.tp.yue.data.YueSiteRules.setTextZoom(ctx, fullSiteUrl, curZoom, incognito = false)
+                zoomLabel.text = ctx.getString(R.string.site_text_zoom, curZoom)
+                reloadNeeded = true
+            }
+        }
+        zoomRow.addView(zoomBtn("-", -1), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = YueTheme.dp(ctx, 4f) })
+        zoomRow.addView(zoomBtn("100%", 0), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = YueTheme.dp(ctx, 4f) })
+        zoomRow.addView(zoomBtn("+", 1))
+        contentCol.addView(zoomRow)
+
+        val globalDark = YuePrefsClient.getBool(ctx, YuePrefsClient.KEY_FORCE_DARK_WEB, true)
+        val curDarkOv = vn.tp.yue.data.YueSiteRules.darkOverride(ctx, fullSiteUrl)
+        val curDarkIdx = when (curDarkOv) { null -> 0; true -> 1; false -> 2 }
+        addCycleRow(
+            R.string.site_dark_override,
+            curDarkIdx,
+            listOf(ctx.getString(R.string.site_dark_follow), ctx.getString(R.string.allow), ctx.getString(R.string.deny))
+        ) { which ->
+            when (which) {
+                0 -> vn.tp.yue.data.YueSiteRules.setDark(ctx, fullSiteUrl, globalDark, globalDark, incognito = false)
+                1 -> vn.tp.yue.data.YueSiteRules.setDark(ctx, fullSiteUrl, true, globalDark, incognito = false)
+                2 -> vn.tp.yue.data.YueSiteRules.setDark(ctx, fullSiteUrl, false, globalDark, incognito = false)
+            }
+            reloadNeeded = true
+        }
+
+        addToggleRow(
+            R.string.site_always_translate,
+            vn.tp.yue.data.YueSiteRules.isAlwaysTranslate(ctx, fullSiteUrl)
+        ) { on ->
+            vn.tp.yue.data.YueSiteRules.setAlwaysTranslate(ctx, fullSiteUrl, on, incognito = false)
+        }
+
+        addToggleRow(
+            R.string.site_strip_xrw,
+            vn.tp.yue.data.YueSiteRules.isStripXRequestedWith(ctx, fullSiteUrl)
+        ) { on ->
+            vn.tp.yue.data.YueSiteRules.setStripXRequestedWith(ctx, fullSiteUrl, on, incognito = false)
+            reloadNeeded = true
+        }
+
         val scrollBody = YueTheme.createScrollView(ctx, contentCol)
         val maxBodyH = (ctx.resources.displayMetrics.heightPixels * 0.45f).toInt().coerceAtLeast(YueTheme.dp(ctx, 180f))
         root.addView(scrollBody, LinearLayout.LayoutParams(
@@ -183,11 +239,28 @@ object YueSiteControlsSheet {
     }
 
     private fun deleteCookieEverywhere(cm: CookieManager, url: String, host: String, name: String) {
+        val isHostPrefixed = name.startsWith("__Host-")
         cm.setCookie(url, "$name=; Max-Age=0; path=/")
         cm.setCookie(url, "$name=; Max-Age=0; path=/; Secure")
-        if (host.isNotEmpty()) {
-            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=$host")
-            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=.$host; Secure")
+        cm.setCookie(url, "$name=; Max-Age=0; path=/; HttpOnly")
+        cm.setCookie(url, "$name=; Max-Age=0; path=/; Secure; HttpOnly")
+        cm.setCookie(url, "$name=; Max-Age=0; path=/; Secure; SameSite=None")
+        if (isHostPrefixed || host.isEmpty()) return
+        val domains = linkedSetOf(host)
+        val reg = vn.tp.yue.nativecore.YueNative.nativeExtractRegistrableDomain(host)
+        if (reg.isNotEmpty()) domains.add(reg)
+        var cur = host
+        while (cur.count { it == '.' } >= 2) {
+            cur = cur.substringAfter('.')
+            if (cur.contains('.')) domains.add(cur)
+        }
+        for (d in domains) {
+            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=$d")
+            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=$d; Secure")
+            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=.$d")
+            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=.$d; Secure")
+            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=.$d; Secure; HttpOnly")
+            cm.setCookie(url, "$name=; Max-Age=0; path=/; Domain=.$d; Secure; SameSite=None")
         }
     }
 

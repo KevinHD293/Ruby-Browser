@@ -32,6 +32,8 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
     private var downX = 0f
     private var downY = 0f
     private var dragging = false
+    private var downAllowed = false
+    private var disallowByChild = false
     private var offsetPx = 0f
     private var refreshing = false
     private var spinAngle = 0f
@@ -58,6 +60,8 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
         setWillNotDraw(false)
     }
 
+    fun isRefreshing(): Boolean = refreshing
+
     fun applyPalette(palette: YueTheme.Palette) {
         discPaint.color = palette.surface
         discStrokePaint.color = palette.divider
@@ -71,9 +75,18 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
         if (!active) animateTo(0f)
     }
 
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        disallowByChild = disallowIntercept
+        if (disallowIntercept && dragging) {
+            cancelDrag()
+        }
+        super.requestDisallowInterceptTouchEvent(disallowIntercept)
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (refreshing || ev.pointerCount > 1) {
             if (dragging) cancelDrag()
+            downAllowed = false
             return false
         }
         when (ev.actionMasked) {
@@ -81,18 +94,33 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
                 downX = ev.x
                 downY = ev.y
                 dragging = false
+                disallowByChild = false
+                downAllowed = canStartRefresh()
                 onTouchDownProbe?.invoke(ev.x, ev.y)
             }
             MotionEvent.ACTION_MOVE -> {
+                if (!downAllowed || disallowByChild) return false
                 val dx = ev.x - downX
                 val dy = ev.y - downY
-                if (dy > touchSlop && dy > abs(dx) * 1.8f && canStartRefresh()) {
+                // Once the user scrolls down into content during this gesture, never hijack the
+                // reverse swipe back up into a page reload.
+                if (dy < -touchSlop) {
+                    downAllowed = false
+                    return false
+                }
+                if (dy > touchSlop && dy > abs(dx) * 1.8f) {
+                    if (!canStartRefresh()) {
+                        downAllowed = false
+                        return false
+                    }
                     dragging = true
                     downY = ev.y
                     return true
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                downAllowed = false
+                disallowByChild = false
                 if (dragging) cancelDrag()
             }
         }
@@ -102,17 +130,20 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (ev.pointerCount > 1) {
             cancelDrag()
+            downAllowed = false
             return false
         }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
+                downAllowed = canStartRefresh()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!canStartRefresh()) {
+                if (!downAllowed || !canStartRefresh()) {
                     cancelDrag()
+                    downAllowed = false
                     return false
                 }
                 val dy = (ev.y - downY).coerceAtLeast(0f)
@@ -126,6 +157,8 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                downAllowed = false
+                disallowByChild = false
                 if (dragging && offsetPx >= triggerPx) {
                     dragging = false
                     refreshing = true
@@ -137,6 +170,8 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                downAllowed = false
+                disallowByChild = false
                 cancelDrag()
                 return true
             }
@@ -176,10 +211,11 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             canvas.isHardwareAccelerated &&
             YueThemeEngine.activeSkin(context)?.honorLiquidGlass == true &&
+            HonorLiquidGlassCompat.shouldUseLiveBackdrop(context) &&
             width > 0 && height > 0 &&
             !hasVisibleWebView(this)
-        if (useGlassSource && sourceNode != null) {
-            sourceNode.setPosition(0, 0, width, height)
+        if (useGlassSource) {
+            sourceNode!!.setPosition(0, 0, width, height)
             val rec = sourceNode.beginRecording(width, height)
             try {
                 super.dispatchDraw(rec)

@@ -98,7 +98,7 @@ class YueOmniboxOverlay(
                     (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
                 ) {
                     val q = text?.toString()?.trim() ?: ""
-                    hide()
+                    hide(submitted = true)
                     if (q.isNotEmpty()) callbacks.onSubmit(q)
                     true
                 } else false
@@ -227,7 +227,7 @@ class YueOmniboxOverlay(
 
     private var hiding = false
 
-    fun hide() {
+    fun hide(submitted: Boolean = false) {
         suggestJob?.cancel()
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.hideSoftInputFromWindow(inputEt.windowToken, 0)
@@ -242,7 +242,7 @@ class YueOmniboxOverlay(
         } else if (!hiding) {
             visibility = View.GONE
         }
-        callbacks.onDismiss()
+        if (!submitted) callbacks.onDismiss()
     }
 
     private fun updateActionIcon(hasText: Boolean) {
@@ -357,7 +357,7 @@ class YueOmniboxOverlay(
                 }
                 addView(col, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 setOnClickListener {
-                    hide()
+                    hide(submitted = true)
                     callbacks.onSubmit(target)
                 }
             }

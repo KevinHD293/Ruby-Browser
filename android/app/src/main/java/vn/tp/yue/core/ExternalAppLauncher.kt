@@ -26,6 +26,27 @@ object ExternalAppLauncher {
     const val POLICY_ASK = 0
     const val POLICY_ALWAYS = 1
     const val POLICY_NEVER = 2
+    const val NHAC_QUAN_PKG = "vn.io.nhacquan"
+
+    fun isYoutubeUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = YueNative.nativeExtractHost(url).lowercase()
+        return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+    }
+
+    fun isNhacQuanInstalled(ctx: Context): Boolean = runCatching {
+        ctx.packageManager.getPackageInfo(NHAC_QUAN_PKG, 0)
+        true
+    }.getOrDefault(false)
+
+    fun openInNhacQuan(act: Activity, url: String): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .setPackage(NHAC_QUAN_PKG)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        act.startActivity(intent)
+        true
+    }.getOrDefault(false)
 
     private val BLOCKED_SCHEMES = setOf("file", "content", "android-app", "javascript", "data", "blob", "yue")
     @Volatile
@@ -115,10 +136,15 @@ object ExternalAppLauncher {
         // 3. Direct package fallback for OEMs without verified App Links
         val lower = url.lowercase()
         val fallbackPkgs = when {
+            lower.contains("music.youtube.com/") -> listOf(
+                "vn.io.nhacquan",
+                "com.google.android.apps.youtube.music"
+            )
             lower.contains("youtube.com/") || lower.contains("youtu.be/") -> listOf(
                 "com.google.android.youtube",
                 "app.revanced.android.youtube",
-                "app.morphe.android.youtube"
+                "app.morphe.android.youtube",
+                "vn.io.nhacquan"
             )
             lower.contains("nhacquan.io.vn") -> listOf(
                 "vn.io.nhacquan",

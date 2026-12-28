@@ -297,17 +297,21 @@ class YueCinemaActivity : Activity() {
             videoView.pause()
             playPauseBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.PLAY, Color.WHITE, 21f))
             updatePipParams(false)
+            stopProgressTick()
         } else {
             videoView.start()
             playPauseBtn.setImageDrawable(YueIcons.stroke(this, YueIcons.PAUSE, Color.WHITE, 21f))
             updatePipParams(true)
+            scheduleProgressTick()
         }
     }
 
     private fun seekBy(deltaMs: Int) {
-        val target = (videoView.currentPosition + deltaMs).coerceIn(0, videoView.duration.coerceAtLeast(0))
+        val dur = videoView.duration
+        val raw = (videoView.currentPosition + deltaMs).coerceAtLeast(0)
+        val target = if (dur > 0) raw.coerceAtMost(dur) else raw
         videoView.seekTo(target)
-        seekBar.progress = target
+        if (dur > 0) seekBar.progress = target
     }
 
     private fun enterCinemaPip() {
@@ -329,6 +333,7 @@ class YueCinemaActivity : Activity() {
         topBar.visibility = vis
         bottomBar.visibility = vis
         hudTv.visibility = View.GONE
+        if (isInPictureInPictureMode) stopProgressTick() else if (videoView.isPlaying) scheduleProgressTick()
     }
 
     override fun onUserLeaveHint() {
@@ -362,30 +367,38 @@ class YueCinemaActivity : Activity() {
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.x - downX
                 val dy = ev.y - downY
-                val slop = YueTheme.dp(this, 18f)
+                val slop = YueTheme.dpF(this, 16f)
                 if (gestureMode == 0 && (abs(dx) > slop || abs(dy) > slop)) {
                     gestureMode = when {
-                        abs(dx) > abs(dy) -> 3
-                        downX < window.decorView.width * 0.5f -> 1
-                        else -> 2
+                        abs(dx) > abs(dy) * 1.5f -> 3
+                        abs(dy) > abs(dx) * 1.5f && downX < window.decorView.width * 0.5f -> 1
+                        abs(dy) > abs(dx) * 1.5f -> 2
+                        else -> 0
+                    }
+                    if (gestureMode != 0) {
+                        // Re-anchor past slop so brightness/volume/seek never jump on the first frame.
+                        downX = ev.x
+                        downY = ev.y
                     }
                 }
+                val effDx = ev.x - downX
+                val effDy = ev.y - downY
                 when (gestureMode) {
                     1 -> {
-                        val delta = (-dy / (window.decorView.height * 0.6f))
+                        val delta = (-effDy / (window.decorView.height * 0.6f))
                         val nb = (startBright + delta).coerceIn(0.05f, 1.0f)
                         window.attributes = window.attributes.apply { screenBrightness = nb }
                         showHud("${(nb * 100).toInt()}%")
                     }
                     2 -> {
                         val maxV = cinemaAudioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                        val delta = (-dy / (window.decorView.height * 0.6f)) * maxV
+                        val delta = (-effDy / (window.decorView.height * 0.6f)) * maxV
                         val nv = (startVol + delta.toInt()).coerceIn(0, maxV)
                         cinemaAudioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, nv, 0)
                         showHud("${getString(R.string.hud_volume)} ${(nv * 100) / maxV}%")
                     }
                     3 -> {
-                        val deltaMs = ((dx / window.decorView.width) * 90_000f).toInt()
+                        val deltaMs = ((effDx / window.decorView.width.coerceAtLeast(1)) * 90_000f).toInt()
                         val dur = videoView.duration.coerceAtLeast(1)
                         val target = (startSeekMs + deltaMs).coerceIn(0, dur)
                         pendingSwipeSeekMs = target
@@ -421,20 +434,34 @@ class YueCinemaActivity : Activity() {
         hudTv.visibility = View.VISIBLE
     }
 
-    private fun scheduleProgressTick() {
-        videoView.postDelayed(object : Runnable {
-            override fun run() {
-                if (isFinishing || isDestroyed) return
-                if (controlsVisible && !isInPictureInPictureMode && videoView.isPlaying && !userDraggingSeekBar && pendingSwipeSeekMs < 0) {
-                    val pos = videoView.currentPosition
-                    val dur = videoView.duration.coerceAtLeast(1)
-                    seekBar.max = dur
-                    seekBar.progress = pos
-                    timeTv.text = "${formatMs(pos)} / ${formatMs(dur)}"
-                }
-                videoView.postDelayed(this, 1000L)
+    private var progressTickActive = false
+    private val progressTickRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed || isInPictureInPictureMode || !videoView.isPlaying) {
+                progressTickActive = false
+                return
             }
-        }, 1000L)
+            if (controlsVisible && !userDraggingSeekBar && pendingSwipeSeekMs < 0) {
+                val pos = videoView.currentPosition
+                val dur = videoView.duration.coerceAtLeast(1)
+                seekBar.max = dur
+                seekBar.progress = pos
+                timeTv.text = "${formatMs(pos)} / ${formatMs(dur)}"
+            }
+            videoView.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun stopProgressTick() {
+        progressTickActive = false
+        videoView.removeCallbacks(progressTickRunnable)
+    }
+
+    private fun scheduleProgressTick() {
+        if (progressTickActive || isFinishing || isDestroyed || isInPictureInPictureMode) return
+        progressTickActive = true
+        videoView.removeCallbacks(progressTickRunnable)
+        videoView.postDelayed(progressTickRunnable, 1000L)
     }
 
     private fun formatMs(ms: Int): String {

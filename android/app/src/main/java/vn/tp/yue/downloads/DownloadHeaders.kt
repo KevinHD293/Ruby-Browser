@@ -19,9 +19,12 @@ object DownloadHeaders {
         val userAgent: String
     )
 
-    private val SENSITIVE_HOSTS = listOf(
+    private val ONE_SHOT_PROXY_HOSTS = listOf(
         "dlpanda", "snaptik", "ssstik", "tikmate", "savefrom", "y2mate", "cobalt",
-        "yt1s", "snapinsta", "fastdl", "tiktokio", "musicaldown", "savetik",
+        "yt1s", "snapinsta", "fastdl", "tiktokio", "musicaldown", "savetik"
+    )
+
+    private val SENSITIVE_CDN_HOSTS = listOf(
         "xhscdn", "xhslink", "douyinvod", "tiktokcdn", "tiktokv", "fbcdn", "cdninstagram"
     )
 
@@ -38,11 +41,18 @@ object DownloadHeaders {
         "zip", "rar", "7z", "tar", "gz", "bz2", "apk", "xapk", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx"
     )
 
+    /** True only for one-shot third-party download intermediaries whose tokens may burn on multi-range probes. */
+    fun isOneShotProxyUrl(url: String): Boolean {
+        val host = hostOf(url)
+        return ONE_SHOT_PROXY_HOSTS.any { host.contains(it) }
+    }
+
     /** True when pre-probing with HEAD could consume a one-time token or trigger anti-bot 403s. */
     fun isSensitiveOrSignedUrl(url: String): Boolean {
         val lower = url.lowercase(Locale.ROOT)
         val host = hostOf(url)
-        if (SENSITIVE_HOSTS.any { host.contains(it) }) return true
+        if (ONE_SHOT_PROXY_HOSTS.any { host.contains(it) }) return true
+        if (SENSITIVE_CDN_HOSTS.any { host.contains(it) }) return true
         val qIdx = lower.indexOf('?')
         if (qIdx >= 0) {
             val query = lower.substring(qIdx + 1)
@@ -50,6 +60,16 @@ object DownloadHeaders {
         }
         val path = pathOf(url).lowercase(Locale.ROOT)
         return path.contains("/download") && qIdx >= 0
+    }
+
+    /** Extracts total byte length from an HTTP `Content-Range` header (e.g. `bytes 0-1023/4096` -> `4096`). */
+    fun parseContentRangeTotal(header: String?): Long {
+        if (header.isNullOrBlank()) return -1L
+        val slash = header.lastIndexOf('/')
+        if (slash < 0 || slash + 1 >= header.length) return -1L
+        val total = header.substring(slash + 1).trim()
+        if (total == "*") return -1L
+        return total.toLongOrNull()?.takeIf { it > 0L } ?: -1L
     }
 
     fun originOf(url: String): String {
@@ -81,6 +101,12 @@ object DownloadHeaders {
             h.contains("cdninstagram.com") -> "https://www.instagram.com/"
             h.contains("bilivideo") || h.contains("hdslb.com") -> "https://www.bilibili.com/"
             h.contains("twimg.com") -> "https://x.com/"
+            h.contains("redd.it") || h.contains("redditmedia.com") -> "https://www.reddit.com/"
+            h.contains("vimeocdn.com") -> "https://vimeo.com/"
+            h.contains("dmcdn.net") -> "https://www.dailymotion.com/"
+            h.contains("sinaimg.cn") || h.contains("weibocdn.com") -> "https://weibo.com/"
+            h.contains("sndcdn.com") -> "https://soundcloud.com/"
+            h.contains("bcbits.com") -> "https://bandcamp.com/"
             else -> ""
         }
     }

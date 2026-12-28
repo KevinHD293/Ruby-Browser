@@ -67,6 +67,7 @@ class YueFullscreenEqDrawer(
         addView(bodyCol, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
+    private var palette: YueTheme.Palette = YueTheme.resolve(context, false)
     private var currentState: JSONObject? = null
     private var suppressPatch = false
 
@@ -74,6 +75,18 @@ class YueFullscreenEqDrawer(
         visibility = GONE
         addView(scrim, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(panel, LayoutParams(drawerWidthPx(), LayoutParams.MATCH_PARENT, Gravity.END))
+        applyPalette(palette)
+    }
+
+    fun applyPalette(newPalette: YueTheme.Palette) {
+        palette = newPalette
+        val rad = YueTheme.dpF(context, 22f)
+        val rim = YueTheme.withAlpha(YuePlayerPalette.accentOnDark(palette.accent), 72)
+        panel.background = GradientDrawable().apply {
+            setColor(YuePlayerPalette.obsidianGlass(palette, 238))
+            cornerRadii = floatArrayOf(rad, rad, 0f, 0f, 0f, 0f, rad, rad)
+            setStroke(YueTheme.dp(context, 1f), rim)
+        }
     }
 
     private fun drawerWidthPx(): Int {
@@ -149,7 +162,7 @@ class YueFullscreenEqDrawer(
             setPadding(YueTheme.dp(context, 14f), YueTheme.dp(context, 12f), YueTheme.dp(context, 10f), YueTheme.dp(context, 10f))
         }
         val icon = ImageView(context).apply {
-            setImageDrawable(YueIcons.stroke(context, YueIcons.SLIDERS, Color.parseColor("#64B5F6"), 19f))
+            setImageDrawable(YueIcons.stroke(context, YueIcons.SLIDERS, YuePlayerPalette.accentOnDark(palette.accent), 19f))
         }
         val title = YueTheme.text(context, "Yue EQ", 16f, Color.WHITE, medium = true)
         row.addView(icon, LinearLayout.LayoutParams(YueTheme.dp(context, 22f), YueTheme.dp(context, 22f)).apply {
@@ -160,6 +173,7 @@ class YueFullscreenEqDrawer(
         if (status == EqStatus.READY && state != null) {
             val masterSwitch = Switch(context).apply {
                 isChecked = state.optBoolean("enabled", true)
+                YueTheme.tintSwitch(this, palette.copy(accent = YuePlayerPalette.accentOnDark(palette.accent)))
                 setOnCheckedChangeListener { _, checked ->
                     if (!suppressPatch) sendPatch("enabled" to checked)
                 }
@@ -183,8 +197,9 @@ class YueFullscreenEqDrawer(
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(YueTheme.dp(context, 8f), YueTheme.dp(context, 24f), YueTheme.dp(context, 8f), YueTheme.dp(context, 12f))
         }
+        val accentDark = YuePlayerPalette.accentOnDark(palette.accent)
         val hero = ImageView(context).apply {
-            setImageDrawable(YueIcons.stroke(context, YueIcons.HEADPHONES, Color.parseColor("#64B5F6"), 36f))
+            setImageDrawable(YueIcons.stroke(context, YueIcons.HEADPHONES, accentDark, 36f))
         }
         val title = YueTheme.text(
             context,
@@ -199,10 +214,10 @@ class YueFullscreenEqDrawer(
         val cta = YueTheme.text(
             context,
             context.getString(if (isMissing) R.string.fs_eq_open_store else R.string.fs_eq_open_manager),
-            13.5f, Color.WHITE, medium = true
+            13.5f, YuePlayerPalette.inkOnAccent(accentDark), medium = true
         ).apply {
             gravity = Gravity.CENTER
-            background = YueTheme.rounded(Color.parseColor("#2962FF"), 18f, context)
+            background = YueTheme.rounded(accentDark, 18f, context)
             setPadding(YueTheme.dp(context, 18f), YueTheme.dp(context, 10f), YueTheme.dp(context, 18f), YueTheme.dp(context, 10f))
             setOnClickListener {
                 dismiss()
@@ -273,6 +288,7 @@ class YueFullscreenEqDrawer(
             val bar = SeekBar(context).apply {
                 max = 300 // -15.0 .. +15.0 in 0.1 dB steps
                 progress = dbToProgress(activeBands[i])
+                YueTheme.tintSeekBar(this, palette.copy(accent = YuePlayerPalette.accentOnDark(palette.accent)))
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                         val db = (p - 150) / 10.0
@@ -401,7 +417,7 @@ class YueFullscreenEqDrawer(
     }
 
     private fun addSectionTitle(text: String) {
-        val tv = YueTheme.text(context, text, 12f, Color.parseColor("#80D8FF"), medium = true)
+        val tv = YueTheme.text(context, text, 12f, YuePlayerPalette.accentOnDark(palette.accent), medium = true)
         bodyCol.addView(tv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             topMargin = YueTheme.dp(context, 12f)
             bottomMargin = YueTheme.dp(context, 6f)
@@ -417,6 +433,7 @@ class YueFullscreenEqDrawer(
         val tv = YueTheme.text(context, label, 13f, Color.WHITE)
         val sw = Switch(context).apply {
             isChecked = checked
+            YueTheme.tintSwitch(this, palette.copy(accent = YuePlayerPalette.accentOnDark(palette.accent)))
             setOnCheckedChangeListener { _, isChecked ->
                 if (!suppressPatch) onChange(isChecked)
             }
@@ -439,6 +456,7 @@ class YueFullscreenEqDrawer(
         val bar = SeekBar(context).apply {
             max = (maxVal - minVal).coerceAtLeast(1)
             progress = (initial - minVal).coerceIn(0, max)
+            YueTheme.tintSeekBar(this, palette)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     val v = minVal + p
@@ -461,11 +479,13 @@ class YueFullscreenEqDrawer(
         }
 
     private fun styleChip(tv: TextView, active: Boolean) {
+        val accentDark = YuePlayerPalette.accentOnDark(palette.accent)
         tv.background = YueTheme.rounded(
-            if (active) Color.parseColor("#2962FF") else Color.parseColor("#26FFFFFF"),
-            16f, context
+            if (active) accentDark else Color.parseColor("#1DFFFFFF"),
+            16f, context,
+            if (active) accentDark else Color.parseColor("#18FFFFFF"), 0.8f
         )
-        tv.setTextColor(if (active) Color.WHITE else Color.parseColor("#D9FFFFFF"))
+        tv.setTextColor(if (active) YuePlayerPalette.inkOnAccent(accentDark) else Color.parseColor("#ECFFFFFF"))
     }
 
     private fun chipParams() = LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {

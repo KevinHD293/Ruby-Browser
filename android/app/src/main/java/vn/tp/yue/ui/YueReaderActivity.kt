@@ -39,6 +39,10 @@ class YueReaderActivity : Activity() {
     private var parsedSite = ""
     private val parsedBlocks = ArrayList<Triple<String, String, String>>()
     private var pageUrl = ""
+    private var isListening = false
+    private val imgExecutor = java.util.concurrent.Executors.newFixedThreadPool(3) { r ->
+        Thread(r, "YueReaderImg").apply { isDaemon = true }
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(YueLocaleHelper.wrap(newBase))
@@ -197,6 +201,15 @@ class YueReaderActivity : Activity() {
             setPadding(YueTheme.dp(this@YueReaderActivity, 12f), YueTheme.dp(this@YueReaderActivity, 7f), YueTheme.dp(this@YueReaderActivity, 12f), YueTheme.dp(this@YueReaderActivity, 7f))
             setOnClickListener { showAppearanceSheet() }
         }
+        val listenBtn = YueTheme.text(this, getString(if (isListening) R.string.reader_stop_listen else R.string.reader_listen), 12.5f, c.text, medium = true).apply {
+            gravity = Gravity.CENTER
+            background = YueTheme.ripple(this@YueReaderActivity, c.bg, 14f, c.dark)
+            setPadding(YueTheme.dp(this@YueReaderActivity, 10f), YueTheme.dp(this@YueReaderActivity, 7f), YueTheme.dp(this@YueReaderActivity, 10f), YueTheme.dp(this@YueReaderActivity, 7f))
+            setOnClickListener { toggleReadAloud() }
+        }
+        topBar.addView(listenBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = YueTheme.dp(this@YueReaderActivity, 4f)
+        })
         topBar.addView(aaBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             marginEnd = YueTheme.dp(this@YueReaderActivity, 4f)
         })
@@ -257,16 +270,45 @@ class YueReaderActivity : Activity() {
                 setPadding(0, YueTheme.dp(this@YueReaderActivity, 10f), 0, 0)
             })
         } else {
+            var loadedImgs = 0
             for ((kind, content, alt) in parsedBlocks) {
                 when (kind) {
                     "img" -> {
+                        if (loadedImgs < 30 && (content.startsWith("https://") || content.startsWith("http://"))) {
+                            loadedImgs++
+                            val iv = ImageView(this).apply {
+                                scaleType = ImageView.ScaleType.FIT_CENTER
+                                adjustViewBounds = true
+                                background = YueTheme.rounded(c.surface, 10f, this@YueReaderActivity)
+                                clipToOutline = true
+                                contentDescription = alt
+                                visibility = View.GONE
+                            }
+                            articleCol.addView(iv, LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply {
+                                topMargin = YueTheme.dp(this@YueReaderActivity, 6f)
+                                bottomMargin = YueTheme.dp(this@YueReaderActivity, 6f)
+                            })
+                            val imgUrl = content
+                            imgExecutor.execute {
+                                val bmp = loadReaderBitmap(imgUrl)
+                                if (bmp != null && !isFinishing && !isDestroyed) {
+                                    runOnUiThread {
+                                        iv.setImageBitmap(bmp)
+                                        iv.visibility = View.VISIBLE
+                                    }
+                                }
+                            }
+                        }
                         if (alt.isNotBlank()) {
                             articleCol.addView(TextView(this).apply {
-                                text = "[ " + alt.take(90) + " ]"
-                                textSize = 12.5f
+                                text = alt.take(120)
+                                textSize = 12f
                                 typeface = tf
                                 setTextColor(c.sub)
-                                setPadding(0, YueTheme.dp(this@YueReaderActivity, 6f), 0, YueTheme.dp(this@YueReaderActivity, 10f))
+                                setPadding(0, YueTheme.dp(this@YueReaderActivity, 2f), 0, YueTheme.dp(this@YueReaderActivity, 10f))
                             })
                         }
                     }
@@ -475,6 +517,77 @@ class YueReaderActivity : Activity() {
             asBottomSheet = true,
             body = col
         )
+    }
+
+    private fun loadReaderBitmap(urlStr: String): android.graphics.Bitmap? {
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            conn = (vn.tp.yue.core.YueNetBypass.open(java.net.URL(urlStr)) as java.net.HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val bytes = conn.inputStream.use { inp ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                while (out.size() < 4 * 1024 * 1024) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while ((bounds.outWidth / sample) > 1080) sample *= 2
+            android.graphics.BitmapFactory.decodeByteArray(
+                bytes, 0, bytes.size,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun toggleReadAloud() {
+        if (isListening) {
+            vn.tp.yue.userscripts.YueTtsController.stop(9999)
+            isListening = false
+            render()
+            return
+        }
+        val text = buildString {
+            if (parsedTitle.isNotBlank()) append(parsedTitle).append(". ")
+            for ((t, body, _) in parsedBlocks) {
+                if (t != "img" && body.isNotBlank()) append(body).append(". ")
+                if (length > 1800) break
+            }
+        }.trim()
+        if (text.isEmpty()) return
+        isListening = true
+        render()
+        vn.tp.yue.userscripts.YueTtsController.speak(
+            ctx = this,
+            tabId = 9999,
+            wv = null,
+            text = text,
+            rate = 1.0f,
+            pitch = 1.0f,
+            lang = "vi-VN",
+            voiceName = "",
+            utteranceId = "reader_${System.currentTimeMillis()}"
+        )
+    }
+
+    override fun onDestroy() {
+        if (isListening) vn.tp.yue.userscripts.YueTtsController.stop(9999)
+        imgExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     companion object {

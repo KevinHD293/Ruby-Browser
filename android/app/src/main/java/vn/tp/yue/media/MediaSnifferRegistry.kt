@@ -160,6 +160,14 @@ class MediaSnifferRegistry {
         val map = byTab.computeIfAbsent(tabId) { LinkedHashMap() }
         synchronized(map) {
             if (map.containsKey(url)) return false
+            // Deduplicate identical audio streams across repeated extractor runs (e.g. YouTube rotating URL params).
+            val dupKey = map.values.firstOrNull {
+                it.category == 2 && it.badge == badge &&
+                    it.bitrateKbps == bitrateKbps &&
+                    kotlin.math.abs(it.durationSec - durationSec) < 2.0 &&
+                    it.pageUrl == pageUrl
+            }
+            if (dupKey != null) return false
             val base = vn.tp.yue.downloads.DownloadCoordinator.sanitizeFileName(
                 title.ifBlank { "audio_${badge.lowercase()}" }.take(90)
             )

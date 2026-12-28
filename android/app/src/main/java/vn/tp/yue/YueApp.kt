@@ -25,10 +25,17 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
         super.onCreate()
         YueNative.ensureLoaded()
         isIncognitoProcess = detectIncognitoProcess()
+        if (!isIncognitoProcess) {
+            vn.tp.yue.core.YueCrashLog.install(this)
+            // Apply any staged WebView Cookie DB restore strictly BEFORE any WebView initializes.
+            vn.tp.yue.data.YueCookieBackup.applyStagedIfPresent(this)
+        }
         ShieldsManager.initAsync(this)
         vn.tp.yue.media.SniffRules.init(this, allowNetwork = !isIncognitoProcess)
         if (!isIncognitoProcess) {
             vn.tp.yue.userscripts.YueBuiltinUserscripts.ensureSeeded(this)
+            vn.tp.yue.downloads.YueDownloadService.clearInterrupted(this)
+            vn.tp.yue.ota.YueUpdateJob.schedule(this)
             onForegroundEntered = { ctx ->
                 YueDnsVpnService.ensureStartedIfForeground(ctx)
                 // Downloads that waited for the network go on as soon as Yue is back in front.
@@ -38,6 +45,11 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
             onBackgroundSettled = { ctx ->
                 YueDnsVpnService.stopCleanly(ctx)
                 vn.tp.yue.media.YueAudioDsp.onForegroundChanged(ctx, false)
+                vn.tp.yue.data.YueCacheJanitor.runIfDue(
+                    ctx,
+                    webView = null,
+                    mediaBusy = vn.tp.yue.media.MediaPlaybackService.isSessionActiveInProcess()
+                )
             }
         }
         registerActivityLifecycleCallbacks(this)
@@ -90,6 +102,16 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
     override fun onActivitySaveInstanceState(a: Activity, outState: Bundle) {}
     override fun onActivityDestroyed(a: Activity) {}
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_BACKGROUND) {
+            runCatching { vn.tp.yue.data.YueFavicons.clearAll(applicationContext) }
+        }
+        if (level >= TRIM_MEMORY_BACKGROUND && !isIncognitoProcess) {
+            runCatching { vn.tp.yue.ui.YueThemeEngine.invalidateCache() }
+        }
+    }
+
     companion object {
         @Volatile
         var isIncognitoProcess: Boolean = false
@@ -111,6 +133,9 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
         var onBackgroundSettled: ((Context) -> Unit)? = null
 
         private val mainHandler = Handler(Looper.getMainLooper())
+        private val bgExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "YueAppBg").apply { isDaemon = true }
+        }
         @Volatile
         private var pendingStopRunnable: Runnable? = null
 

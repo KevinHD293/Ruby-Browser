@@ -24,6 +24,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android Auto / Automotive projection -->
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <queries>
         <intent>
@@ -162,6 +163,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="yue" android:host="ai" />
+                <data android:scheme="yue" android:host="lunar" />
+                <data android:scheme="yue" android:host="open" />
+                <data android:scheme="yue" android:host="dl" />
+            </intent-filter>
         </activity>
 
         <!-- Android Auto / Automotive head-unit entry: single-tab car browser (parked + passenger mode) -->
@@ -222,6 +232,7 @@
             android:name=".core.YueIncognitoActivity"
             android:process=":incognito"
             android:exported="false"
+            android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity="com.ruby.browser.incognito"
             android:alwaysRetainTaskState="true"
@@ -361,5 +372,10 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".ota.YueUpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

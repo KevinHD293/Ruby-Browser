@@ -45,9 +45,14 @@ class MediaPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var noisyRegistered = false
     private val handler = Handler(Looper.getMainLooper())
     private var idleStopRunnable: Runnable? = null
+    private var wakeRenewRunnable: Runnable? = null
+    private var leasedBefore = false
+    private var lastPlayingAtElapsed = 0L
+    private var currentPlaybackRate = 1.0f
 
     private val artworkExecutor = Executors.newSingleThreadExecutor()
 
@@ -125,6 +130,11 @@ class MediaPlaybackService : Service() {
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Yue:BgMediaPlayback").apply {
             setReferenceCounted(false)
         }
+        val wm = applicationContext.getSystemService(WIFI_SERVICE) as? android.net.wifi.WifiManager
+        @Suppress("DEPRECATION")
+        wifiLock = wm?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Yue:BgMediaWifi")?.apply {
+            setReferenceCounted(false)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -164,20 +174,24 @@ class MediaPlaybackService : Service() {
                 isPlaying = incomingPlaying
                 durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L)
                 positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L)
+                currentPlaybackRate = intent.getFloatExtra(EXTRA_PLAYBACK_RATE, 1.0f).coerceIn(0.25f, 4.0f)
 
                 if (isPlaying) {
+                    lastPlayingAtElapsed = SystemClock.elapsedRealtime()
                     cancelIdleStop()
                     registerNoisyReceiver()
                     acquireWakeLock()
+                    scheduleWakeRenew()
                 } else {
                     unregisterNoisyReceiver()
-                    releaseWakeLock()
+                    val inGrace = YueMediaKeepAlive.inPauseGrace(lastPlayingAtElapsed, SystemClock.elapsedRealtime())
+                    if (!inGrace) releaseWakeLock()
                     scheduleIdleStop()
                 }
                 mediaSession?.isActive = true
                 updateMediaSessionState()
                 val notif = buildNotification()
-                if (isPlaying) {
+                if (isPlaying || YueMediaKeepAlive.inPauseGrace(lastPlayingAtElapsed, SystemClock.elapsedRealtime())) {
                     promoteForeground(notif)
                 } else {
                     stopForegroundCompat(removeNotification = false)
@@ -250,7 +264,7 @@ class MediaPlaybackService : Service() {
             .setState(
                 if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                 positionMs.coerceAtLeast(0L),
-                if (isPlaying) 1.0f else 0.0f,
+                if (isPlaying) currentPlaybackRate else 0.0f,
                 SystemClock.elapsedRealtime()
             )
             .build()
@@ -449,16 +463,39 @@ class MediaPlaybackService : Service() {
 
     private fun acquireWakeLock() {
         try {
-            if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(4 * 60 * 60 * 1000L) // Max 4h safety cap
+            val am = getSystemService(AUDIO_SERVICE) as? AudioManager
+            val soundActive = am?.isMusicActive == true
+            if (YueMediaKeepAlive.shouldTakeLock(wakeLock?.isHeld == true, leasedBefore, soundActive)) {
+                wakeLock?.acquire(YueMediaKeepAlive.WAKE_LEASE_MS)
+                leasedBefore = true
             }
+            if (wifiLock?.isHeld == false) wifiLock?.acquire()
         } catch (_: RuntimeException) {}
     }
 
     private fun releaseWakeLock() {
+        wakeRenewRunnable?.let { handler.removeCallbacks(it) }
+        wakeRenewRunnable = null
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         } catch (_: RuntimeException) {}
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: RuntimeException) {}
+    }
+
+    private fun scheduleWakeRenew() {
+        wakeRenewRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable {
+            if (!isPlaying) return@Runnable
+            val am = getSystemService(AUDIO_SERVICE) as? AudioManager
+            if (am?.isMusicActive == true) {
+                runCatching { wakeLock?.acquire(YueMediaKeepAlive.WAKE_LEASE_MS) }
+            }
+            scheduleWakeRenew()
+        }
+        wakeRenewRunnable = r
+        handler.postDelayed(r, YueMediaKeepAlive.WAKE_RENEW_MS)
     }
 
     private fun cancelIdleStop() {
@@ -470,12 +507,13 @@ class MediaPlaybackService : Service() {
         cancelIdleStop()
         val r = Runnable {
             if (!isPlaying) {
+                releaseWakeLock()
                 stopForegroundCompat()
                 stopSelf()
             }
         }
         idleStopRunnable = r
-        handler.postDelayed(r, 180_000L) // 3 min idle grace while paused
+        handler.postDelayed(r, YueMediaKeepAlive.PAUSE_GRACE_MS)
     }
 
     override fun onDestroy() {
@@ -515,6 +553,7 @@ class MediaPlaybackService : Service() {
         const val EXTRA_PLAYING = "playing"
         const val EXTRA_DURATION_MS = "duration_ms"
         const val EXTRA_POSITION_MS = "position_ms"
+        const val EXTRA_PLAYBACK_RATE = "playback_rate"
         const val EXTRA_IS_INCOGNITO = "is_incognito"
         const val EXTRA_CMD = "cmd"
         const val EXTRA_ARG = "arg"
@@ -548,7 +587,8 @@ class MediaPlaybackService : Service() {
             durationMs: Long,
             positionMs: Long,
             isIncognito: Boolean = false,
-            forcePositionPush: Boolean = false
+            forcePositionPush: Boolean = false,
+            playbackRate: Float = 1.0f
         ) {
             val activeNow = isSessionActiveInProcess()
             // Never launch a brand-new ForegroundService just to announce "paused"!
@@ -556,7 +596,7 @@ class MediaPlaybackService : Service() {
             // Deduplicate rapid play+playing updates so Android NotificationService NEVER sheds notifications!
             val now = System.currentTimeMillis()
             val posBucket = if (durationMs > 0L) positionMs / 3_000L else 0L
-            val key = "$title|$artist|$siteHost|$artworkUrl|$playing|$isIncognito|$posBucket"
+            val key = "$title|$artist|$siteHost|$artworkUrl|$playing|$isIncognito|$posBucket|$playbackRate"
             if (!forcePositionPush && activeNow && key == lastPushKey && (now - lastPushMs) < 2_500L) return
             lastPushKey = key
             lastPushMs = now
@@ -571,6 +611,7 @@ class MediaPlaybackService : Service() {
                 putExtra(EXTRA_PLAYING, playing)
                 putExtra(EXTRA_DURATION_MS, durationMs)
                 putExtra(EXTRA_POSITION_MS, positionMs)
+                putExtra(EXTRA_PLAYBACK_RATE, playbackRate)
                 putExtra(EXTRA_IS_INCOGNITO, isIncognito)
             }
             try {

@@ -646,10 +646,10 @@ object YueOtaUpdater {
         val uri = try { Uri.parse(url) } catch (_: Exception) { return false }
         if (!"https".equals(uri.scheme, ignoreCase = true)) return false
         val host = uri.host?.lowercase() ?: return false
-        return host == "github.com" ||
-            host.endsWith(".github.com") ||
-            host == "githubusercontent.com" ||
-            host.endsWith(".githubusercontent.com")
+        val path = uri.encodedPath ?: ""
+        return (host == "github.com" && path.startsWith("/doccosau/Yue-Browser/")) ||
+            host == "objects.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com"
     }
 
     fun normalizeVersion(raw: String): String =

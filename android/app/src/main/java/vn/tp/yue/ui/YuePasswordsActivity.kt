@@ -154,15 +154,19 @@ class YuePasswordsActivity : Activity() {
                 getString(R.string.passwords_title),
                 getString(R.string.passwords_unlock_desc)
             )
-            if (intent != null) {
-                pendingRevealId = -1L
-                pendingActionAfterUnlock = action
-                try {
-                    startActivityForResult(intent, REQ_CONFIRM_DEVICE)
-                    return
-                } catch (_: Exception) {
-                }
+            if (intent == null) {
+                YueToast.show(this, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+                return
             }
+            pendingRevealId = -1L
+            pendingActionAfterUnlock = action
+            try {
+                startActivityForResult(intent, REQ_CONFIRM_DEVICE)
+            } catch (_: Exception) {
+                pendingActionAfterUnlock = null
+                YueToast.show(this, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+            }
+            return
         }
         sessionUnlocked = true
         action()
@@ -180,15 +184,19 @@ class YuePasswordsActivity : Activity() {
                 getString(R.string.passwords_title),
                 getString(R.string.passwords_unlock_desc)
             )
-            if (intent != null) {
-                pendingRevealId = credId
-                pendingActionAfterUnlock = null
-                try {
-                    startActivityForResult(intent, REQ_CONFIRM_DEVICE)
-                    return
-                } catch (_: Exception) {
-                }
+            if (intent == null) {
+                YueToast.show(this, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+                return
             }
+            pendingRevealId = credId
+            pendingActionAfterUnlock = null
+            try {
+                startActivityForResult(intent, REQ_CONFIRM_DEVICE)
+            } catch (_: Exception) {
+                pendingRevealId = -1L
+                YueToast.show(this, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+            }
+            return
         }
         sessionUnlocked = true
         showCredentialDetail(credId)
@@ -291,6 +299,27 @@ class YuePasswordsActivity : Activity() {
                     if (existing != null && (oldHost != newHost || existing.username != user)) {
                         YuePrefsClient.deleteCredential(this, existing.id)
                     }
+                    val useBio = Build.VERSION.SDK_INT >= 28 &&
+                        YuePrefsClient.getBool(this, YuePrefsClient.KEY_VAULT_BIOMETRIC_CRYPTO, false) &&
+                        YuePasswordVault.isBiometricCryptoAvailable(this)
+                    if (useBio) {
+                        val encCipher = YuePasswordVault.prepareBiometricEncryptCipher()
+                        if (encCipher != null) {
+                            promptBiometricCipher(
+                                title = getString(R.string.passwords_bio_crypto_title),
+                                cipher = encCipher,
+                                onSuccess = { unlocked ->
+                                    if (YuePasswordVault.saveLogin(this, host, user, pass, unlocked)) {
+                                        YueToast.show(this, getString(R.string.passwords_saved_ok), YueToast.Kind.SUCCESS)
+                                        reloadList()
+                                        dialogRef?.dismiss()
+                                        activeSensitiveDialog = null
+                                    }
+                                }
+                            )
+                            return@DialogAction
+                        }
+                    }
                     if (YuePasswordVault.saveLogin(this, host, user, pass)) {
                         YueToast.show(this, getString(R.string.passwords_saved_ok), YueToast.Kind.SUCCESS)
                         reloadList()
@@ -392,15 +421,36 @@ class YuePasswordsActivity : Activity() {
         val prog = YueDialogs.showProgress(this, getString(R.string.passwords_importing), YueIcons.IMPORT, palette)
         val policy = selectedDupPolicy
         Thread {
+            var tooLarge = false
             val text = try {
                 contentResolver.openInputStream(uri)?.use { stream ->
                     val maxBytes = 6 * 1024 * 1024
-                    val bytes = stream.readBytes()
-                    if (bytes.size > maxBytes) String(bytes, 0, maxBytes, Charsets.UTF_8)
-                    else String(bytes, Charsets.UTF_8)
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) {
+                            tooLarge = true
+                            return@use ""
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    String(out.toByteArray(), Charsets.UTF_8)
                 }.orEmpty()
             } catch (_: Exception) {
                 ""
+            }
+            if (tooLarge) {
+                runOnUiThread {
+                    prog.dismiss()
+                    if (!isFinishing && !isDestroyed) {
+                        YueToast.show(this, getString(R.string.passwords_import_too_large), YueToast.Kind.ERROR)
+                    }
+                }
+                return@Thread
             }
             val result = if (text.isNotEmpty()) {
                 YuePasswordVault.importThirdPartyFile(this, text, policy) { pct ->
@@ -496,9 +546,64 @@ class YuePasswordsActivity : Activity() {
         }
     }
 
+    private fun promptBiometricCipher(
+        title: String,
+        cipher: javax.crypto.Cipher,
+        onSuccess: (javax.crypto.Cipher) -> Unit
+    ) {
+        if (Build.VERSION.SDK_INT < 28) {
+            YueToast.show(this, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+            return
+        }
+        val builder = android.hardware.biometrics.BiometricPrompt.Builder(this)
+            .setTitle(title)
+            .setSubtitle(getString(R.string.passwords_unlock_desc))
+        if (Build.VERSION.SDK_INT >= 30) {
+            builder.setAllowedAuthenticators(
+                android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else {
+            builder.setNegativeButton(getString(R.string.cancel), mainExecutor) { _, _ -> }
+        }
+        val ok = runCatching {
+            builder.build().authenticate(
+                android.hardware.biometrics.BiometricPrompt.CryptoObject(cipher),
+                android.os.CancellationSignal(),
+                mainExecutor,
+                object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult) {
+                        val unlocked = result.cryptoObject?.cipher ?: return
+                        onSuccess(unlocked)
+                    }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        YueToast.show(this@YuePasswordsActivity, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+                    }
+                }
+            )
+        }.isSuccess
+        if (!ok) {
+            YueToast.show(this, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+        }
+    }
+
     private fun showCredentialDetail(credId: Long) {
         val entry = YuePrefsClient.loadCredentials(this).firstOrNull { it.id == credId } ?: return
-        val plain = YuePasswordVault.decryptEntry(entry)
+        if (Build.VERSION.SDK_INT >= 28 && entry.passwordEnc.startsWith("v3:")) {
+            val decCipher = YuePasswordVault.prepareBiometricDecryptCipher(entry)
+            if (decCipher != null) {
+                promptBiometricCipher(entry.host, decCipher) { unlocked ->
+                    showCredentialDetailWithPlain(entry, YuePasswordVault.decryptEntry(entry, unlocked))
+                }
+                return
+            }
+            YueToast.show(this, getString(R.string.passwords_auth_failed), YueToast.Kind.ERROR)
+            return
+        }
+        showCredentialDetailWithPlain(entry, YuePasswordVault.decryptEntry(entry))
+    }
+
+    private fun showCredentialDetailWithPlain(entry: YuePrefsClient.CredentialEntry, plain: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
 
         fun copyText(label: String, value: String, sensitive: Boolean) {
@@ -641,6 +746,41 @@ class YuePasswordsActivity : Activity() {
         listCol.addView(modeCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = YueTheme.dp(this@YuePasswordsActivity, 10f)
         })
+
+        if (Build.VERSION.SDK_INT >= 28 && YuePasswordVault.isBiometricCryptoAvailable(this)) {
+            val bioOn = YuePrefsClient.getBool(this, YuePrefsClient.KEY_VAULT_BIOMETRIC_CRYPTO, false)
+            val bioCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = YueTheme.rounded(palette.surface, 20f, this@YuePasswordsActivity)
+                setPadding(YueTheme.dp(this@YuePasswordsActivity, 14f), YueTheme.dp(this@YuePasswordsActivity, 10f),
+                    YueTheme.dp(this@YuePasswordsActivity, 12f), YueTheme.dp(this@YuePasswordsActivity, 10f))
+            }
+            bioCard.addView(YueIcons.iconView(this, YueIcons.SHIELD, palette.accent, 18f, 28f))
+            val bCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(YueTheme.dp(this@YuePasswordsActivity, 10f), 0, YueTheme.dp(this@YuePasswordsActivity, 8f), 0)
+                addView(YueTheme.text(this@YuePasswordsActivity, getString(R.string.passwords_bio_crypto_title), 13.5f, palette.textPrimary, medium = true))
+                addView(YueTheme.text(this@YuePasswordsActivity, getString(R.string.passwords_bio_crypto_desc), 11.5f, palette.textSecondary))
+            }
+            bioCard.addView(bCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val bioSw = android.widget.Switch(this).apply {
+                isChecked = bioOn
+                YueTheme.tintSwitch(this, palette)
+                setOnCheckedChangeListener { _, checked ->
+                    YuePrefsClient.putBool(this@YuePasswordsActivity, YuePrefsClient.KEY_VAULT_BIOMETRIC_CRYPTO, checked)
+                    YueToast.show(
+                        this@YuePasswordsActivity,
+                        getString(if (checked) R.string.passwords_bio_crypto_enabled else R.string.passwords_bio_crypto_disabled),
+                        YueToast.Kind.SUCCESS
+                    )
+                }
+            }
+            bioCard.addView(bioSw)
+            listCol.addView(bioCard, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = YueTheme.dp(this@YuePasswordsActivity, 10f)
+            })
+        }
 
         // 3rd-party Import / Export / System Autofill card
         val toolsCard = LinearLayout(this).apply {

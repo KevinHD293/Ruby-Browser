@@ -222,7 +222,7 @@ where
                     &page_origin,
                     same_origin_cookie,
                     user_agent,
-                    None,
+                    seg.map_byte_range,
                     allow_private,
                     16 * 1024 * 1024,
                 )?;
@@ -279,11 +279,13 @@ where
             let decrypted = Aes128CbcDec::new(&key.into(), &iv.into())
                 .decrypt_padded_mut::<Pkcs7>(&mut seg_bytes)
                 .map_err(|_| "AES-128 decryption failed".to_string())?;
-            out_file.write_all(decrypted).map_err(|e| e.to_string())?;
-            written_total += decrypted.len() as u64;
+            let out_slice = if parsed.is_fmp4 { decrypted } else { m3u8::strip_ts_disguise(decrypted) };
+            out_file.write_all(out_slice).map_err(|e| e.to_string())?;
+            written_total += out_slice.len() as u64;
         } else {
-            out_file.write_all(&seg_bytes).map_err(|e| e.to_string())?;
-            written_total += seg_bytes.len() as u64;
+            let out_slice = if parsed.is_fmp4 { seg_bytes.as_slice() } else { m3u8::strip_ts_disguise(&seg_bytes) };
+            out_file.write_all(out_slice).map_err(|e| e.to_string())?;
+            written_total += out_slice.len() as u64;
         }
 
         let pct = (((idx + 1) * 100) / total_segs) as u32;
@@ -336,23 +338,40 @@ fn fetch_with_retry(
     max_bytes: usize,
 ) -> Result<Vec<u8>, String> {
     let mut last_err = String::new();
-    for _ in 0..3 {
+    let backoffs = [0u64, 300, 900, 2100];
+    let mut omit_referer = false;
+    for (attempt, delay_ms) in backoffs.iter().enumerate() {
         if cancel.load(Ordering::SeqCst) {
             return Err("Cancelled".into());
         }
-        match fetch_url_bytes(
+        if *delay_ms > 0 {
+            let steps = (*delay_ms / 100).max(1);
+            for _ in 0..steps {
+                if cancel.load(Ordering::SeqCst) {
+                    return Err("Cancelled".into());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        match fetch_url_bytes_inner(
             cancel,
             url_str,
-            referer,
+            if omit_referer { "" } else { referer },
             page_origin,
             same_origin_cookie,
             user_agent,
             byte_range,
             allow_private,
             max_bytes,
+            omit_referer,
         ) {
             Ok(b) => return Ok(b),
-            Err(e) => last_err = e,
+            Err(e) => {
+                if (e == "HTTP 401" || e == "HTTP 403") && !omit_referer && attempt == 0 {
+                    omit_referer = true;
+                }
+                last_err = e;
+            }
         }
     }
     Err(last_err)
@@ -369,6 +388,33 @@ fn fetch_url_bytes(
     byte_range: Option<(u64, u64)>,
     allow_private: bool,
     max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    fetch_url_bytes_inner(
+        cancel,
+        initial_url,
+        referer,
+        page_origin,
+        same_origin_cookie,
+        user_agent,
+        byte_range,
+        allow_private,
+        max_bytes,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fetch_url_bytes_inner(
+    cancel: &AtomicBool,
+    initial_url: &str,
+    referer: &str,
+    page_origin: &str,
+    same_origin_cookie: &str,
+    user_agent: &str,
+    byte_range: Option<(u64, u64)>,
+    allow_private: bool,
+    max_bytes: usize,
+    omit_referer: bool,
 ) -> Result<Vec<u8>, String> {
     let mut cur_url = initial_url.to_string();
     for _hop in 0..5 {
@@ -412,7 +458,7 @@ fn fetch_url_bytes(
         let mut req = format!(
             "GET {path_q} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: {user_agent}\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
         );
-        if !referer.is_empty() {
+        if !omit_referer && !referer.is_empty() {
             req.push_str(&format!("Referer: {referer}\r\n"));
         }
         // Strict same-origin HTTPS cookie guard (never exfiltrates cookies to 3P CDNs or HTTP!)
@@ -442,6 +488,21 @@ fn fetch_url_bytes(
             let loc = location.ok_or("Redirect missing Location")?;
             cur_url = m3u8::resolve_uri(&cur_url, &loc).ok_or("Invalid redirect URI")?;
             continue;
+        }
+        if byte_range.is_some() {
+            if status == 206 {
+                return Ok(body);
+            }
+            if status == 200 {
+                if let Some((off, len)) = byte_range {
+                    let s = off as usize;
+                    let e = s.saturating_add(len as usize);
+                    if e <= body.len() {
+                        return Ok(body[s..e].to_vec());
+                    }
+                }
+                return Err("Server ignored BYTERANGE (HTTP 200)".into());
+            }
         }
         if status == 200 || status == 206 {
             return Ok(body);

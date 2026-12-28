@@ -5,6 +5,7 @@ pub struct HlsSegment {
     pub url: String,
     pub byte_range: Option<(u64, u64)>, // (offset, length)
     pub map_url: Option<String>,
+    pub map_byte_range: Option<(u64, u64)>,
     pub key_uri: Option<String>,
     pub key_iv: Option<[u8; 16]>,
     pub media_seq: u64,
@@ -93,7 +94,7 @@ pub fn parse_master_variants(master_text: &str, base_url: &str) -> Vec<MasterVar
     if !master_text.contains("#EXT-X-STREAM-INF") {
         return Vec::new();
     }
-    let mut audio_groups: Vec<(String, bool, String)> = Vec::new(); // (group_id, is_default, uri)
+    let mut audio_groups: Vec<(String, bool, bool, String)> = Vec::new(); // (group_id, is_default, is_dolby, uri)
     let mut raw_variants: Vec<(u64, String, String, Option<String>)> = Vec::new();
 
     let lines: Vec<&str> = master_text.lines().map(str::trim).collect();
@@ -105,8 +106,17 @@ pub fn parse_master_variants(master_text: &str, base_url: &str) -> Vec<MasterVar
             if find_attr(&attrs, "TYPE") == Some("AUDIO") {
                 if let (Some(gid), Some(uri)) = (find_attr(&attrs, "GROUP-ID"), find_attr(&attrs, "URI")) {
                     let is_def = find_attr(&attrs, "DEFAULT") == Some("YES");
+                    let codecs = find_attr(&attrs, "CODECS").unwrap_or("").to_ascii_lowercase();
+                    let name_l = find_attr(&attrs, "NAME").unwrap_or("").to_ascii_lowercase();
+                    let gid_l = gid.to_ascii_lowercase();
+                    let is_dolby = codecs.contains("ac-3")
+                        || codecs.contains("ec-3")
+                        || codecs.contains("ac-4")
+                        || gid_l.contains("ec3")
+                        || gid_l.contains("ac3")
+                        || name_l.contains("dolby");
                     if let Some(resolved) = resolve_uri(base_url, uri) {
-                        audio_groups.push((gid.to_string(), is_def, resolved));
+                        audio_groups.push((gid.to_string(), is_def, is_dolby, resolved));
                     }
                 }
             }
@@ -140,9 +150,11 @@ pub fn parse_master_variants(master_text: &str, base_url: &str) -> Vec<MasterVar
         let audio_url = audio_gid.and_then(|gid| {
             audio_groups
                 .iter()
-                .find(|(g, def, _)| g == &gid && *def)
-                .or_else(|| audio_groups.iter().find(|(g, _, _)| g == &gid))
-                .map(|(_, _, u)| u.clone())
+                .find(|(g, def, dolby, _)| g == &gid && *def && !*dolby)
+                .or_else(|| audio_groups.iter().find(|(g, _, dolby, _)| g == &gid && !*dolby))
+                .or_else(|| audio_groups.iter().find(|(g, def, _, _)| g == &gid && *def))
+                .or_else(|| audio_groups.iter().find(|(g, _, _, _)| g == &gid))
+                .map(|(_, _, _, u)| u.clone())
         });
         let key = (video_url.clone(), audio_url.clone());
         if !seen.contains(&key) {
@@ -159,7 +171,11 @@ pub fn parse_master_variants(master_text: &str, base_url: &str) -> Vec<MasterVar
 }
 
 fn format_variant_label(res: &str, bw: u64) -> String {
-    if let Some((_, h_str)) = res.split_once('x') {
+    if let Some((w_str, h_str)) = res.split_once('x') {
+        if let (Ok(w), Ok(h)) = (w_str.trim().parse::<u32>(), h_str.trim().parse::<u32>()) {
+            // Portrait video (e.g. 720x1280) should be labeled 720p, not 1280p.
+            return format!("{}p", w.min(h));
+        }
         if let Ok(h) = h_str.trim().parse::<u32>() {
             return format!("{h}p");
         }
@@ -173,6 +189,31 @@ fn format_variant_label(res: &str, bw: u64) -> String {
     }
 }
 
+/// Strip disguised image headers (PNG/JPEG/GIF/BMP) prepended before MPEG-TS sync bytes (`0x47`).
+pub fn strip_ts_disguise(data: &[u8]) -> &[u8] {
+    if data.is_empty() || data[0] == 0x47 {
+        return data;
+    }
+    let looks_disguised = data.starts_with(b"\x89PNG\r\n\x1a\n")
+        || data.starts_with(&[0xFF, 0xD8, 0xFF])
+        || data.starts_with(b"GIF8")
+        || data.starts_with(b"BM");
+    if !looks_disguised {
+        return data;
+    }
+    let limit = data.len().min(4096);
+    for i in 0..limit {
+        if data[i] == 0x47
+            && i + 188 * 2 < data.len()
+            && data[i + 188] == 0x47
+            && data[i + 188 * 2] == 0x47
+        {
+            return &data[i..];
+        }
+    }
+    data
+}
+
 /// Select the highest-bandwidth video variant AND its matching `#EXT-X-MEDIA:TYPE=AUDIO` rendition (if demuxed).
 pub fn select_best_variant(master_text: &str, base_url: &str) -> Option<MasterSelection> {
     parse_master_variants(master_text, base_url).into_iter().next().map(|v| MasterSelection {
@@ -184,6 +225,7 @@ pub fn select_best_variant(master_text: &str, base_url: &str) -> Option<MasterSe
 pub fn parse_media_playlist(text: &str, base_url: &str) -> ParsedMediaPlaylist {
     let mut seq: u64 = 0;
     let mut cur_map: Option<String> = None;
+    let mut cur_map_range: Option<(u64, u64)> = None;
     let mut cur_key_uri: Option<String> = None;
     let mut cur_key_iv: Option<[u8; 16]> = None;
     let mut cur_byte_range: Option<(u64, u64)> = None;
@@ -206,6 +248,7 @@ pub fn parse_media_playlist(text: &str, base_url: &str) -> ParsedMediaPlaylist {
             let attrs = parse_attr_list(rest);
             if let Some(uri) = find_attr(&attrs, "URI") {
                 cur_map = resolve_uri(base_url, uri);
+                cur_map_range = find_attr(&attrs, "BYTERANGE").and_then(|br| parse_byte_range_spec(br, 0).map(|(r, _)| r));
                 is_fmp4 = true;
             }
         } else if let Some(rest) = line.strip_prefix("#EXT-X-KEY:") {
@@ -224,18 +267,12 @@ pub fn parse_media_playlist(text: &str, base_url: &str) -> ParsedMediaPlaylist {
                 }
             }
         } else if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
-            let parts: Vec<&str> = rest.trim().split('@').collect();
-            if let Ok(len) = parts[0].parse::<u64>() {
-                let offset = if parts.len() > 1 {
-                    parts[1].parse::<u64>().unwrap_or(last_range_end)
-                } else {
-                    last_range_end
-                };
-                cur_byte_range = Some((offset, len));
-                last_range_end = offset + len;
+            if let Some((range, next_end)) = parse_byte_range_spec(rest, last_range_end) {
+                cur_byte_range = Some(range);
+                last_range_end = next_end;
             }
         } else if !line.starts_with('#') {
-            if segments.len() >= 3000 {
+            if segments.len() >= 20_000 {
                 break;
             }
             if let Some(seg_url) = resolve_uri(base_url, line) {
@@ -243,6 +280,7 @@ pub fn parse_media_playlist(text: &str, base_url: &str) -> ParsedMediaPlaylist {
                     url: seg_url,
                     byte_range: cur_byte_range.take(),
                     map_url: cur_map.clone(),
+                    map_byte_range: cur_map_range,
                     key_uri: cur_key_uri.clone(),
                     key_iv: cur_key_iv,
                     media_seq: seq,
@@ -258,6 +296,17 @@ pub fn parse_media_playlist(text: &str, base_url: &str) -> ParsedMediaPlaylist {
         is_live: !has_endlist,
         has_unsupported_drm,
     }
+}
+
+fn parse_byte_range_spec(raw: &str, default_offset: u64) -> Option<((u64, u64), u64)> {
+    let parts: Vec<&str> = raw.trim().split('@').collect();
+    let len = parts[0].parse::<u64>().ok()?;
+    let offset = if parts.len() > 1 {
+        parts[1].parse::<u64>().unwrap_or(default_offset)
+    } else {
+        default_offset
+    };
+    Some(((offset, len), offset.saturating_add(len)))
 }
 
 fn parse_hex_iv(raw: &str) -> Option<[u8; 16]> {
@@ -312,5 +361,41 @@ seg.m4s
         assert_eq!(parsed.segments[1].byte_range, Some((1024, 2048)));
         assert_eq!(parsed.segments[0].media_seq, 10);
         assert_eq!(parsed.segments[1].media_seq, 11);
+    }
+
+    #[test]
+    fn prefers_aac_over_dolby_labels_portrait_by_min_side_and_parses_map_byterange() {
+        let master = "\
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",CODECS=\"ec-3\",NAME=\"Dolby\",DEFAULT=YES,URI=\"audio/ec3.m3u8\"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",CODECS=\"mp4a.40.2\",NAME=\"AAC\",DEFAULT=NO,URI=\"audio/aac.m3u8\"
+#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=720x1280,AUDIO=\"aud\"
+portrait.m3u8
+";
+        let vars = parse_master_variants(master, "https://cdn.example.com/v/master.m3u8");
+        assert_eq!(vars[0].label, "720p");
+        assert_eq!(vars[0].audio_url.as_deref(), Some("https://cdn.example.com/v/audio/aac.m3u8"));
+
+        let media = "\
+#EXTM3U
+#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"720@0\"
+seg1.m4s
+#EXT-X-ENDLIST
+";
+        let parsed = parse_media_playlist(media, "https://cdn.example.com/v/portrait.m3u8");
+        assert_eq!(parsed.segments[0].map_byte_range, Some((0, 720)));
+    }
+
+    #[test]
+    fn strips_png_disguise_before_ts_sync_packets() {
+        let mut buf = b"\x89PNG\r\n\x1a\nFAKEHEADER".to_vec();
+        let sync_start = buf.len();
+        for _ in 0..3 {
+            buf.push(0x47);
+            buf.extend_from_slice(&[0u8; 187]);
+        }
+        let stripped = strip_ts_disguise(&buf);
+        assert_eq!(stripped.len(), buf.len() - sync_start);
+        assert_eq!(stripped[0], 0x47);
     }
 }

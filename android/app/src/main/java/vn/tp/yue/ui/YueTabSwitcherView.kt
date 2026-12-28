@@ -1,13 +1,7 @@
 package vn.tp.yue.ui
 
 import android.content.Context
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorFilter
-import android.graphics.Matrix
-import android.graphics.PixelFormat
-import android.graphics.Rect
-import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -22,7 +16,6 @@ import vn.tp.yue.R
 import vn.tp.yue.core.TabManager
 import vn.tp.yue.data.YuePrefsClient
 import vn.tp.yue.nativecore.YueNative
-import java.util.Random
 import kotlin.math.abs
 
 /**
@@ -54,6 +47,8 @@ class YueTabSwitcherView(
     private var currentTabs: List<TabManager.BrowserTab> = emptyList()
     private var currentActiveIndex: Int = 0
     private var swipeClosing: Boolean = false
+    private var tabSearchQuery: String = ""
+    private val searchRow = LinearLayout(context)
 
     init {
         orientation = VERTICAL
@@ -61,6 +56,7 @@ class YueTabSwitcherView(
         isClickable = true
         isFocusable = true
         addView(headerRow)
+        addView(searchRow)
         addView(contentHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         addView(bottomDockHost)
     }
@@ -75,22 +71,51 @@ class YueTabSwitcherView(
         currentTabs = tabs
         currentActiveIndex = activeIndex
         val canvasBg = YueTheme.settingsCanvas(palette)
-        val tintedWash = blendColors(canvasBg, palette.accent, if (palette.isDark) 0.14f else 0.08f)
-        val bgGrad = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(tintedWash, canvasBg, canvasBg)
+        val activeSkin = if (incognito) null else YueThemeEngine.activeSkin(context)
+        val wpBg = YueThemeEngine.createThemeWallpaperDrawable(
+            context,
+            palette,
+            activeSkin,
+            veilColor = canvasBg,
+            veilAlpha = if (palette.isDark) 104 else 112
         )
-        val confetti = RubyConfettiDrawable(
-            (context.getDrawable(R.drawable.ruby_mark)
-                ?: android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)).mutate(),
-            palette.accent,
-            context.resources.displayMetrics.density
-        )
-        background = android.graphics.drawable.LayerDrawable(arrayOf(bgGrad, confetti)).apply {
-            setLayerGravity(1, Gravity.FILL)
+        if (wpBg != null) {
+            background = wpBg
+        } else {
+            val tintedWash = blendColors(canvasBg, palette.accent, if (palette.isDark) 0.14f else 0.08f)
+            val bgGrad = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(tintedWash, canvasBg, canvasBg)
+            )
+            val moonWatermark = YueIcons.brandEmblem(
+                context,
+                palette.accent,
+                168f
+            ).apply {
+                alpha = if (palette.isDark) 20 else 15
+            }
+            background = android.graphics.drawable.LayerDrawable(arrayOf(bgGrad, moonWatermark)).apply {
+                setLayerGravity(1, Gravity.TOP or Gravity.END)
+                setLayerInset(1, 0, YueTheme.dp(context, 42f), YueTheme.dp(context, -22f), 0)
+            }
         }
         visibility = View.VISIBLE
+        tabSearchQuery = ""
         renderHeader(tabs.size)
+        renderSearchBox(tabs.size)
+        if (!incognito) {
+            val missing = tabs.filter { it.thumbnail == null && !it.isNtp }
+                .associateBy { vn.tp.yue.data.YueTabThumbStore.keyFor(it.url, it.id) }
+            if (missing.isNotEmpty()) {
+                vn.tp.yue.data.YueTabThumbStore.loadThumbs(context, missing.keys.toList()) { key, bmp ->
+                    val target = missing[key] ?: return@loadThumbs
+                    if (target.thumbnail == null) {
+                        target.thumbnail = bmp
+                        if (visibility == View.VISIBLE && !hiding) renderTabsByMode()
+                    }
+                }
+            }
+        }
         renderTabsByMode()
         renderBottomDock()
         // Zooms out of the page into the tab overview (only when it was not already open)
@@ -120,14 +145,6 @@ class YueTabSwitcherView(
 
     private fun currentMode(): Int =
         YuePrefsClient.getInt(context, YuePrefsClient.KEY_TAB_VIEW_MODE, MODE_GRID).coerceIn(0, 3)
-
-    /** Tinted "R" brand mark (Vector.svg) used in place of the Yue moon emblem. */
-    private fun rubyMarkDrawable(tint: Int, alpha: Int = 255) =
-        (context.getDrawable(R.drawable.ruby_mark)
-            ?: android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)).mutate().apply {
-            setTint(tint)
-            this.alpha = alpha
-        }
 
     private fun renderHeader(count: Int) {
         headerRow.removeAllViews()
@@ -244,13 +261,11 @@ class YueTabSwitcherView(
         )
 
         val dockFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 240 else 248)
-        // Match upstream Yue: the dock only uses Liquid Glass when the active theme
-        // skin opts in; otherwise it falls back to a plain rounded surface.
-        val skinGlass = YueThemeEngine.activeSkin(context)?.honorLiquidGlass == true
         val dock = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            if (!(skinGlass && HonorLiquidGlassCompat.applyGlassIfActive(context, this, dockFill, palette.isDark, 26f, HonorLiquidGlassCompat.GlassStyle.LIQUID))) {
+            val tsSkin = YueThemeEngine.activeSkin(context)
+            if (!HonorLiquidGlassCompat.applyGlassIfActive(context, this, dockFill, palette.isDark, 26f, HonorLiquidGlassCompat.styleFor(tsSkin))) {
                 background = YueTheme.rounded(dockFill, 26f, context, palette.divider, 0.85f)
             }
             elevation = YueTheme.dpF(context, 8f)
@@ -384,6 +399,51 @@ class YueTabSwitcherView(
         }
     }
 
+    private fun foldDiacritics(s: String): String {
+        val raw = s.replace('đ', 'd').replace('Đ', 'D').lowercase()
+        val nfd = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+        return nfd.filter { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+    }
+
+    private fun filteredTabEntries(): List<Pair<Int, TabManager.BrowserTab>> {
+        val q = foldDiacritics(tabSearchQuery.trim())
+        if (q.isEmpty()) return currentTabs.mapIndexed { idx, t -> idx to t }
+        return currentTabs.mapIndexedNotNull { idx, t ->
+            val hay = foldDiacritics("${t.title} ${t.url}")
+            if (hay.contains(q)) idx to t else null
+        }
+    }
+
+    private fun renderSearchBox(tabCount: Int) {
+        searchRow.removeAllViews()
+        if (tabCount < 4) {
+            searchRow.visibility = View.GONE
+            return
+        }
+        searchRow.visibility = View.VISIBLE
+        searchRow.orientation = HORIZONTAL
+        searchRow.setPadding(YueTheme.dp(context, 14f), 0, YueTheme.dp(context, 14f), YueTheme.dp(context, 6f))
+        val input = android.widget.EditText(context).apply {
+            hint = context.getString(R.string.tab_search_hint)
+            setText(tabSearchQuery)
+            setHintTextColor(palette.textSecondary)
+            setTextColor(palette.textPrimary)
+            textSize = 13.5f
+            isSingleLine = true
+            background = YueTheme.rounded(palette.pillBg, 16f, context, palette.divider, 0.7f)
+            setPadding(YueTheme.dp(context, 14f), YueTheme.dp(context, 8f), YueTheme.dp(context, 14f), YueTheme.dp(context, 8f))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    tabSearchQuery = s?.toString().orEmpty()
+                    renderTabsByMode()
+                }
+            })
+        }
+        searchRow.addView(input, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
     private fun renderGrid() {
         val pad = YueTheme.dp(context, 14f)
         val gridCol = LinearLayout(context).apply {
@@ -396,24 +456,24 @@ class YueTabSwitcherView(
             YueTheme.isWideScreen(context) -> 3
             else -> 2
         }
+        val entries = filteredTabEntries()
         val colW = ((context.resources.displayMetrics.widthPixels - pad * 2 - gap * (cols - 1)) / cols.toFloat()).coerceAtLeast(120f)
         val cardH = (colW * 1.35f).toInt().coerceIn(YueTheme.dp(context, 196f), YueTheme.dp(context, 275f))
         var i = 0
-        while (i < currentTabs.size) {
+        while (i < entries.size) {
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 setPadding(0, 0, 0, gap)
             }
             for (c in 0 until cols) {
-                val idx = i + c
-                val cell: View = if (idx < currentTabs.size) {
-                    buildPreviewCard(currentTabs[idx], idx, idx == currentActiveIndex, showHost = true, cornerDp = 20f).also {
-                        attachSwipeToClose(it, idx, colW, cardH.toFloat(), allowHorizontal = false)
-                    }
+                val pos = i + c
+                val cell: View = if (pos < entries.size) {
+                    val (realIdx, tab) = entries[pos]
+                    buildPreviewCard(tab, realIdx, realIdx == currentActiveIndex, showHost = true, cornerDp = 20f)
                 } else {
                     View(context)
                 }
-                row.addView(cell, LayoutParams(0, if (idx < currentTabs.size) cardH else 1, 1f).apply {
+                row.addView(cell, LayoutParams(0, if (pos < entries.size) cardH else 1, 1f).apply {
                     if (c > 0) marginStart = gap / 2
                     if (c < cols - 1) marginEnd = gap / 2
                 })
@@ -423,7 +483,7 @@ class YueTabSwitcherView(
         }
         val scroll = YueTheme.createScrollView(context, gridCol).apply {
             post {
-                val activeRow = currentActiveIndex.coerceAtLeast(0) / 2
+                val activeRow = currentActiveIndex.coerceAtLeast(0) / cols
                 val y = (activeRow * (cardH + gap) - gap).coerceAtLeast(0)
                 scrollTo(0, y)
             }
@@ -444,7 +504,7 @@ class YueTabSwitcherView(
         val swipeW = (context.resources.displayMetrics.widthPixels - YueTheme.dp(context, 32f)).coerceAtLeast(1)
         currentTabs.forEachIndexed { idx, tab ->
             val card = buildPreviewCard(tab, idx, idx == currentActiveIndex, showHost = true, cornerDp = 20f)
-            attachSwipeToClose(card, idx, swipeW.toFloat(), cardH.toFloat(), allowHorizontal = true)
+            attachSwipeHorizontalToClose(card, idx, swipeW)
             listCol.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, cardH).apply {
                 bottomMargin = gap
             })
@@ -477,7 +537,7 @@ class YueTabSwitcherView(
         val cards = mutableListOf<View>()
         currentTabs.forEachIndexed { idx, tab ->
             val card = buildPreviewCard(tab, idx, idx == currentActiveIndex, showHost = true, cornerDp = 22f)
-            attachSwipeToClose(card, idx, cardW.toFloat(), cardH.toFloat(), allowHorizontal = false)
+            attachSwipeUpToClose(card, idx, cardH)
             cards.add(card)
             row.addView(card, LayoutParams(cardW, cardH).apply {
                 marginEnd = if (idx < currentTabs.lastIndex) gap else 0
@@ -534,89 +594,159 @@ class YueTabSwitcherView(
         ))
     }
 
-    /**
-     * Unified swipe-to-close for every tab view mode: a dominant upward drag
-     * always closes the tab; when [allowHorizontal] is set a dominant sideways
-     * drag closes it too (used by the list-style modes).
-     */
-    private fun attachSwipeToClose(view: View, index: Int, viewW: Float, viewH: Float, allowHorizontal: Boolean) {
+    private fun attachSwipeUpToClose(card: View, index: Int, cardH: Int) {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-        val upThreshold = minOf(
-            YueTheme.dpF(context, 92f),
-            (viewH * 0.6f).coerceAtLeast(YueTheme.dpF(context, 40f))
-        )
-        val sideThreshold = YueTheme.dpF(context, 108f)
+        val closeThreshold = YueTheme.dpF(context, 92f)
+        val flickVelPx = YueTheme.dpF(context, 900f)
         var downX = 0f
         var downY = 0f
-        var axis = 0 // 0=undecided, 1=horizontal, 2=swipe-up
+        var dragStartY = 0f
         var dragging = false
+        var vt: android.view.VelocityTracker? = null
+        fun releaseVt() { vt?.recycle(); vt = null }
+        card.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    dragStartY = ev.rawY
+                    dragging = false
+                    releaseVt()
+                    vt = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
+                    v.animate().cancel()
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (dragging) {
+                        dragging = false
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        v.animate().translationY(0f).alpha(1f).setDuration(240L).setInterpolator(YueMotion.SOFT_SPRING).start()
+                    }
+                    releaseVt()
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(ev)
+                    val dx = ev.rawX - downX
+                    val dy = ev.rawY - downY
+                    if (!dragging && dy < -touchSlop && abs(dy) > abs(dx) * 1.25f) {
+                        dragging = true
+                        dragStartY = ev.rawY
+                        v.isPressed = false
+                        v.jumpDrawablesToCurrentState()
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (dragging) {
+                        val pull = ev.rawY - dragStartY
+                        val disp = if (pull <= 0f) pull else YueMotion.rubberBand(pull, cardH * 0.25f)
+                        v.translationY = disp
+                        v.alpha = (1f - abs(disp.coerceAtMost(0f)) / (cardH * 0.72f)).coerceIn(0.25f, 1f)
+                        return@setOnTouchListener true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    vt?.addMovement(ev)
+                    val vy = vt?.let { it.computeCurrentVelocity(1000); it.yVelocity } ?: 0f
+                    releaseVt()
+                    if (dragging) {
+                        dragging = false
+                        v.isPressed = false
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        val shouldClose = !swipeClosing && ev.actionMasked == MotionEvent.ACTION_UP &&
+                            (v.translationY < -closeThreshold || (vy < -flickVelPx && v.translationY < -touchSlop))
+                        if (shouldClose) {
+                            swipeClosing = true
+                            v.animate()
+                                .translationY(-cardH * 0.85f)
+                                .alpha(0f)
+                                .setDuration(180L)
+                                .setInterpolator(YueMotion.ACCELERATE)
+                                .withEndAction {
+                                    swipeClosing = false
+                                    callbacks.onCloseTab(index)
+                                }
+                                .start()
+                        } else {
+                            v.animate().translationY(0f).alpha(1f).setDuration(260L).setInterpolator(YueMotion.SOFT_SPRING).start()
+                        }
+                        return@setOnTouchListener true
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    private fun attachSwipeHorizontalToClose(view: View, index: Int, viewW: Int) {
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        val closeThreshold = YueTheme.dpF(context, 108f)
+        val flickVelPx = YueTheme.dpF(context, 950f)
+        var downX = 0f
+        var downY = 0f
+        var dragStartX = 0f
+        var dragging = false
+        var vt: android.view.VelocityTracker? = null
+        fun releaseVt() { vt?.recycle(); vt = null }
         view.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX
                     downY = ev.rawY
-                    axis = 0
+                    dragStartX = ev.rawX
                     dragging = false
+                    releaseVt()
+                    vt = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
                     v.animate().cancel()
                 }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (dragging) {
+                        dragging = false
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                        v.animate().translationX(0f).alpha(1f).setDuration(240L).setInterpolator(YueMotion.SOFT_SPRING).start()
+                    }
+                    releaseVt()
+                }
                 MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(ev)
                     val dx = ev.rawX - downX
                     val dy = ev.rawY - downY
-                    if (axis == 0) {
-                        if (dy < -touchSlop && -dy > abs(dx) * 1.15f) {
-                            axis = 2
-                            dragging = true
-                            v.isPressed = false
-                            v.jumpDrawablesToCurrentState()
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        } else if (allowHorizontal && abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.35f) {
-                            axis = 1
-                            dragging = true
-                            v.isPressed = false
-                            v.jumpDrawablesToCurrentState()
-                            v.parent?.requestDisallowInterceptTouchEvent(true)
-                        }
+                    if (!dragging && abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.35f) {
+                        dragging = true
+                        dragStartX = ev.rawX
+                        v.isPressed = false
+                        v.jumpDrawablesToCurrentState()
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
                     }
                     if (dragging) {
-                        if (axis == 2) {
-                            val pullUp = dy.coerceAtMost(0f)
-                            v.translationY = pullUp
-                            v.alpha = (1f - abs(pullUp) / (viewH * 0.65f)).coerceIn(0.25f, 1f)
-                        } else {
-                            v.translationX = dx
-                            v.alpha = (1f - abs(dx) / (viewW * 0.72f)).coerceIn(0.2f, 1f)
-                        }
+                        val disp = ev.rawX - dragStartX
+                        v.translationX = disp
+                        v.alpha = (1f - abs(disp) / (viewW * 0.78f)).coerceIn(0.2f, 1f)
                         return@setOnTouchListener true
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    vt?.addMovement(ev)
+                    val vx = vt?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
+                    releaseVt()
                     if (dragging) {
                         dragging = false
                         v.isPressed = false
                         v.parent?.requestDisallowInterceptTouchEvent(false)
-                        val closeBySwipe = ev.actionMasked == MotionEvent.ACTION_UP && (
-                            (axis == 2 && v.translationY < -upThreshold) ||
-                            (axis == 1 && abs(v.translationX) > sideThreshold)
-                        )
-                        if (!swipeClosing && closeBySwipe) {
+                        val shouldClose = !swipeClosing && ev.actionMasked == MotionEvent.ACTION_UP &&
+                            (abs(v.translationX) > closeThreshold || (abs(vx) > flickVelPx && abs(v.translationX) > touchSlop))
+                        if (shouldClose) {
                             swipeClosing = true
-                            if (axis == 2) {
-                                v.animate()
-                                    .translationY(-viewH * 0.78f)
-                                    .alpha(0f)
-                                    .setDuration(150L)
-                            } else {
-                                val dir = if (v.translationX >= 0f) 1f else -1f
-                                v.animate()
-                                    .translationX(dir * viewW * 0.85f)
-                                    .alpha(0f)
-                                    .setDuration(140L)
-                            }.withEndAction {
-                                swipeClosing = false
-                                callbacks.onCloseTab(index)
-                            }.start()
+                            val dir = if (abs(vx) > flickVelPx) (if (vx >= 0f) 1f else -1f) else (if (v.translationX >= 0f) 1f else -1f)
+                            v.animate()
+                                .translationX(dir * viewW * 0.9f)
+                                .alpha(0f)
+                                .setDuration(175L)
+                                .setInterpolator(YueMotion.ACCELERATE)
+                                .withEndAction {
+                                    swipeClosing = false
+                                    callbacks.onCloseTab(index)
+                                }
+                                .start()
                         } else {
-                            v.animate().translationX(0f).translationY(0f).alpha(1f).setDuration(180L).start()
+                            v.animate().translationX(0f).alpha(1f).setDuration(260L).setInterpolator(YueMotion.SOFT_SPRING).start()
                         }
                         return@setOnTouchListener true
                     }
@@ -651,7 +781,7 @@ class YueTabSwitcherView(
                     callbacks.onSelectTab(idx)
                 }
             }
-            attachSwipeToClose(rowCard, idx, swipeW.toFloat(), YueTheme.dpF(context, 64f), allowHorizontal = true)
+            attachSwipeHorizontalToClose(rowCard, idx, swipeW)
 
             val badge = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -661,8 +791,8 @@ class YueTabSwitcherView(
                 when {
                     bmp != null && !bmp.isRecycled -> setImageBitmap(bmp)
                     tab.isNtp -> {
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        setImageDrawable(rubyMarkDrawable(if (isActive) palette.accent else palette.textSecondary))
+                        scaleType = ImageView.ScaleType.CENTER
+                        setImageDrawable(YueIcons.brandEmblem(context, palette.accent, 22f))
                     }
                     else -> {
                         scaleType = ImageView.ScaleType.CENTER
@@ -768,11 +898,8 @@ class YueTabSwitcherView(
         }
         val titleText = tab.title.ifBlank { if (tab.isNtp) context.getString(R.string.new_tab) else tab.url }
         val siteBadge = if (tab.isNtp) {
-            ImageView(context).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setImageDrawable(rubyMarkDrawable(badgeFg))
+            YueIcons.iconView(context, YueIcons.YUE_MOON, badgeFg, 13f, 24f).apply {
                 background = YueTheme.rounded(badgeBg, 8f, context)
-                layoutParams = LayoutParams(YueTheme.dp(context, 20f), YueTheme.dp(context, 20f))
             }
         } else {
             YueTheme.text(context, titleText.take(1).uppercase(), 11.5f, badgeFg, medium = true).apply {
@@ -787,10 +914,25 @@ class YueTabSwitcherView(
             orientation = VERTICAL
             setPadding(YueTheme.dp(context, 7f), 0, YueTheme.dp(context, 5f), 0)
         }
-        titleCol.addView(YueTheme.text(context, titleText, 12.5f, headerFg, medium = true).apply {
+        val isSleeping = !isActive && tab.webView == null && !tab.isNtp
+        val titleLine = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleLine.addView(YueTheme.text(context, titleText, 12.5f, headerFg, medium = true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        })
+        }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        if (isSleeping) {
+            titleLine.addView(YueTheme.text(context, context.getString(R.string.tab_badge_sleeping), 9.5f, palette.textSecondary, medium = true).apply {
+                background = YueTheme.rounded(palette.pillBg, 6f, context)
+                setPadding(YueTheme.dp(context, 5f), YueTheme.dp(context, 1.5f), YueTheme.dp(context, 5f), YueTheme.dp(context, 1.5f))
+                maxLines = 1
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = YueTheme.dp(context, 4f)
+            })
+        }
+        titleCol.addView(titleLine)
         if (showHost) {
             val sub = if (tab.isNtp) "yue://newtab" else YueNative.nativeExtractHost(tab.url).ifEmpty { tab.url }
             titleCol.addView(YueTheme.text(context, sub, 10f, subFg).apply {
@@ -837,9 +979,9 @@ class YueTabSwitcherView(
                 )
             }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             preview.addView(ImageView(context).apply {
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setImageDrawable(rubyMarkDrawable(palette.accent))
-            }, FrameLayout.LayoutParams(YueTheme.dp(context, 46f), YueTheme.dp(context, 52f), Gravity.CENTER))
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIcons.brandEmblem(context, palette.accent, 38f))
+            }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         } else {
             val placeholder = LinearLayout(context).apply {
                 orientation = VERTICAL
@@ -872,108 +1014,4 @@ class YueTabSwitcherView(
         const val MODE_HORIZONTAL = 2
         const val MODE_COMPACT_LIST = 3
     }
-}
-
-/**
- * Scatters tinted "R" brand marks across the whole view like confetti:
- * random positions (slight edge bleed), sizes, rotations, horizontal
- * skews and opacities — regenerated every time the switcher opens.
- */
-private class RubyConfettiDrawable(
-    private val mark: Drawable,
-    private val tint: Int,
-    private val density: Float
-) : Drawable() {
-
-    private class Piece(
-        val cx: Float,
-        val cy: Float,
-        val w: Float,
-        val h: Float,
-        val rotation: Float,
-        val skew: Float,
-        val alpha: Int
-    )
-
-    private var pieces: List<Piece> = emptyList()
-    private val matrix = Matrix()
-    private var alphaMul = 255
-
-    init {
-        mark.setTint(tint)
-    }
-
-    override fun onBoundsChange(bounds: Rect) {
-        super.onBoundsChange(bounds)
-        val w = bounds.width().toFloat()
-        val h = bounds.height().toFloat()
-        if (w <= 0f || h <= 0f) {
-            pieces = emptyList()
-            return
-        }
-        val rnd = Random()
-        val aspect = 204f / 228f
-        val bleed = 0.14f
-        // Jittered grid: one icon per cell so marks never clump together.
-        val cols = 4
-        val rows = 6
-        val cellW = w / cols
-        val cellH = h / rows
-        val list = ArrayList<Piece>(cols * rows)
-        for (r in 0 until rows) {
-            for (c in 0 until cols) {
-                val sizePx = (26f + rnd.nextFloat() * 96f) * density
-                list.add(
-                    Piece(
-                        cx = (c + rnd.nextFloat()) * cellW + (rnd.nextFloat() - 0.5f) * cellW * 0.4f,
-                        cy = (r + rnd.nextFloat()) * cellH + (rnd.nextFloat() - 0.5f) * cellH * 0.4f,
-                        w = sizePx * aspect,
-                        h = sizePx,
-                        rotation = rnd.nextFloat() * 360f,
-                        skew = (rnd.nextFloat() * 2f - 1f) * 0.4f,
-                        alpha = 10 + rnd.nextInt(26)
-                    )
-                )
-            }
-        }
-        // Shift the whole field slightly so edges aren't evenly populated either.
-        val offX = (rnd.nextFloat() - 0.5f) * cellW
-        val offY = (rnd.nextFloat() - 0.5f) * cellH
-        pieces = list.map { Piece(it.cx + offX, it.cy + offY, it.w, it.h, it.rotation, it.skew, it.alpha) }
-        invalidateSelf()
-    }
-
-    override fun draw(canvas: Canvas) {
-        if (pieces.isEmpty()) return
-        for (p in pieces) {
-            canvas.save()
-            canvas.translate(p.cx, p.cy)
-            canvas.rotate(p.rotation)
-            if (p.skew != 0f) {
-                matrix.reset()
-                matrix.setSkew(p.skew, 0f)
-                canvas.concat(matrix)
-            }
-            mark.setBounds(
-                (-p.w / 2f).toInt(), (-p.h / 2f).toInt(),
-                (p.w / 2f).toInt(), (p.h / 2f).toInt()
-            )
-            mark.alpha = (p.alpha * alphaMul / 255).coerceIn(0, 255)
-            mark.draw(canvas)
-            canvas.restore()
-        }
-    }
-
-    override fun setAlpha(alpha: Int) {
-        alphaMul = alpha
-        invalidateSelf()
-    }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        mark.colorFilter = colorFilter
-        invalidateSelf()
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

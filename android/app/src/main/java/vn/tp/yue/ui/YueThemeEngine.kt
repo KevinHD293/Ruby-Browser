@@ -1,7 +1,17 @@
 package vn.tp.yue.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import org.json.JSONArray
 import org.json.JSONObject
 import vn.tp.yue.data.YuePrefsClient
@@ -27,6 +37,7 @@ object YueThemeEngine {
     private const val THEMES_DIR = "themes"
     private const val THEME_JSON = "theme.json"
     private const val NTP_BG_FILE = "ntp_bg.img"
+    private const val NTP_BG_WIDE_FILE = "ntp_bg_wide.img"
     private const val TOOLBAR_BG_FILE = "toolbar_bg.img"
 
     data class ThemeSkin(
@@ -46,6 +57,8 @@ object YueThemeEngine {
         val pattern: String = "",
         val patternAlpha: Int = 36,
         val ntpImagePath: String = "",
+        val ntpWideImagePath: String = "",
+        val wallpaperAnchor: String = "center",
         val toolbarImagePath: String = ""
     )
 
@@ -68,9 +81,342 @@ object YueThemeEngine {
     @Volatile
     private var cachedSkin: ThemeSkin? = null
 
+    @Volatile
+    private var cachedWpPath: String = ""
+
+    @Volatile
+    private var cachedWpMtime: Long = 0L
+
+    @Volatile
+    private var cachedWpBmp: Bitmap? = null
+
+    @Volatile
+    private var cachedWpIsLight: Boolean = false
+
+    @Volatile
+    private var cachedWpWidePath: String = ""
+
+    @Volatile
+    private var cachedWpWideMtime: Long = 0L
+
+    @Volatile
+    private var cachedWpWideBmp: Bitmap? = null
+
+    @Volatile
+    private var cachedWpBlurredPath: String = ""
+
+    @Volatile
+    private var cachedWpBlurredMtime: Long = 0L
+
+    @Volatile
+    private var cachedWpBlurredBmp: Bitmap? = null
+
+    @Volatile
+    private var cachedWpWideBlurredPath: String = ""
+
+    @Volatile
+    private var cachedWpWideBlurredMtime: Long = 0L
+
+    @Volatile
+    private var cachedWpWideBlurredBmp: Bitmap? = null
+
+    private val wpLock = Any()
+
+    @Volatile
+    private var cachedWpWideIsLight: Boolean = false
+
     fun invalidateCache() {
-        cachedThemeId = null
-        cachedSkin = null
+        synchronized(wpLock) {
+            cachedThemeId = null
+            cachedSkin = null
+            cachedWpPath = ""
+            cachedWpMtime = 0L
+            cachedWpBmp = null
+            cachedWpIsLight = false
+            cachedWpWidePath = ""
+            cachedWpWideMtime = 0L
+            cachedWpWideBmp = null
+            cachedWpWideIsLight = false
+            cachedWpBlurredPath = ""
+            cachedWpBlurredMtime = 0L
+            cachedWpBlurredBmp = null
+            cachedWpWideBlurredPath = ""
+            cachedWpWideBlurredMtime = 0L
+            cachedWpWideBlurredBmp = null
+        }
+    }
+
+    /** Returns a lightweight (~180px) pre-blurred copy of the active theme wallpaper for frosted NTP cards. */
+    fun loadBlurredThemeWallpaper(ctx: Context, skin: ThemeSkin?, wantWide: Boolean = false): Bitmap? {
+        val widePath = skin?.ntpWideImagePath.orEmpty()
+        val useWide = wantWide && widePath.isNotEmpty() && File(widePath).isFile
+        val path = if (useWide) widePath else skin?.ntpImagePath.orEmpty()
+        if (path.isEmpty()) return null
+        val file = File(path)
+        if (!file.isFile) return null
+        val mtime = file.lastModified()
+        if (useWide) {
+            val c = cachedWpWideBlurredBmp
+            if (c != null && !c.isRecycled && path == cachedWpWideBlurredPath && mtime == cachedWpWideBlurredMtime) return c
+        } else {
+            val c = cachedWpBlurredBmp
+            if (c != null && !c.isRecycled && path == cachedWpBlurredPath && mtime == cachedWpBlurredMtime) return c
+        }
+        val base = loadThemeWallpaper(ctx, skin, wantWide)?.first ?: return null
+        val blurred = blurBitmapFast(base, radius = 6, maxDim = 180) ?: return null
+        synchronized(wpLock) {
+            if (useWide) {
+                cachedWpWideBlurredPath = path
+                cachedWpWideBlurredMtime = mtime
+                cachedWpWideBlurredBmp = blurred
+            } else {
+                cachedWpBlurredPath = path
+                cachedWpBlurredMtime = mtime
+                cachedWpBlurredBmp = blurred
+            }
+        }
+        return blurred
+    }
+
+    /** Fast downscaled 2-pass box blur (API 24+, ~1ms once per wallpaper, ~75 KB RAM). */
+    fun blurBitmapFast(src: Bitmap, radius: Int = 6, maxDim: Int = 180): Bitmap? {
+        if (src.isRecycled || src.width <= 0 || src.height <= 0) return null
+        return runCatching {
+            val scale = maxDim.toFloat() / max(src.width, src.height).toFloat()
+            val w = (src.width * min(scale, 1f)).toInt().coerceAtLeast(16)
+            val h = (src.height * min(scale, 1f)).toInt().coerceAtLeast(16)
+            val small = Bitmap.createScaledBitmap(src, w, h, true)
+            val pixels = IntArray(w * h)
+            val temp = IntArray(w * h)
+            small.getPixels(pixels, 0, w, 0, 0, w, h)
+            if (small !== src) small.recycle()
+            val r = radius.coerceIn(1, 16)
+            val div = r * 2 + 1
+            repeat(2) {
+                // Horizontal pass
+                for (y in 0 until h) {
+                    val row = y * w
+                    var rSum = 0; var gSum = 0; var bSum = 0
+                    for (i in -r..r) {
+                        val c = pixels[row + i.coerceIn(0, w - 1)]
+                        rSum += (c ushr 16) and 0xFF
+                        gSum += (c ushr 8) and 0xFF
+                        bSum += c and 0xFF
+                    }
+                    for (x in 0 until w) {
+                        temp[row + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                        val cOut = pixels[row + (x - r).coerceIn(0, w - 1)]
+                        val cIn = pixels[row + (x + r + 1).coerceIn(0, w - 1)]
+                        rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                        gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                        bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                    }
+                }
+                // Vertical pass
+                for (x in 0 until w) {
+                    var rSum = 0; var gSum = 0; var bSum = 0
+                    for (i in -r..r) {
+                        val c = temp[i.coerceIn(0, h - 1) * w + x]
+                        rSum += (c ushr 16) and 0xFF
+                        gSum += (c ushr 8) and 0xFF
+                        bSum += c and 0xFF
+                    }
+                    for (y in 0 until h) {
+                        pixels[y * w + x] = (0xFF shl 24) or ((rSum / div) shl 16) or ((gSum / div) shl 8) or (bSum / div)
+                        val cOut = temp[(y - r).coerceIn(0, h - 1) * w + x]
+                        val cIn = temp[(y + r + 1).coerceIn(0, h - 1) * w + x]
+                        rSum += ((cIn ushr 16) and 0xFF) - ((cOut ushr 16) and 0xFF)
+                        gSum += ((cIn ushr 8) and 0xFF) - ((cOut ushr 8) and 0xFF)
+                        bSum += (cIn and 0xFF) - (cOut and 0xFF)
+                    }
+                }
+            }
+            Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        }.getOrNull()
+    }
+
+    /** Returns the active theme's downsampled wallpaper bitmap (portrait or wide for tablets/foldables). */
+    fun loadThemeWallpaper(ctx: Context, skin: ThemeSkin?, wantWide: Boolean = false): Pair<Bitmap, Boolean>? {
+        val widePath = skin?.ntpWideImagePath.orEmpty()
+        val useWide = wantWide && widePath.isNotEmpty() && File(widePath).isFile
+        val path = if (useWide) widePath else skin?.ntpImagePath.orEmpty()
+        if (path.isEmpty()) return null
+        val file = File(path)
+        if (!file.isFile) return null
+        val mtime = file.lastModified()
+        if (useWide) {
+            val cached = cachedWpWideBmp
+            if (cached != null && !cached.isRecycled && path == cachedWpWidePath && mtime == cachedWpWideMtime) {
+                return cached to cachedWpWideIsLight
+            }
+        } else {
+            val cached = cachedWpBmp
+            if (cached != null && !cached.isRecycled && path == cachedWpPath && mtime == cachedWpMtime) {
+                return cached to cachedWpIsLight
+            }
+        }
+        synchronized(wpLock) {
+            // Re-check inside lock so concurrent draws never double-decode
+            if (useWide) {
+                val cached = cachedWpWideBmp
+                if (cached != null && !cached.isRecycled && path == cachedWpWidePath && mtime == cachedWpWideMtime) {
+                    return cached to cachedWpWideIsLight
+                }
+            } else {
+                val cached = cachedWpBmp
+                if (cached != null && !cached.isRecycled && path == cachedWpPath && mtime == cachedWpMtime) {
+                    return cached to cachedWpIsLight
+                }
+            }
+            val decoded = runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                val dm = ctx.resources.displayMetrics
+                val targetW = if (useWide) max(dm.widthPixels, dm.heightPixels).coerceAtLeast(1280) else dm.widthPixels.coerceAtLeast(720)
+                val targetH = if (useWide) min(dm.widthPixels, dm.heightPixels).coerceAtLeast(720) else dm.heightPixels.coerceAtLeast(1280)
+                var sample = 1
+                while ((bounds.outWidth / (sample * 2)) >= targetW && (bounds.outHeight / (sample * 2)) >= targetH) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+            }.getOrNull() ?: return null
+            val light = isBitmapLight(decoded)
+            if (useWide) {
+                cachedWpWidePath = path
+                cachedWpWideMtime = mtime
+                cachedWpWideBmp = decoded
+                cachedWpWideIsLight = light
+            } else {
+                cachedWpPath = path
+                cachedWpMtime = mtime
+                cachedWpBmp = decoded
+                cachedWpIsLight = light
+            }
+            return decoded to light
+        }
+    }
+
+    /**
+     * Unified theme artwork backdrop Drawable for all UI screens (NTP, Settings, Store, Tab Switcher, Sheets, A Yue AI):
+     * automatically picks the wide `16:10` artwork (`ntp_bg_wide.img`) on unfolded foldables / landscape tablets,
+     * honors `wallpaperAnchor` (`top` / `center` / `bottom`), applies a tint veil + contrast guard, and supports rounding.
+     */
+    fun createThemeWallpaperDrawable(
+        ctx: Context,
+        palette: YueTheme.Palette,
+        skin: ThemeSkin?,
+        veilColor: Int = palette.bg,
+        veilAlpha: Int = if (palette.isDark) 110 else 120,
+        cornerRadiusDp: Float = 0f,
+        strokeColor: Int = 0,
+        strokeDp: Float = 0f
+    ): Drawable? {
+        val hasPortrait = skin?.ntpImagePath?.isNotEmpty() == true && File(skin.ntpImagePath).isFile
+        val hasWide = skin?.ntpWideImagePath?.isNotEmpty() == true && File(skin.ntpWideImagePath).isFile
+        if (!hasPortrait && !hasWide) return null
+        val appCtx = ctx.applicationContext ?: ctx
+        val cfgCtxRef = java.lang.ref.WeakReference(ctx)
+        val anchorY = when (skin?.wallpaperAnchor) {
+            "bottom" -> 0.80f
+            "top" -> 0.20f
+            else -> 0.50f
+        }
+        val radiusPx = if (cornerRadiusDp > 0f) YueTheme.dpF(ctx, cornerRadiusDp) else 0f
+        val strokePx = if (strokeColor != 0 && strokeDp > 0f) YueTheme.dpF(ctx, strokeDp) else 0f
+        val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val veilPaint = Paint()
+        val strokePaint = if (strokePx > 0f) Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = strokeColor
+            strokeWidth = strokePx
+        } else null
+        val matrix = Matrix()
+        val rect = RectF()
+        val clipPath = Path()
+        return object : Drawable() {
+            override fun draw(canvas: Canvas) {
+                val b = bounds
+                val vw = b.width().toFloat()
+                val vh = b.height().toFloat()
+                if (vw <= 0f || vh <= 0f) return
+                // Base wide vs portrait on WINDOW/SCREEN configuration (not short Bottom Sheet / collapsed card height!)
+                // so a portrait phone strictly decodes ONLY the single portrait bitmap across the entire app.
+                val cfg = (cfgCtxRef.get() ?: appCtx).resources.configuration
+                val wantWide = cfg.screenWidthDp >= cfg.screenHeightDp * 0.85f
+                val chosen = (if (wantWide && hasWide) {
+                    loadThemeWallpaper(appCtx, skin, wantWide = true)
+                } else {
+                    loadThemeWallpaper(appCtx, skin, wantWide = false)
+                }) ?: (if (hasWide) loadThemeWallpaper(appCtx, skin, wantWide = true) else null) ?: return
+                val bmp = chosen.first
+                val isLight = chosen.second
+                if (bmp.isRecycled) return
+
+                val bw = bmp.width.toFloat()
+                val bh = bmp.height.toFloat()
+                val scale = max(vw / bw, vh / bh)
+                val dx = (vw - bw * scale) * 0.5f + b.left
+                val dy = (vh - bh * scale) * anchorY + b.top
+                matrix.setScale(scale, scale)
+                matrix.postTranslate(dx, dy)
+
+                val effVeil = when {
+                    palette.isDark && isLight -> maxOf(veilAlpha, 190)
+                    !palette.isDark && !isLight -> maxOf(veilAlpha, 190)
+                    else -> veilAlpha
+                }.coerceIn(0, 240)
+                veilPaint.color = YueTheme.withAlpha(veilColor, effVeil)
+
+                val save = canvas.save()
+                if (radiusPx > 0f) {
+                    rect.set(b)
+                    clipPath.reset()
+                    clipPath.addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW)
+                    canvas.clipPath(clipPath)
+                } else {
+                    canvas.clipRect(b)
+                }
+                canvas.drawBitmap(bmp, matrix, imgPaint)
+                if (effVeil > 0) canvas.drawRect(b, veilPaint)
+                if (strokePaint != null) {
+                    rect.set(b)
+                    rect.inset(strokePx * 0.5f, strokePx * 0.5f)
+                    if (radiusPx > 0f) canvas.drawRoundRect(rect, radiusPx, radiusPx, strokePaint)
+                    else canvas.drawRect(rect, strokePaint)
+                }
+                canvas.restoreToCount(save)
+            }
+
+            override fun setAlpha(alpha: Int) {
+                imgPaint.alpha = alpha
+            }
+
+            override fun setColorFilter(colorFilter: ColorFilter?) {
+                imgPaint.colorFilter = colorFilter
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+        }
+    }
+
+    private fun isBitmapLight(bmp: Bitmap): Boolean {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return false
+        var sum = 0.0
+        var count = 0
+        val steps = 8
+        for (iy in 0 until steps) {
+            val y = ((iy + 0.5f) * h / steps).toInt().coerceIn(0, h - 1)
+            for (ix in 0 until steps) {
+                val x = ((ix + 0.5f) * w / steps).toInt().coerceIn(0, w - 1)
+                val px = bmp.getPixel(x, y)
+                sum += relativeLuminance(px)
+                count++
+            }
+        }
+        return count > 0 && (sum / count) >= 0.55
     }
 
     fun activeThemeId(ctx: Context): String =
@@ -98,7 +444,8 @@ object YueThemeEngine {
                 json = json,
                 fallbackId = id,
                 ntpPath = File(dir, NTP_BG_FILE).takeIf { it.exists() }?.absolutePath.orEmpty(),
-                toolbarPath = File(dir, TOOLBAR_BG_FILE).takeIf { it.exists() }?.absolutePath.orEmpty()
+                toolbarPath = File(dir, TOOLBAR_BG_FILE).takeIf { it.exists() }?.absolutePath.orEmpty(),
+                ntpWidePath = File(dir, NTP_BG_WIDE_FILE).takeIf { it.exists() }?.absolutePath.orEmpty()
             )
         }.getOrNull()
         cachedThemeId = id
@@ -222,17 +569,33 @@ object YueThemeEngine {
 
             val dir = themeDir(ctx, id).apply { mkdirs() }
             var ntpPath = ""
+            var ntpWidePath = ""
             var toolbarPath = ""
+            val ntpObj = normalized.optJSONObject("ntp")
             val ntpRef = if (isFirefox) {
                 rawJson.optJSONObject("theme")?.optJSONObject("images")?.optString("theme_ntp_background").orEmpty()
             } else {
-                normalized.optJSONObject("ntp")?.optString("backgroundImage").orEmpty()
+                ntpObj?.optString("backgroundImage").orEmpty().ifEmpty {
+                    ntpObj?.optString("wallpaper").orEmpty()
+                }
             }
             if (ntpRef.isNotEmpty()) {
                 entries[ntpRef.trimStart('/')]?.let { img ->
                     val f = File(dir, NTP_BG_FILE)
                     f.writeBytes(img)
                     ntpPath = f.absolutePath
+                }
+            }
+            val ntpWideRef = if (isFirefox) "" else {
+                ntpObj?.optString("backgroundImageWide").orEmpty().ifEmpty {
+                    ntpObj?.optString("wallpaperWide").orEmpty()
+                }
+            }
+            if (ntpWideRef.isNotEmpty()) {
+                entries[ntpWideRef.trimStart('/')]?.let { img ->
+                    val f = File(dir, NTP_BG_WIDE_FILE)
+                    f.writeBytes(img)
+                    ntpWidePath = f.absolutePath
                 }
             }
             val tbRef = if (isFirefox) {
@@ -250,7 +613,7 @@ object YueThemeEngine {
 
             File(dir, THEME_JSON).writeText(normalized.toString(2), Charsets.UTF_8)
             invalidateCache()
-            parseYueThemeObject(normalized, id, ntpPath, toolbarPath)
+            parseYueThemeObject(normalized, id, ntpPath, toolbarPath, ntpWidePath)
         }
     }
 
@@ -376,7 +739,8 @@ object YueThemeEngine {
         json: JSONObject,
         fallbackId: String,
         ntpPath: String,
-        toolbarPath: String
+        toolbarPath: String,
+        ntpWidePath: String = ""
     ): ThemeSkin {
         val c = json.optJSONObject("colors") ?: JSONObject()
         val isDark = json.optBoolean("isDark", false)
@@ -427,6 +791,8 @@ object YueThemeEngine {
             pattern = ntp.optString("pattern", "").trim(),
             patternAlpha = ntp.optInt("patternAlpha", 36).coerceIn(10, 120),
             ntpImagePath = ntpPath,
+            ntpWideImagePath = ntpWidePath,
+            wallpaperAnchor = ntp.optString("anchor", "center").trim().lowercase(),
             toolbarImagePath = toolbarPath
         )
     }

@@ -26,6 +26,7 @@ object YuePasswordVault {
 
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "yue_pwd_aes_v1"
+    private const val KEY_ALIAS_BIO = "yue_pwd_aes_v3_bio"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
     private fun getOrCreateKey(): SecretKey {
@@ -45,6 +46,80 @@ object YuePasswordVault {
         return kg.generateKey()
     }
 
+    /** Optional user-authentication-required AES-256-GCM key for API 28+ BiometricPrompt CryptoObject. */
+    fun getOrCreateBiometricKey(): SecretKey? {
+        if (android.os.Build.VERSION.SDK_INT < 28) return null
+        return runCatching {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            (ks.getKey(KEY_ALIAS_BIO, null) as? SecretKey)?.let { return it }
+            val builder = KeyGenParameterSpec.Builder(
+                KEY_ALIAS_BIO,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setUserAuthenticationRequired(true)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                builder.setUserAuthenticationParameters(
+                    15,
+                    KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                builder.setUserAuthenticationValidityDurationSeconds(15)
+            }
+            val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            kg.init(builder.build())
+            kg.generateKey()
+        }.getOrNull()
+    }
+
+    fun prepareBiometricEncryptCipher(): Cipher? {
+        if (android.os.Build.VERSION.SDK_INT < 28) return null
+        val key = getOrCreateBiometricKey() ?: return null
+        return runCatching {
+            Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, key)
+            }
+        }.getOrNull()
+    }
+
+    fun isBiometricCryptoAvailable(ctx: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 28) return false
+        val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager ?: return false
+        return km.isDeviceSecure && getOrCreateBiometricKey() != null
+    }
+
+    fun prepareBiometricDecryptCipher(entry: YuePrefsClient.CredentialEntry): Cipher? {
+        if (!entry.passwordEnc.startsWith("v3:")) return null
+        val parts = entry.passwordEnc.split(':', limit = 3)
+        if (parts.size != 3) return null
+        val key = getOrCreateBiometricKey() ?: return null
+        return runCatching {
+            val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+            Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                updateAAD(aadBytes(entry.host, entry.username))
+            }
+        }.getOrNull()
+    }
+
+    fun encryptForBiometric(host: String, username: String, plain: String, unlockedCipher: Cipher): String {
+        unlockedCipher.updateAAD(aadBytes(host, username))
+        val iv = unlockedCipher.iv
+        val sealed = unlockedCipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val ivB64 = Base64.encodeToString(iv, Base64.NO_WRAP)
+        val ctB64 = Base64.encodeToString(sealed, Base64.NO_WRAP)
+        return "v3:$ivB64:$ctB64"
+    }
+
+    fun isSupportedTokenFormat(token: String): Boolean {
+        val parts = token.split(':', limit = 3)
+        return parts.size == 3 && (parts[0] == "v1" || parts[0] == "v2" || parts[0] == "v3") &&
+            parts[1].isNotEmpty() && parts[2].isNotEmpty()
+    }
+
     private fun aadBytes(host: String, username: String): ByteArray =
         "${host.lowercase()}|$username".toByteArray(Charsets.UTF_8)
 
@@ -59,19 +134,23 @@ object YuePasswordVault {
         return "v2:$ivB64:$ctB64"
     }
 
-    fun decryptEntry(entry: YuePrefsClient.CredentialEntry): String {
+    fun decryptEntry(entry: YuePrefsClient.CredentialEntry, unlockedCipher: Cipher? = null): String {
         val token = entry.passwordEnc
+        val isV3 = token.startsWith("v3:")
         val isV2 = token.startsWith("v2:")
-        if (!isV2 && !token.startsWith("v1:")) return ""
+        if (!isV3 && !isV2 && !token.startsWith("v1:")) return ""
         val parts = token.split(':', limit = 3)
         if (parts.size != 3) return ""
         return runCatching {
-            val iv = Base64.decode(parts[1], Base64.NO_WRAP)
             val sealed = Base64.decode(parts[2], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            if (isV2) {
-                cipher.updateAAD(aadBytes(entry.host, entry.username))
+            val cipher = if (isV3) {
+                unlockedCipher ?: prepareBiometricDecryptCipher(entry) ?: return@runCatching ""
+            } else {
+                val iv = Base64.decode(parts[1], Base64.NO_WRAP)
+                Cipher.getInstance(TRANSFORMATION).apply {
+                    init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+                    if (isV2) updateAAD(aadBytes(entry.host, entry.username))
+                }
             }
             String(cipher.doFinal(sealed), Charsets.UTF_8)
         }.getOrDefault("")
@@ -136,17 +215,38 @@ object YuePasswordVault {
         return chars.joinToString("")
     }
 
-    fun saveLogin(ctx: Context, urlOrHost: String, username: String, plainPassword: String): Boolean {
+    fun saveLogin(
+        ctx: Context,
+        urlOrHost: String,
+        username: String,
+        plainPassword: String,
+        unlockedBioCipher: Cipher? = null
+    ): Boolean {
         val host = extractCleanHost(urlOrHost)
         val u = username.trim()
         if (host.isEmpty() || u.isEmpty() || plainPassword.isEmpty()) return false
-        val enc = runCatching { encryptFor(host, u, plainPassword) }.getOrDefault("")
+        val enc = runCatching {
+            if (unlockedBioCipher != null) encryptForBiometric(host, u, plainPassword, unlockedBioCipher)
+            else encryptFor(host, u, plainPassword)
+        }.getOrDefault("")
         if (enc.isEmpty()) return false
         YuePrefsClient.saveCredential(ctx, host, u, enc)
         return true
     }
 
-    /** Matches exact host as well as `www.`/`m.` and parent/subdomain siblings (e.g. facebook.com <-> m.facebook.com). */
+    fun isExactHostMatch(pageUrlOrHost: String, entryHost: String): Boolean {
+        val pageHost = extractHostJvm(pageUrlOrHost)
+        val credHost = extractHostJvm(entryHost)
+        return pageHost.isNotEmpty() && pageHost == credHost
+    }
+
+    private fun extractHostJvm(raw: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ""
+        val withScheme = if ("://" in t) t else "https://$t"
+        return runCatching { java.net.URI(withScheme).host?.lowercase().orEmpty() }.getOrDefault("")
+    }
+
     fun hostsMatchForCredential(pageUrlOrHost: String, entryHost: String): Boolean {
         val pageHost = YueNative.nativeExtractHost(pageUrlOrHost).lowercase()
         val credHost = YueNative.nativeExtractHost(entryHost).lowercase()

@@ -149,10 +149,31 @@
       }
     }
 
+    var procTimer = 0;
+    var procObserver = null;
+    var idleStopAt = Date.now() + 25000;
     function schedule() {
-      if (scheduled) return;
-      scheduled = true;
-      requestAnimationFrame(runPass);
+      if (scheduled || procTimer) return;
+      if (Date.now() > idleStopAt) {
+        if (procObserver) { try { procObserver.disconnect(); } catch (_) {} procObserver = null; }
+        return;
+      }
+      procTimer = setTimeout(function () {
+        procTimer = 0;
+        if (scheduled) return;
+        scheduled = true;
+        requestAnimationFrame(runPass);
+      }, 150);
+    }
+
+    function attachObserver() {
+      if (procObserver || !document.documentElement) return;
+      procObserver = new MutationObserver(schedule);
+      procObserver.observe(document.documentElement, { childList: true, subtree: true });
+      window.addEventListener('pagehide', function () {
+        if (procTimer) { clearTimeout(procTimer); procTimer = 0; }
+        if (procObserver) { try { procObserver.disconnect(); } catch (_) {} procObserver = null; }
+      }, { once: true });
     }
 
     if (document.readyState === 'loading') {
@@ -161,13 +182,9 @@
       runPass();
     }
     if (document.documentElement) {
-      new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
+      attachObserver();
     } else {
-      document.addEventListener('DOMContentLoaded', function () {
-        if (document.documentElement) {
-          new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
-        }
-      }, { once: true });
+      document.addEventListener('DOMContentLoaded', attachObserver, { once: true });
     }
   }
 
@@ -200,10 +217,12 @@
     if (window.__yueDesktopApplied) return;
     window.__yueDesktopApplied = true;
     try {
+      var uaMatch = /Chrome\/(\d+)/.exec(navigator.userAgent || '');
+      var major = uaMatch ? uaMatch[1] : '136';
       var fakeUaData = {
         brands: [
-          { brand: 'Chromium', version: '136' },
-          { brand: 'Google Chrome', version: '136' },
+          { brand: 'Chromium', version: major },
+          { brand: 'Google Chrome', version: major },
           { brand: 'Not.A/Brand', version: '99' }
         ],
         mobile: false,
@@ -217,7 +236,7 @@
             architecture: 'x86',
             bitness: '64',
             model: '',
-            uaFullVersion: '136.0.0.0'
+            uaFullVersion: major + '.0.0.0'
           });
         },
         toJSON: function () { return { brands: fakeUaData.brands, mobile: false, platform: 'Windows' }; }

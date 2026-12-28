@@ -124,6 +124,36 @@ object YueNetBypass {
     fun rememberedSites(ctx: Context): List<String> =
         YuePrefsClient.getString(ctx, YuePrefsClient.KEY_ISP_BYPASS_HOSTS, "").split('\n').filter { it.isNotBlank() }
 
+    /** Removes a single remembered site/host entry and updates the active proxy override. */
+    fun remove(ctx: Context, entry: String) {
+        val target = entry.trim().lowercase()
+        val saved = synchronized(hosts) {
+            hosts.remove(target)
+            hosts.joinToString("\n")
+        }
+        if (remember) YuePrefsClient.putString(ctx, YuePrefsClient.KEY_ISP_BYPASS_HOSTS, saved)
+        main.post { sync(ctx) }
+    }
+
+    /** Normalizes a user-typed domain or URL into a clean public hostname, or null if invalid. */
+    internal fun normalizeManualHost(raw: String): String? {
+        var s = raw.trim().lowercase()
+        if (s.isEmpty() || s.any { it.isWhitespace() }) return null
+        val schemeIdx = s.indexOf("://")
+        if (schemeIdx >= 0) s = s.substring(schemeIdx + 3)
+        s = s.substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@')
+        if (s.startsWith("[") || s.contains(':')) {
+            val hostPart = if (s.startsWith("[")) return null else s.substringBefore(':')
+            s = hostPart
+        }
+        s = s.removePrefix("*.").removePrefix(".").trimEnd('.')
+        if (s.isEmpty() || '.' !in s || s == "localhost") return null
+        if (s.all { it.isDigit() || it == '.' }) return null
+        val labelRe = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+        if (s.split('.').any { !labelRe.matches(it) }) return null
+        return s
+    }
+
     fun forgetSites(ctx: Context) {
         synchronized(hosts) { hosts.clear() }
         YuePrefsClient.putString(ctx, YuePrefsClient.KEY_ISP_BYPASS_HOSTS, "")
@@ -133,7 +163,7 @@ object YueNetBypass {
     /** A failure that a block could explain, on a name that can be blocked, while there is a network. */
     fun worthChecking(ctx: Context, host: String, errorCode: Int): Boolean {
         if (host.isEmpty() || '.' !in host || state(ctx) == STATE_OFF) return false
-        if (errorCode !in CONNECT_ERRORS || YueNative.nativeIsLoopbackOrPrivate("https://$host/")) return false
+        if ((errorCode !in CONNECT_ERRORS && !YueBlockCheck.worthChecking(errorCode)) || YueNative.nativeIsLoopbackOrPrivate("https://$host/")) return false
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         return cm.activeNetwork != null
     }

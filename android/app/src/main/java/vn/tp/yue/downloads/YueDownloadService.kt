@@ -57,7 +57,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class YueDownloadService : Service() {
 
-    private data class SegState(
+    internal data class SegState(
         val start: Long,
         @Volatile var cur: Long,
         /** Moves down when a free thread takes over the second half of this range. */
@@ -164,6 +164,7 @@ class YueDownloadService : Service() {
         queueExecutor.execute {
             when {
                 ctrl.isHls -> executeHlsTask(ctrl)
+                YueDash.isMpdUrl(ctrl.url) -> executeMpdTask(ctrl)
                 ctrl.audioUrl.isNotEmpty() -> executeDashTask(ctrl)
                 else -> executeHttpTask(ctrl)
             }
@@ -529,7 +530,30 @@ class YueDownloadService : Service() {
             var success = false
             var rangedProgressKept = false
 
-            if (acceptRanges && totalBytes >= MULTI_THRESHOLD_BYTES && (maxThreads > 1 || savedSegments != null)) {
+            val gvClen = if (GoogleVideoChunker.isGoogleVideoPlayback(resolvedUrl)) GoogleVideoChunker.parseClen(resolvedUrl) else 0L
+            if (gvClen >= MULTI_THRESHOLD_BYTES && maxThreads > 1) {
+                val segs = java.util.concurrent.CopyOnWriteArrayList(
+                    savedSegments ?: GoogleVideoChunker.buildChunks(gvClen)
+                )
+                activeSegs = segs
+                totalBytes = gvClen
+                success = runGoogleVideoChunkedDownload(
+                    ctrl, resolvedUrl, finalName, finalMime, partFile, metaFile, gvClen, ua, segs, maxThreads.coerceIn(1, 6), reportProgress = true
+                )
+                if (!success && !ctrl.cancelFlag.get()) {
+                    if (currentDownloadedBytes(partFile, segs) > 0L) {
+                        rangedProgressKept = true
+                    } else {
+                        if (DirectStore.isDirect(this, partFile)) {
+                            runCatching { RandomAccessFile(partFile, "rw").use { it.setLength(0L) } }
+                            runCatching { metaFile.delete() }
+                        } else {
+                            cleanupPartFiles(partFile)
+                        }
+                        activeSegs = null
+                    }
+                }
+            } else if (acceptRanges && totalBytes >= MULTI_THRESHOLD_BYTES && (maxThreads > 1 || savedSegments != null)) {
                 // Copy-on-write: threads split ranges while progress is read from other threads.
                 val segs = java.util.concurrent.CopyOnWriteArrayList(savedSegments ?: buildInitialSegments(totalBytes, maxThreads))
                 activeSegs = segs
@@ -550,6 +574,22 @@ class YueDownloadService : Service() {
                         }
                         activeSegs = null
                     }
+                }
+            } else if (!acceptRanges && totalBytes <= 0L && maxThreads > 1 &&
+                !DownloadHeaders.isOneShotProxyUrl(resolvedUrl) && !GoogleVideoChunker.isGoogleVideoPlayback(resolvedUrl)
+            ) {
+                // Signed CDNs (Facebook, IG, Bilibili, TikTok, S3, R2, CloudFront...): skip HEAD and open
+                // one zero-waste GET Range 0..1MB. On 206 >= 2MB, immediately promote remaining bytes to multi-thread!
+                val promo = runZeroWasteRangedPromote(
+                    ctrl, resolvedUrl, finalName, finalMime, partFile, metaFile, ua, maxThreads, reportProgress = true
+                )
+                if (promo.handled) {
+                    success = promo.ok
+                    rangedProgressKept = promo.keptRanged
+                    if (promo.segs != null) activeSegs = promo.segs
+                    if (ctrl.resolvedName.isNotBlank()) finalName = ctrl.resolvedName
+                    if (ctrl.resolvedMime.isNotBlank()) finalMime = ctrl.resolvedMime
+                    if (ctrl.resolvedTotal > 0L) totalBytes = ctrl.resolvedTotal
                 }
             }
 
@@ -585,8 +625,15 @@ class YueDownloadService : Service() {
             }
 
             if (success && partFile.exists() && (totalBytes == 0L || partFile.length() > 0L)) {
-                val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(applicationContext, ctrl.taskId, partFile, finalName, finalMime, ctrl.incognito)
                 val direct = DirectStore.isDirect(this, partFile)
+                if (!direct) {
+                    val fixed = YueFileType.fixNameForFile(finalName, partFile, finalMime)
+                    if (fixed != finalName) {
+                        finalName = fixed
+                        finalMime = YueFileType.mimeOr(finalName, finalMime)
+                    }
+                }
+                val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(applicationContext, ctrl.taskId, partFile, finalName, finalMime, ctrl.incognito)
                 val wantsOpus = finalName.endsWith(".opus", ignoreCase = true) ||
                     ctrl.mimeType.equals("audio/opus", ignoreCase = true)
                 val mp3Out = if (ctrl.convertToMp3) {
@@ -690,34 +737,47 @@ class YueDownloadService : Service() {
                 }
 
                 // Threads with nothing left to take simply stop.
+                // Live worker count lets a 403/429/503 refusal hand its range back to surviving workers.
                 val workers = threads.coerceIn(1, 8)
+                val liveWorkers = java.util.concurrent.atomic.AtomicInteger(workers)
                 val latch = CountDownLatch(workers)
 
                 repeat(workers) {
                     segmentPool.execute {
                         try {
+                            val retry = YueNetRetry()
                             while (!ctrl.cancelFlag.get()) {
                                 val seg = claimNext() ?: break
                                 var ok = false
-                                var attempt = 0
-                                var rounds = 0
-                                while (attempt < MAX_ATTEMPTS && rounds < MAX_ROUNDS && !ok && !ctrl.cancelFlag.get()) {
-                                    attempt++
-                                    rounds++
+                                var handedBack = false
+                                while (!ok && !ctrl.cancelFlag.get()) {
                                     val before = seg.cur
                                     ok = downloadSegmentIntoChannel(
                                         ctrl, urlStr, ua, etag, seg, segments, channel, totalBytes,
                                         doneSum, lastSpeedSampleBytes, lastSpeedSampleMs, lastSpeedBps,
                                         lastMetaWriteMs, metaLock, metaFile, filename, mime
                                     )
-                                    if (!ok && seg.cur > before) attempt = 0
+                                    if (!ok && seg.cur > before) retry.gained(seg.cur - before)
                                     if (!ok && offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); break }
+                                    val httpCode = DownloadNetwork.http(ctrl.error)
+                                    if (!ok && (httpCode == 403 || httpCode == 429 || httpCode == 503) && liveWorkers.get() > 1) {
+                                        // Hand range back to surviving connections instead of failing the download.
+                                        synchronized(metaLock) { seg.claimed = false }
+                                        liveWorkers.decrementAndGet()
+                                        handedBack = true
+                                        break
+                                    }
                                     if (!ok && hopeless(ctrl)) break
-                                    if (!ok && !ctrl.cancelFlag.get()) backoff(ctrl, attempt)
+                                    if (!ok && !ctrl.cancelFlag.get()) {
+                                        try {
+                                            retry.waitOrThrow(java.io.IOException("seg retry")) { ctrl.cancelFlag.get() }
+                                        } catch (_: Exception) {
+                                            break
+                                        }
+                                    }
                                 }
                                 if (!ok) {
-                                    // Leave the range for another thread; this one stops.
-                                    synchronized(metaLock) { seg.claimed = false }
+                                    if (!handedBack) synchronized(metaLock) { seg.claimed = false }
                                     break
                                 }
                             }
@@ -766,6 +826,11 @@ class YueDownloadService : Service() {
                 }
                 return false
             }
+            val cr = conn.getHeaderField("Content-Range").orEmpty().trim()
+            if (cr.isNotEmpty() && !cr.startsWith("bytes ${seg.cur}-", ignoreCase = true)) {
+                ctrl.note(DownloadNetwork.ERR_CHANGED)
+                return false
+            }
             val buf = ByteArray(64 * 1024)
             conn.inputStream.use { input ->
                 while (!ctrl.cancelFlag.get() && seg.cur <= seg.end) {
@@ -807,6 +872,296 @@ class YueDownloadService : Service() {
         }
     }
 
+    private fun runGoogleVideoChunkedDownload(
+        ctrl: TaskControl,
+        urlStr: String,
+        filename: String,
+        mime: String,
+        partFile: File,
+        metaFile: File,
+        totalBytes: Long,
+        ua: String,
+        chunks: java.util.concurrent.CopyOnWriteArrayList<SegState>,
+        threads: Int,
+        reportProgress: Boolean
+    ): Boolean {
+        return try {
+            RandomAccessFile(partFile, "rw").use { raf ->
+                if (raf.length() != totalBytes) raf.setLength(totalBytes)
+                val channel = raf.channel
+                val doneSum = AtomicLong(chunks.sumOf { (it.cur - it.start).coerceAtLeast(0L) })
+                val lastSpeedBytes = AtomicLong(doneSum.get())
+                val lastSpeedMs = AtomicLong(System.currentTimeMillis())
+                val lastSpeedBps = AtomicLong(0L)
+                val lastMetaMs = AtomicLong(0L)
+                val metaLock = Any()
+                if (chunks.none { it.cur <= it.end }) return true
+                chunks.forEach { it.claimed = false }
+
+                fun claimNext(): SegState? = synchronized(metaLock) {
+                    chunks.firstOrNull { !it.claimed && it.cur <= it.end }?.also { it.claimed = true }
+                }
+
+                val workers = threads.coerceIn(1, 6)
+                val liveWorkers = java.util.concurrent.atomic.AtomicInteger(workers)
+                val latch = CountDownLatch(workers)
+                val failedFatal = java.util.concurrent.atomic.AtomicBoolean(false)
+
+                repeat(workers) {
+                    segmentPool.execute {
+                        try {
+                            val retry = YueNetRetry()
+                            while (!ctrl.cancelFlag.get() && !failedFatal.get()) {
+                                val seg = claimNext() ?: break
+                                var ok = false
+                                var handedBack = false
+                                while (!ok && !ctrl.cancelFlag.get() && !failedFatal.get()) {
+                                    val before = seg.cur
+                                    var conn: HttpURLConnection? = null
+                                    try {
+                                        val chunkUrl = GoogleVideoChunker.withRangeQuery(urlStr, seg.cur, seg.end)
+                                        val res = openRedirectAwareWithCode(
+                                            urlStr = chunkUrl,
+                                            referer = ctrl.refererUrl,
+                                            incognito = ctrl.incognito,
+                                            ua = ua,
+                                            method = "GET",
+                                            rangeHeader = null,
+                                            ifRange = "",
+                                            ctrl = ctrl
+                                        )
+                                        conn = res.conn
+                                        val code = res.code
+                                        if (conn != null && (code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL)) {
+                                            val buf = ByteArray(128 * 1024)
+                                            conn.inputStream.use { input ->
+                                                while (!ctrl.cancelFlag.get() && seg.cur <= seg.end) {
+                                                    val maxRead = ((seg.end - seg.cur) + 1L).coerceAtMost(buf.size.toLong()).toInt()
+                                                    val n = input.read(buf, 0, maxRead)
+                                                    if (n <= 0) break
+                                                    val bb = ByteBuffer.wrap(buf, 0, n)
+                                                    var writeOffset = seg.cur
+                                                    synchronized(channel) {
+                                                        while (bb.hasRemaining()) {
+                                                            val w = channel.write(bb, writeOffset)
+                                                            writeOffset += w.toLong()
+                                                        }
+                                                    }
+                                                    seg.cur += n.toLong()
+                                                    SpeedLimiter.take(n)
+                                                    val totalNow = doneSum.addAndGet(n.toLong())
+                                                    if (reportProgress) {
+                                                        reportProgressTick(
+                                                            ctrl.taskId, totalNow, totalBytes, filename, mime,
+                                                            lastSpeedBytes, lastSpeedMs, lastSpeedBps
+                                                        )
+                                                    }
+                                                    val now = System.currentTimeMillis()
+                                                    if (now - lastMetaMs.get() >= 1500L) {
+                                                        lastMetaMs.set(now)
+                                                        synchronized(metaLock) { writeMeta(metaFile, urlStr, totalBytes, "", chunks) }
+                                                    }
+                                                }
+                                            }
+                                            ok = seg.cur > seg.end
+                                        }
+                                    } catch (_: Exception) {
+                                        ok = false
+                                    } finally {
+                                        conn?.disconnect()
+                                    }
+                                    if (!ok && seg.cur > before) retry.gained(seg.cur - before)
+                                    if (!ok && offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); break }
+                                    val httpCode = DownloadNetwork.http(ctrl.error)
+                                    if (!ok && (httpCode == 403 || httpCode == 429 || httpCode == 503) && liveWorkers.get() > 1) {
+                                        synchronized(metaLock) { seg.claimed = false }
+                                        liveWorkers.decrementAndGet()
+                                        handedBack = true
+                                        break
+                                    }
+                                    if (!ok && hopeless(ctrl)) { failedFatal.set(true); break }
+                                    if (!ok && !ctrl.cancelFlag.get()) {
+                                        try {
+                                            retry.waitOrThrow(java.io.IOException("gv chunk retry")) { ctrl.cancelFlag.get() }
+                                        } catch (_: Exception) {
+                                            break
+                                        }
+                                    }
+                                }
+                                if (!ok) {
+                                    if (!handedBack) synchronized(metaLock) { seg.claimed = false }
+                                    break
+                                }
+                            }
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                latch.await()
+                channel.force(true)
+                synchronized(metaLock) { writeMeta(metaFile, urlStr, totalBytes, "", chunks) }
+                !ctrl.cancelFlag.get() && chunks.all { it.cur > it.end }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private data class RangedPromoteOutcome(
+        val handled: Boolean,
+        val ok: Boolean = false,
+        val keptRanged: Boolean = false,
+        val segs: java.util.concurrent.CopyOnWriteArrayList<SegState>? = null
+    )
+
+    /**
+     * Zero-waste probe + transfer for signed media CDNs (Facebook, IG, Bilibili, TikTok, S3, R2, CloudFront):
+     * sends one `GET` with `Range: bytes=0-1048575`.
+     * - On `206` with total >= 2 MB: keeps the downloaded first MB and promotes remaining bytes to multi-thread!
+     * - On `200`: keeps reading the exact same response stream straight to EOF (0 extra requests).
+     * - On error / 403 / 416: returns `handled = false` so `runSingleStreamDownload` runs its full ladder.
+     */
+    private fun runZeroWasteRangedPromote(
+        ctrl: TaskControl,
+        urlStr: String,
+        filename: String,
+        mime: String,
+        partFile: File,
+        metaFile: File,
+        ua: String,
+        maxThreads: Int,
+        reportProgress: Boolean
+    ): RangedPromoteOutcome {
+        if (partFile.exists() && partFile.length() > 0L) return RangedPromoteOutcome(handled = false)
+        val cleanMobileUa = UserAgentManager.cleanMobileUserAgent(applicationContext)
+        val ruleRef = vn.tp.yue.media.SniffRules.refererHeader(ctrl.refererUrl)
+        val profile = DownloadHeaders.buildHeaderProfiles(urlStr, ctrl.refererUrl, ua, cleanMobileUa, ruleRef)
+            .firstOrNull() ?: DownloadHeaders.HeaderProfile("default", ruleRef, "", ua)
+        var conn: HttpURLConnection? = null
+        val probeEnd = 1024L * 1024L - 1L
+        var promotedTotal = -1L
+        var promotedFinalUrl = urlStr
+        var promotedEtag = ""
+        var promotedName = filename
+        var promotedMime = mime
+        var writtenFirst = 0L
+        try {
+            val res = openRedirectAwareWithCode(
+                urlStr = urlStr,
+                referer = profile.referer,
+                incognito = ctrl.incognito,
+                ua = profile.userAgent,
+                method = "GET",
+                rangeHeader = "bytes=0-$probeEnd",
+                ifRange = "",
+                ctrl = ctrl,
+                origin = profile.origin,
+                useRawReferer = true,
+                recordHttpError = false
+            )
+            conn = res.conn ?: return RangedPromoteOutcome(handled = false)
+            val code = conn.responseCode
+            if (code != HttpURLConnection.HTTP_PARTIAL && code != HttpURLConnection.HTTP_OK) {
+                return RangedPromoteOutcome(handled = false)
+            }
+            val ctRaw = conn.contentType?.substringBefore(';')?.trim().orEmpty()
+            if (DownloadHeaders.isUnexpectedHtml(filename, mime, ctRaw)) {
+                return RangedPromoteOutcome(handled = false)
+            }
+            promotedFinalUrl = conn.url?.toString() ?: urlStr
+            val cd = conn.getHeaderField("Content-Disposition").orEmpty()
+            promotedMime = if (ctRaw.isNotBlank() && ctRaw != "application/octet-stream") {
+                ctRaw.also { ctrl.resolvedMime = it }
+            } else mime
+            val noExt = !filename.contains('.') || filename == "yue_download"
+            val suggested = DownloadCoordinator.resolveSmartFileName(promotedFinalUrl, cd, promotedMime, "")
+            promotedName = if (suggested.isNotBlank() && (cd.isNotBlank() || filename.endsWith(".bin", ignoreCase = true) || noExt)) {
+                suggested.also { ctrl.resolvedName = it }
+            } else filename
+            promotedEtag = conn.getHeaderField("ETag").orEmpty()
+            if (code == HttpURLConnection.HTTP_OK) {
+                val contentLen = conn.contentLengthLongCompat()
+                val total = if (contentLen > 0L) contentLen else 0L
+                if (total > 0L) ctrl.resolvedTotal = total
+                val done = AtomicLong(0L)
+                val lastSpeedBytes = AtomicLong(0L)
+                val lastSpeedMs = AtomicLong(System.currentTimeMillis())
+                val lastSpeedBps = AtomicLong(0L)
+                val buf = ByteArray(128 * 1024)
+                FileOutputStream(partFile, false).use { out ->
+                    conn.inputStream.use { input ->
+                        while (!ctrl.cancelFlag.get()) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            SpeedLimiter.take(n)
+                            val curDone = done.addAndGet(n.toLong())
+                            if (reportProgress) {
+                                reportProgressTick(ctrl.taskId, curDone, total, promotedName, promotedMime, lastSpeedBytes, lastSpeedMs, lastSpeedBps)
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+                val ok = !ctrl.cancelFlag.get() && (total <= 0L || done.get() >= total)
+                return RangedPromoteOutcome(handled = true, ok = ok)
+            }
+            // HTTP 206 Partial Content
+            promotedTotal = DownloadHeaders.parseContentRangeTotal(conn.getHeaderField("Content-Range"))
+            if (promotedTotal <= 0L) return RangedPromoteOutcome(handled = false)
+            ctrl.resolvedTotal = promotedTotal
+            val done = AtomicLong(0L)
+            val lastSpeedBytes = AtomicLong(0L)
+            val lastSpeedMs = AtomicLong(System.currentTimeMillis())
+            val lastSpeedBps = AtomicLong(0L)
+            val buf = ByteArray(128 * 1024)
+            FileOutputStream(partFile, false).use { out ->
+                conn.inputStream.use { input ->
+                    while (!ctrl.cancelFlag.get()) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        SpeedLimiter.take(n)
+                        writtenFirst += n.toLong()
+                        val curDone = done.addAndGet(n.toLong())
+                        if (reportProgress) {
+                            reportProgressTick(ctrl.taskId, curDone, promotedTotal, promotedName, promotedMime, lastSpeedBytes, lastSpeedMs, lastSpeedBps)
+                        }
+                    }
+                }
+                out.flush()
+            }
+        } catch (_: Exception) {
+            return RangedPromoteOutcome(handled = false)
+        } finally {
+            conn?.disconnect()
+        }
+        if (ctrl.cancelFlag.get()) return RangedPromoteOutcome(handled = true, ok = false)
+        if (writtenFirst >= promotedTotal) return RangedPromoteOutcome(handled = true, ok = true)
+        if (writtenFirst <= 0L || promotedTotal < MULTI_THRESHOLD_BYTES) {
+            return RangedPromoteOutcome(handled = false)
+        }
+        val remaining = promotedTotal - writtenFirst
+        val tailCount = maxThreads.coerceIn(1, 8)
+        val chunk = remaining / tailCount
+        val segList = ArrayList<SegState>(tailCount + 1)
+        segList += SegState(0L, writtenFirst, writtenFirst - 1L).apply { claimed = true }
+        var pos = writtenFirst
+        for (i in 0 until tailCount) {
+            val end = if (i == tailCount - 1) promotedTotal - 1L else (pos + chunk - 1L)
+            if (pos <= end) segList += SegState(pos, pos, end)
+            pos = end + 1L
+        }
+        val segs = java.util.concurrent.CopyOnWriteArrayList(segList)
+        val ok = runMultiSegmentDownload(
+            ctrl, promotedFinalUrl, promotedName, promotedMime, partFile, metaFile,
+            promotedTotal, promotedEtag, profile.userAgent, segs, maxThreads
+        )
+        val kept = !ok && !ctrl.cancelFlag.get() && segs.sumOf { (it.cur - it.start).coerceAtLeast(0L) } > 0L
+        return RangedPromoteOutcome(handled = true, ok = ok, keptRanged = kept, segs = segs)
+    }
+
     private fun runSingleStreamDownload(
         ctrl: TaskControl,
         urlStr: String,
@@ -832,12 +1187,11 @@ class YueDownloadService : Service() {
         var profileIdx = 0
         var allowRange = true
         var attempt = 0
-        var rounds = 0
         var lastCode = 0
         var sawUnexpectedHtml = false
-        while (!ctrl.cancelFlag.get() && rounds < MAX_ROUNDS) {
+        val netRetry = YueNetRetry()
+        while (!ctrl.cancelFlag.get()) {
             attempt++
-            rounds++
             val before = if (partFile.exists()) partFile.length() else 0L
             val profile = profiles[profileIdx]
             val outcome = singleStreamOnce(
@@ -868,14 +1222,35 @@ class YueDownloadService : Service() {
                 attempt = 0
                 continue
             }
+            // Post-redirect URL refresh when a cached redirect target expires (401/403/404/410).
+            if (urlStr != ctrl.url && YueNetRetry.isRedirectRefreshable(outcome.httpCode) && !ctrl.cancelFlag.get()) {
+                val refreshed = probeRemote(ctrl.url, ctrl.refererUrl, ctrl.incognito, profile.userAgent)
+                if (refreshed != null && refreshed.finalUrl != urlStr && refreshed.finalUrl.startsWith("http")) {
+                    val retryOut = singleStreamOnce(
+                        ctrl, refreshed.finalUrl, filename, mime, partFile,
+                        if (refreshed.totalBytes > 0L) refreshed.totalBytes else knownTotal,
+                        canResume && allowRange, refreshed.etag.ifEmpty { etag }, profile, reportProgress
+                    )
+                    if (retryOut.ok) {
+                        ctrl.error = 0
+                        return true
+                    }
+                }
+            }
 
             // Without ranges a retry starts again from zero, so progress only counts when it is kept.
-            if (canResume && partFile.length() > before) attempt = 0
-            if (attempt >= MAX_ATTEMPTS) break
+            if (canResume && partFile.length() > before) netRetry.gained(partFile.length() - before)
             // Offline: retrying is pointless, the download is parked until the network is back.
             if (offline()) { ctrl.note(DownloadNetwork.ERR_NETWORK); return false }
             if (hopeless(ctrl)) break
-            if (!ctrl.cancelFlag.get()) backoff(ctrl, attempt)
+            if (!ctrl.cancelFlag.get()) {
+                val err = if (lastCode >= 400) YueNetRetry.HttpError(lastCode) else java.io.IOException("stream retry")
+                try {
+                    netRetry.waitOrThrow(err) { ctrl.cancelFlag.get() }
+                } catch (_: Exception) {
+                    break
+                }
+            }
         }
         if (lastCode >= 400) ctrl.note(DownloadNetwork.fromHttp(lastCode))
         else if (sawUnexpectedHtml && ctrl.error == 0) ctrl.note(DownloadNetwork.ERR_SERVER)
@@ -993,9 +1368,10 @@ class YueDownloadService : Service() {
         val muxed = File(dir, "dash_${ctrl.taskId}_mux.mp4")
         val name = ctrl.filename.substringBeforeLast('.').ifBlank { "yue_video" } + ".mp4"
         val mime = "video/mp4"
-        val ua = UserAgentManager.cleanMobileUserAgent(app)
+        val ua = ctrl.userAgent.ifBlank { UserAgentManager.cleanMobileUserAgent(app) }
         val myRun = ctrl.runId
         var dropTemps = false
+        val partProgress = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>() // partName -> (done, total)
         fun saved() = vPart.length() + aPart.length()
         fun record(status: Int, code: Int = 0) = YuePrefsClient.DownloadRecord(
             ctrl.taskId, name, ctrl.url, "", mime, 0L, saved(), status, false, ctrl.refererUrl, "", errorCode = code
@@ -1015,26 +1391,70 @@ class YueDownloadService : Service() {
             refreshProgressNotification(force = true)
 
             val maxThreads = YuePrefsClient.getInt(applicationContext, YuePrefsClient.KEY_DOWNLOAD_THREADS, 4).coerceIn(1, 8)
+            fun updateDashCombinedProgress() {
+                var done = 0L
+                var tot = 0L
+                for ((d, t) in partProgress.values) {
+                    done += d
+                    if (t > 0L) tot += t
+                }
+                val pct = if (tot > 0L) ((done * 94L) / tot).toInt().coerceIn(0, 94) else 0
+                DownloadCoordinator.updateLiveProgress(
+                    ctrl.taskId,
+                    DownloadCoordinator.LiveProgress(pct, done, tot, 0L, DownloadCoordinator.STATUS_RUNNING, name, mime)
+                )
+                refreshProgressNotification(force = false)
+            }
             fun downloadDashPart(url: String, part: File, reportProgress: Boolean): Boolean {
                 if (ctrl.cancelFlag.get()) return false
-                val probe = probeRemote(url, ctrl.refererUrl, ctrl.incognito, ua) ?: return false
+                val signed = DownloadHeaders.isSensitiveOrSignedUrl(url)
+                val probe = if (signed) {
+                    ProbeResult(url, -1L, false, "", "", "")
+                } else {
+                    probeRemote(url, ctrl.refererUrl, ctrl.incognito, ua) ?: ProbeResult(url, -1L, false, "", "", "")
+                }
                 val meta = File(dir, "${part.name}.meta")
-                val isGoogleVideo = url.contains(".googlevideo.com/", ignoreCase = true)
-                if (isGoogleVideo && meta.exists()) {
-                    // Clean up any pre-allocated multi-segment temp from an earlier attempt.
+                val isGoogleVideo = GoogleVideoChunker.isGoogleVideoPlayback(url)
+                val gvClen = if (isGoogleVideo) GoogleVideoChunker.parseClen(url) else 0L
+                val savedGvSegs = if (isGoogleVideo && gvClen >= MULTI_THRESHOLD_BYTES) {
+                    readMeta(meta)?.takeIf { it.totalBytes == gvClen }?.segments?.takeIf { it.isNotEmpty() }
+                } else null
+                val loadedSegs = if (!isGoogleVideo) readMeta(meta)?.segments?.takeIf { it.isNotEmpty() } else savedGvSegs
+                val knownTotal = if (gvClen > 0L) gvClen else probe.totalBytes
+                if (loadedSegs != null && knownTotal > 0L && loadedSegs.all { it.cur > it.end } && part.length() == knownTotal) {
+                    partProgress[part.name] = knownTotal to knownTotal
+                    updateDashCombinedProgress()
+                    return true
+                }
+                if (loadedSegs == null && knownTotal > 0L && part.length() == knownTotal) {
+                    partProgress[part.name] = knownTotal to knownTotal
+                    updateDashCombinedProgress()
+                    return true
+                }
+                if (knownTotal > 0L && part.length() > knownTotal) {
                     part.delete()
                     meta.delete()
                 }
-                val loadedSegs = if (!isGoogleVideo) readMeta(meta)?.segments?.takeIf { it.isNotEmpty() } else null
-                if (loadedSegs != null && loadedSegs.all { it.cur > it.end } && part.length() == probe.totalBytes) return true
-                if (loadedSegs == null && probe.totalBytes > 0L && part.length() == probe.totalBytes) return true
-                if (probe.totalBytes > 0L && part.length() > probe.totalBytes) {
-                    part.delete()
-                    meta.delete()
-                }
+                partProgress[part.name] = part.length() to knownTotal.coerceAtLeast(0L)
                 var partOk = false
                 var keptRanged = false
-                if (!isGoogleVideo && probe.acceptRanges && probe.totalBytes >= MULTI_THRESHOLD_BYTES && (maxThreads > 1 || loadedSegs != null)) {
+                if (isGoogleVideo && gvClen >= MULTI_THRESHOLD_BYTES && maxThreads > 1) {
+                    // Use bounded &range=start-end chunks (~8 MB each) across parallel connections so
+                    // YouTube CDN does not pace the transfer down to realtime single-stream bitrate.
+                    val workers = if (reportProgress) maxThreads.coerceIn(1, 4) else maxThreads.coerceIn(1, 2)
+                    val segs = java.util.concurrent.CopyOnWriteArrayList(savedGvSegs ?: GoogleVideoChunker.buildChunks(gvClen))
+                    partOk = runGoogleVideoChunkedDownload(
+                        ctrl, url, name, mime, part, meta, gvClen, ua, segs, workers, reportProgress = reportProgress
+                    )
+                    if (!partOk && !ctrl.cancelFlag.get()) {
+                        if (segs.sumOf { (it.cur - it.start).coerceAtLeast(0L) } > 0L) {
+                            keptRanged = true
+                        } else {
+                            part.delete()
+                            meta.delete()
+                        }
+                    }
+                } else if (!signed && !isGoogleVideo && probe.acceptRanges && probe.totalBytes >= MULTI_THRESHOLD_BYTES && (maxThreads > 1 || loadedSegs != null)) {
                     val segs = java.util.concurrent.CopyOnWriteArrayList(loadedSegs ?: buildInitialSegments(probe.totalBytes, maxThreads))
                     partOk = runMultiSegmentDownload(
                         ctrl, probe.finalUrl, name, mime, part, meta, probe.totalBytes, probe.etag, ua, segs, maxThreads
@@ -1047,16 +1467,30 @@ class YueDownloadService : Service() {
                             meta.delete()
                         }
                     }
+                } else if (signed && !isGoogleVideo && maxThreads > 1 &&
+                    !DownloadHeaders.isOneShotProxyUrl(url) && !part.exists()
+                ) {
+                    val workers = if (reportProgress) maxThreads.coerceIn(1, 4) else maxThreads.coerceIn(1, 2)
+                    val promo = runZeroWasteRangedPromote(
+                        ctrl, url, name, mime, part, meta, ua, workers, reportProgress = reportProgress
+                    )
+                    if (promo.handled) {
+                        partOk = promo.ok
+                        keptRanged = promo.keptRanged
+                    }
                 }
                 if (!partOk && !keptRanged && !ctrl.cancelFlag.get()) {
                     partOk = runSingleStreamDownload(
-                        ctrl, probe.finalUrl, name, mime, part, meta, probe.totalBytes, probe.acceptRanges, probe.etag, ua, reportProgress
+                        ctrl, probe.finalUrl, name, mime, part, meta, probe.totalBytes, probe.acceptRanges, probe.etag, ua,
+                        reportProgress = reportProgress
                     )
                 }
+                partProgress[part.name] = part.length() to maxOf(probe.totalBytes, part.length())
+                updateDashCombinedProgress()
                 return partOk
             }
 
-            // Download video and audio concurrently: 2x faster and avoids YouTube multi-range 403 drops.
+            // Download video and audio concurrently with isolated error/progress tracking.
             val audioOk = java.util.concurrent.atomic.AtomicBoolean(false)
             val audioThread = Thread({
                 audioOk.set(downloadDashPart(ctrl.audioUrl, aPart, reportProgress = false))
@@ -1084,8 +1518,38 @@ class YueDownloadService : Service() {
                 )
                 return
             }
-            val merged = ok && runCatching { muxHlsStreamsToMp4(vPart, aPart, muxed, false) }.getOrDefault(false) &&
-                muxed.length() > 0L
+            val rawTotal = saved()
+            val directDashTarget = if (ok && rawTotal <= MAX_MUX_BYTES && Build.VERSION.SDK_INT >= 29) {
+                runCatching { YueDownloadTarget.create(app, name, mime) }.getOrNull()
+            } else null
+            val directDashOk = directDashTarget != null &&
+                runCatching { muxHlsStreamsToMp4(vPart, aPart, directDashTarget.muxer(), false, ctrl.cancelFlag) }.getOrDefault(false) &&
+                directDashTarget.length().let { it <= 0L || it >= maxOf(1024L, (rawTotal * 6L) / 10L) }
+            if (directDashOk) {
+                val finalAddr = runCatching { directDashTarget!!.finish() }.getOrNull()
+                if (finalAddr != null) {
+                    val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(app, ctrl.taskId, vPart, name, mime, ctrl.incognito)
+                    dropTemps = true
+                    DownloadCoordinator.recordOrUpsert(
+                        app,
+                        YuePrefsClient.DownloadRecord(
+                            ctrl.taskId, name, ctrl.url, finalAddr, mime,
+                            rawTotal, rawTotal, DownloadCoordinator.STATUS_COMPLETED, false, ctrl.refererUrl, "",
+                            thumbPath = thumbPath
+                        ),
+                        ctrl.incognito
+                    )
+                    cancelTaskProgressNotif(ctrl.taskId)
+                    DownloadCoordinator.postCompletedNotification(app, ctrl.taskId, name, Uri.parse(finalAddr), mime, thumbBmp)
+                    return
+                }
+                directDashTarget.discard()
+            } else {
+                directDashTarget?.discard()
+            }
+            val merged = ok && rawTotal <= MAX_MUX_BYTES &&
+                runCatching { muxHlsStreamsToMp4(vPart, aPart, muxed, false, ctrl.cancelFlag) }.getOrDefault(false) &&
+                muxed.length() >= maxOf(1024L, (rawTotal * 6L) / 10L)
             if (!merged) {
                 if (ok) ctrl.note(DownloadNetwork.ERR_SAVE)
                 val blockNow = DownloadNetwork.blockReason(this)
@@ -1139,6 +1603,11 @@ class YueDownloadService : Service() {
         val tmpPrimary = HlsResumeState.primaryFile(app, ctrl.taskId)
         val tmpAudio = if (ctrl.audioUrl.isNotEmpty() && !ctrl.audioOnly) HlsResumeState.audioFile(app, ctrl.taskId) else null
         val tmpMuxed = HlsResumeState.muxFile(app, ctrl.taskId)
+        if (!hasEnoughDiskSpace(tmpPrimary.parentFile ?: app.filesDir, 32L * 1024L * 1024L)) {
+            ctrl.note(DownloadNetwork.ERR_NO_SPACE)
+            hlsFailOrPark(ctrl, ctrl.filename.substringBeforeLast('.').ifBlank { "yue_video" } + ".mp4", "video/mp4")
+            return
+        }
 
         val baseName = ctrl.filename.substringBeforeLast('.').ifBlank { "yue_video_${System.currentTimeMillis()}" }
         val initialExt = if (ctrl.audioOnly) "m4a" else "mp4"
@@ -1213,32 +1682,54 @@ class YueDownloadService : Service() {
             }
 
             var isFmp4 = state.videoFmp4
+            var lastStateSaveMs = 0L
+            fun saveStateThrottled(segsDone: Int, force: Boolean = false) {
+                val now = System.currentTimeMillis()
+                if (force || segsDone % 5 == 0 || now - lastStateSaveMs >= 2_000L) {
+                    lastStateSaveMs = now
+                    state.save()
+                }
+            }
             if (!(state.videoDone && tmpPrimary.length() >= state.videoBytes && state.videoBytes > 0L)) {
                 if (!tmpPrimary.exists()) tmpPrimary.createNewFile()
-                val primaryPfd = ParcelFileDescriptor.open(tmpPrimary, ParcelFileDescriptor.MODE_READ_WRITE)
-                val resPrimary = try {
-                    YueNative.nativeHlsDownloadToFd(
-                        ctrl.taskId, ctrl.url, vn.tp.yue.media.SniffRules.refererHeader(ctrl.refererUrl), cookie, ua, primaryPfd.fd,
-                        state.videoSegs, state.videoBytes,
-                        object : YueNative.HlsProgressCallback {
-                            override fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int) {
-                                state.videoSegs = segmentsDone
-                                state.videoBytes = bytesWritten
-                                state.save()
-                                val uiPct = if (hasSepAudio) (percent * 80) / 100 else percent
-                                DownloadCoordinator.updateLiveProgress(
-                                    ctrl.taskId,
-                                    DownloadCoordinator.LiveProgress(uiPct, bytesWritten, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
-                                )
-                                refreshProgressNotification(force = false)
+                val resPrimary = if (ctrl.url.startsWith("file://")) {
+                    downloadInlineM3u8(ctrl, java.io.File(ctrl.url.removePrefix("file://")), tmpPrimary, ua)
+                } else {
+                    val primaryPfd = ParcelFileDescriptor.open(tmpPrimary, ParcelFileDescriptor.MODE_READ_WRITE)
+                    try {
+                        YueNative.nativeHlsDownloadToFd(
+                            ctrl.taskId, ctrl.url, vn.tp.yue.media.SniffRules.refererHeader(ctrl.refererUrl), cookie, ua, primaryPfd.fd,
+                            state.videoSegs, state.videoBytes,
+                            object : YueNative.HlsProgressCallback {
+                                override fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int) {
+                                    state.videoSegs = segmentsDone
+                                    state.videoBytes = bytesWritten
+                                    saveStateThrottled(segmentsDone, force = segmentsDone == segmentsTotal)
+                                    if (segmentsDone > 0 && segmentsDone % 40 == 0 && !hasEnoughDiskSpace(tmpPrimary.parentFile ?: app.filesDir, 24L * 1024L * 1024L)) {
+                                        ctrl.note(DownloadNetwork.ERR_NO_SPACE)
+                                        ctrl.cancelFlag.set(true)
+                                        YueNative.nativeHlsCancel(ctrl.taskId)
+                                    }
+                                    val uiPct = if (hasSepAudio) (percent * 80) / 100 else percent
+                                    DownloadCoordinator.updateLiveProgress(
+                                        ctrl.taskId,
+                                        DownloadCoordinator.LiveProgress(uiPct, bytesWritten, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
+                                    )
+                                    renewWakeLockIfDue()
+                                    refreshProgressNotification(force = false)
+                                }
                             }
-                        }
-                    )
-                } finally {
-                    runCatching { primaryPfd.close() }
+                        )
+                    } finally {
+                        runCatching { primaryPfd.close() }
+                    }
                 }
-                if (stoppedByUser(state.videoBytes)) return
+                if (stoppedByUser(state.videoBytes)) {
+                    state.save()
+                    return
+                }
                 if (!resPrimary.startsWith("OK\t")) {
+                    state.save()
                     hlsFailOrPark(ctrl, initialName, initialMime, state.videoBytes)
                     return
                 }
@@ -1264,12 +1755,13 @@ class YueDownloadService : Service() {
                             override fun onProgress(percent: Int, bytesWritten: Long, segmentsDone: Int, segmentsTotal: Int) {
                                 state.audioSegs = segmentsDone
                                 state.audioBytes = bytesWritten
-                                state.save()
+                                saveStateThrottled(segmentsDone, force = segmentsDone == segmentsTotal)
                                 val uiPct = 80 + ((percent * 18) / 100)
                                 DownloadCoordinator.updateLiveProgress(
                                     ctrl.taskId,
                                     DownloadCoordinator.LiveProgress(uiPct, state.videoBytes + bytesWritten, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, initialName, initialMime)
                                 )
+                                renewWakeLockIfDue()
                                 refreshProgressNotification(force = false)
                             }
                         }
@@ -1277,27 +1769,61 @@ class YueDownloadService : Service() {
                 } finally {
                     runCatching { audPfd.close() }
                 }
-                if (stoppedByUser(state.videoBytes + state.audioBytes)) return
+                if (stoppedByUser(state.videoBytes + state.audioBytes)) {
+                    state.save()
+                    return
+                }
                 audioDownloaded = resAudio.startsWith("OK\t") && tmpAudio.length() > 0L
-                if (!audioDownloaded && DownloadNetwork.blockReason(this) != DownloadNetwork.ERR_NONE) {
-                    // The audio track stopped because the network went: wait and finish it, rather
-                    // than saving a silent video.
+                if (!audioDownloaded) {
+                    state.save()
+                    // Never silently save a video with missing audio track — fail/park cleanly so retry resumes it.
+                    ctrl.note(DownloadNetwork.ERR_NETWORK)
                     hlsFailOrPark(ctrl, initialName, initialMime, state.videoBytes + state.audioBytes)
                     return
                 }
             }
 
             // Remux with Android's built-in MediaExtractor + MediaMuxer:
-            // - Combines separate video + audio HLS tracks into 1 playable .mp4
-            // - Cleanly remuxes compatible .ts streams into .mp4, or saves true .ts extension if raw TS
-            val muxOk = try {
-                muxHlsStreamsToMp4(tmpPrimary, if (audioDownloaded) tmpAudio else null, tmpMuxed, ctrl.audioOnly)
+            // - On API 29+ (non-MP3), writes straight to MediaStore.Downloads (1x disk instead of temp + copy)
+            // - Interleaves video + audio HLS tracks into 1 playable .mp4
+            val rawTotalHls = tmpPrimary.length() + (if (audioDownloaded && tmpAudio != null) tmpAudio.length() else 0L)
+            if (!ctrl.convertToMp3 && rawTotalHls <= MAX_MUX_BYTES && Build.VERSION.SDK_INT >= 29) {
+                val directOutName = "$baseName.${if (ctrl.audioOnly) "m4a" else "mp4"}"
+                val directTarget = runCatching { YueDownloadTarget.create(app, directOutName, initialMime) }.getOrNull()
+                if (directTarget != null) {
+                    val directOk = runCatching {
+                        muxHlsStreamsToMp4(tmpPrimary, if (audioDownloaded) tmpAudio else null, directTarget.muxer(), ctrl.audioOnly, ctrl.cancelFlag)
+                    }.getOrDefault(false)
+                    if (directOk && directTarget.length().let { it <= 0L || it >= maxOf(1024L, (rawTotalHls * 6L) / 10L) }) {
+                        val finalAddr = runCatching { directTarget.finish() }.getOrNull()
+                        if (finalAddr != null) {
+                            val (thumbPath, thumbBmp) = DownloadCoordinator.makeThumb(app, ctrl.taskId, tmpPrimary, directOutName, initialMime, ctrl.incognito)
+                            dropTemps = true
+                            DownloadCoordinator.recordOrUpsert(
+                                app,
+                                YuePrefsClient.DownloadRecord(
+                                    ctrl.taskId, directOutName, ctrl.url, finalAddr, initialMime,
+                                    rawTotalHls, rawTotalHls, DownloadCoordinator.STATUS_COMPLETED, true, ctrl.refererUrl, "",
+                                    thumbPath = thumbPath
+                                ),
+                                ctrl.incognito
+                            )
+                            cancelTaskProgressNotif(ctrl.taskId)
+                            DownloadCoordinator.postCompletedNotification(app, ctrl.taskId, directOutName, Uri.parse(finalAddr), initialMime, thumbBmp)
+                            return
+                        }
+                    }
+                    directTarget.discard()
+                }
+            }
+            val muxOk = rawTotalHls <= MAX_MUX_BYTES && try {
+                muxHlsStreamsToMp4(tmpPrimary, if (audioDownloaded) tmpAudio else null, tmpMuxed, ctrl.audioOnly, ctrl.cancelFlag)
             } catch (_: Throwable) {
                 false
             }
 
             val (uploadFile, finalOutName, finalOutMime) = when {
-                muxOk && tmpMuxed.exists() && tmpMuxed.length() > 0L ->
+                muxOk && tmpMuxed.exists() && tmpMuxed.length() >= maxOf(1024L, (rawTotalHls * 6L) / 10L) ->
                     Triple(tmpMuxed, "$baseName.${if (ctrl.audioOnly) "m4a" else "mp4"}", initialMime)
                 ctrl.audioOnly ->
                     Triple(tmpPrimary, "$baseName.${if (isFmp4) "m4a" else "ts"}", if (isFmp4) "audio/mp4" else "video/mp2t")
@@ -1345,6 +1871,192 @@ class YueDownloadService : Service() {
         }
     }
 
+    private fun hasEnoughDiskSpace(dir: File, minBytes: Long): Boolean = runCatching {
+        val sf = android.os.StatFs(dir.absolutePath)
+        sf.availableBytes >= minBytes
+    }.getOrDefault(true)
+
+    /** Fetches HTTP(S) segments listed in an inline blob: #EXTM3U playlist saved locally. */
+    private fun downloadInlineM3u8(ctrl: TaskControl, playlistFile: File, outFile: File, ua: String): String {
+        val lines = runCatching { playlistFile.readLines(Charsets.UTF_8) }.getOrNull() ?: return "ERR\tREAD"
+        val segUrls = lines.map { it.trim() }.filter { it.startsWith("http://") || it.startsWith("https://") }
+        if (segUrls.isEmpty()) return "ERR\tEMPTY"
+        var total = 0L
+        java.io.FileOutputStream(outFile).use { fos ->
+            val retry = YueNetRetry()
+            for ((idx, u) in segUrls.withIndex()) {
+                if (ctrl.cancelFlag.get()) return "ERR\tCANCEL"
+                var ok = false
+                while (!ok && !ctrl.cancelFlag.get()) {
+                    val c = openRedirectAware(u, ctrl.refererUrl, ctrl.incognito, ua, "GET", null, "", ctrl)
+                    if (c == null) {
+                        retry.waitOrThrow(java.io.IOException("inline seg")) { ctrl.cancelFlag.get() }
+                        continue
+                    }
+                    try {
+                        if (c.responseCode !in 200..299) throw YueNetRetry.HttpError(c.responseCode)
+                        c.inputStream.use { inp ->
+                            val n = inp.copyTo(fos)
+                            total += n
+                            retry.gained(n)
+                        }
+                        retry.fresh()
+                        ok = true
+                    } catch (e: java.io.IOException) {
+                        retry.waitOrThrow(e) { ctrl.cancelFlag.get() }
+                    } finally {
+                        c.disconnect()
+                    }
+                }
+                val pct = ((idx + 1) * 100) / segUrls.size
+                DownloadCoordinator.updateLiveProgress(
+                    ctrl.taskId, DownloadCoordinator.LiveProgress(pct, total, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, ctrl.filename, "video/mp4")
+                )
+                renewWakeLockIfDue()
+                refreshProgressNotification(force = false)
+            }
+        }
+        return "OK\t$total\t0"
+    }
+
+    /** Downloads a VOD DASH (.mpd) manifest straight into MediaStore.Downloads via YueDownloadTarget. */
+    private fun executeMpdTask(ctrl: TaskControl) {
+        val app = applicationContext
+        val workDir = YueDownloadTarget.workDir(app)
+        val name = ctrl.filename.substringBeforeLast('.').ifBlank { "yue_video_${System.currentTimeMillis()}" } + ".mp4"
+        val mime = "video/mp4"
+        val ua = ctrl.userAgent.ifBlank { UserAgentManager.cleanMobileUserAgent(app) }
+        val vTmp = File(workDir, "mpd_${ctrl.taskId}_v.mp4")
+        val aTmp = File(workDir, "mpd_${ctrl.taskId}_a.m4a")
+        val myRun = ctrl.runId
+        var target: YueDownloadTarget? = null
+        try {
+            ctrl.error = 0
+            if (!hasEnoughDiskSpace(workDir, 32L * 1024L * 1024L)) {
+                ctrl.note(DownloadNetwork.ERR_NO_SPACE)
+                hlsFailOrPark(ctrl, name, mime)
+                return
+            }
+            val block = DownloadNetwork.blockReason(this)
+            if (block != DownloadNetwork.ERR_NONE) {
+                park(ctrl, block, YuePrefsClient.DownloadRecord(ctrl.taskId, name, ctrl.url, "", mime, 0L, 0L, DownloadCoordinator.STATUS_WAITING, true, ctrl.refererUrl, ""))
+                return
+            }
+            DownloadCoordinator.updateLiveProgress(ctrl.taskId, DownloadCoordinator.LiveProgress(0, 0L, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, name, mime))
+            DownloadCoordinator.recordOrUpsert(app, YuePrefsClient.DownloadRecord(ctrl.taskId, name, ctrl.url, "", mime, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, true, ctrl.refererUrl, ""), ctrl.incognito)
+            refreshProgressNotification(force = true)
+
+            val mpdConn = openRedirectAware(ctrl.url, ctrl.refererUrl, ctrl.incognito, ua, "GET", null, "", ctrl)
+                ?: throw java.io.IOException("Failed to fetch MPD")
+            val mpdText = try {
+                if (mpdConn.responseCode !in 200..299) throw YueNetRetry.HttpError(mpdConn.responseCode)
+                mpdConn.inputStream.bufferedReader().use { it.readText().take(2 * 1024 * 1024) }
+            } finally {
+                mpdConn.disconnect()
+            }
+            val parsed = YueDash.parse(ctrl.url, mpdText)
+            val totalSegs = parsed.video.segments.size + (parsed.audio?.segments?.size ?: 0)
+            var doneSegs = 0
+            var totalBytes = 0L
+
+            fun fetchTrack(track: YueDash.Track, outFile: File): Boolean {
+                val retry = YueNetRetry()
+                java.io.FileOutputStream(outFile).use { fos ->
+                    if (!track.initUrl.isNullOrEmpty()) {
+                        val range = track.initRange?.let { "bytes=${it[0]}-${it[0] + it[1] - 1}" }
+                        val c = openRedirectAware(track.initUrl, ctrl.refererUrl, ctrl.incognito, ua, "GET", range, "", ctrl)
+                            ?: return false
+                        try {
+                            if (c.responseCode != 200 && c.responseCode != 206) return false
+                            c.inputStream.use { inp -> totalBytes += inp.copyTo(fos) }
+                        } finally { c.disconnect() }
+                    }
+                    for ((idx, seg) in track.segments.withIndex()) {
+                        if (ctrl.cancelFlag.get()) return false
+                        if (idx > 0 && idx % 40 == 0 && !hasEnoughDiskSpace(workDir, 24L * 1024L * 1024L)) {
+                            ctrl.note(DownloadNetwork.ERR_NO_SPACE)
+                            return false
+                        }
+                        var ok = false
+                        while (!ok && !ctrl.cancelFlag.get()) {
+                            val rHdr = if (seg.rangeStart >= 0L && seg.rangeLen > 0L) "bytes=${seg.rangeStart}-${seg.rangeStart + seg.rangeLen - 1}" else null
+                            val c = openRedirectAware(seg.url, ctrl.refererUrl, ctrl.incognito, ua, "GET", rHdr, "", ctrl)
+                            if (c == null) {
+                                retry.waitOrThrow(java.io.IOException("seg null")) { ctrl.cancelFlag.get() }
+                                continue
+                            }
+                            try {
+                                val code = c.responseCode
+                                if (code != 200 && code != 206) throw YueNetRetry.HttpError(code)
+                                if (rHdr != null && code == 200 && seg.rangeStart != YueDash.WHOLE_FILE) throw java.io.IOException("Range ignored")
+                                c.inputStream.use { inp ->
+                                    val n = inp.copyTo(fos)
+                                    totalBytes += n
+                                    retry.gained(n)
+                                }
+                                retry.fresh()
+                                ok = true
+                            } catch (e: java.io.IOException) {
+                                retry.waitOrThrow(e) { ctrl.cancelFlag.get() }
+                            } finally {
+                                c.disconnect()
+                            }
+                        }
+                        doneSegs++
+                        val pct = ((doneSegs * 94) / totalSegs.coerceAtLeast(1)).coerceIn(0, 94)
+                        DownloadCoordinator.updateLiveProgress(ctrl.taskId, DownloadCoordinator.LiveProgress(pct, totalBytes, 0L, 0L, DownloadCoordinator.STATUS_RUNNING, name, mime))
+                        renewWakeLockIfDue()
+                        refreshProgressNotification(force = false)
+                    }
+                }
+                return true
+            }
+
+            if (!fetchTrack(parsed.video, vTmp)) {
+                hlsFailOrPark(ctrl, name, mime, totalBytes)
+                return
+            }
+            val hasAudio = parsed.audio != null && fetchTrack(parsed.audio, aTmp) && aTmp.length() > 0L
+            if (parsed.audio != null && !hasAudio) {
+                hlsFailOrPark(ctrl, name, mime, totalBytes)
+                return
+            }
+            target = YueDownloadTarget.create(app, name, mime)
+            val muxOk = try {
+                muxHlsStreamsToMp4(vTmp, if (hasAudio) aTmp else null, target.muxer(), false, ctrl.cancelFlag)
+            } catch (_: Throwable) {
+                false
+            }
+            if (!muxOk) {
+                target.discard()
+                target = null
+                ctrl.note(DownloadNetwork.ERR_SAVE)
+                hlsFailOrPark(ctrl, name, mime, totalBytes)
+                return
+            }
+            val finalAddr = target.finish()
+            val finalLen = totalBytes
+            target = null
+            DownloadCoordinator.recordOrUpsert(
+                app,
+                YuePrefsClient.DownloadRecord(ctrl.taskId, name, ctrl.url, finalAddr, mime, finalLen, finalLen, DownloadCoordinator.STATUS_COMPLETED, true, ctrl.refererUrl, ""),
+                ctrl.incognito
+            )
+            cancelTaskProgressNotif(ctrl.taskId)
+            DownloadCoordinator.postCompletedNotification(app, ctrl.taskId, name, android.net.Uri.parse(finalAddr), mime, null)
+        } catch (e: Exception) {
+            target?.discard()
+            if (!ctrl.cancelRequested) {
+                ctrl.note(DownloadNetwork.fromException(e))
+                hlsFailOrPark(ctrl, name, mime)
+            }
+        } finally {
+            runCatching { vTmp.delete() }
+            runCatching { aTmp.delete() }
+            if (!ctrl.waiting && ctrl.runId == myRun) finishTask(ctrl.taskId)
+        }
+    }
+
     /** Offline: wait and resume from the last whole segment. Otherwise fail with the reason (Retry resumes too). */
     private fun hlsFailOrPark(ctrl: TaskControl, name: String, mime: String, bytes: Long = 0L) {
         val rec = YuePrefsClient.DownloadRecord(
@@ -1360,15 +2072,37 @@ class YueDownloadService : Service() {
         postPausedOrFailedNotification(ctrl.taskId, name, 0L, bytes, isFailed = true, errorCode = code)
     }
 
-    private fun muxHlsStreamsToMp4(primaryFile: File, separateAudioFile: File?, outFile: File, audioOnly: Boolean): Boolean {
+    private fun muxHlsStreamsToMp4(
+        primaryFile: File,
+        separateAudioFile: File?,
+        outFile: File,
+        audioOnly: Boolean,
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean? = null
+    ): Boolean = muxHlsStreamsToMp4(
+        primaryFile, separateAudioFile,
+        MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4),
+        audioOnly, cancelFlag
+    )
+
+    private fun muxHlsStreamsToMp4(
+        primaryFile: File,
+        separateAudioFile: File?,
+        muxer: MediaMuxer,
+        audioOnly: Boolean,
+        cancelFlag: java.util.concurrent.atomic.AtomicBoolean? = null
+    ): Boolean {
         val sources = ArrayList<Triple<MediaExtractor, Int, MediaFormat>>()
-        val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var muxStarted = false
         try {
             if (!audioOnly) {
                 val vExt = MediaExtractor().apply { setDataSource(primaryFile.absolutePath) }
                 var vIdx = -1
                 var aInPrimaryIdx = -1
+                val isDolbyMime = { m: String ->
+                    val lm = m.lowercase()
+                    lm == "audio/ac3" || lm == "audio/eac3" || lm == "audio/ac4" || lm == "audio/eac3-joc"
+                }
+                var bestPrimaryAudio = -1
                 for (i in 0 until vExt.trackCount) {
                     val fmt = vExt.getTrackFormat(i)
                     val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
@@ -1376,14 +2110,20 @@ class YueDownloadService : Service() {
                         vExt.selectTrack(i)
                         vIdx = muxer.addTrack(fmt)
                         sources.add(Triple(vExt, vIdx, fmt))
-                    } else if (separateAudioFile == null && aInPrimaryIdx < 0 && mime.startsWith("audio/")) {
-                        val aExtSame = MediaExtractor().apply {
-                            setDataSource(primaryFile.absolutePath)
-                            selectTrack(i)
+                    } else if (separateAudioFile == null && mime.startsWith("audio/")) {
+                        if (bestPrimaryAudio < 0 || (isDolbyMime(vExt.getTrackFormat(bestPrimaryAudio).getString(MediaFormat.KEY_MIME).orEmpty()) && !isDolbyMime(mime))) {
+                            bestPrimaryAudio = i
                         }
-                        aInPrimaryIdx = muxer.addTrack(fmt)
-                        sources.add(Triple(aExtSame, aInPrimaryIdx, fmt))
                     }
+                }
+                if (separateAudioFile == null && bestPrimaryAudio >= 0) {
+                    val fmt = vExt.getTrackFormat(bestPrimaryAudio)
+                    val aExtSame = MediaExtractor().apply {
+                        setDataSource(primaryFile.absolutePath)
+                        selectTrack(bestPrimaryAudio)
+                    }
+                    aInPrimaryIdx = muxer.addTrack(fmt)
+                    sources.add(Triple(aExtSame, aInPrimaryIdx, fmt))
                 }
                 if (vIdx < 0) {
                     runCatching { vExt.release() }
@@ -1393,59 +2133,89 @@ class YueDownloadService : Service() {
             val audSrcFile = separateAudioFile ?: if (audioOnly) primaryFile else null
             if (audSrcFile != null && audSrcFile.exists()) {
                 val aExt = MediaExtractor().apply { setDataSource(audSrcFile.absolutePath) }
-                var addedAudio = false
+                var bestAud = -1
+                var bestAudDolby = true
                 for (i in 0 until aExt.trackCount) {
                     val fmt = aExt.getTrackFormat(i)
                     val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
                     if (mime.startsWith("audio/")) {
-                        aExt.selectTrack(i)
-                        val trackId = muxer.addTrack(fmt)
-                        sources.add(Triple(aExt, trackId, fmt))
-                        addedAudio = true
-                        break
+                        val lm = mime.lowercase()
+                        val isDolby = lm == "audio/ac3" || lm == "audio/eac3" || lm == "audio/ac4" || lm == "audio/eac3-joc"
+                        if (bestAud < 0 || (bestAudDolby && !isDolby)) {
+                            bestAud = i
+                            bestAudDolby = isDolby
+                        }
                     }
                 }
-                if (!addedAudio) runCatching { aExt.release() }
+                if (bestAud >= 0) {
+                    val fmt = aExt.getTrackFormat(bestAud)
+                    aExt.selectTrack(bestAud)
+                    val trackId = muxer.addTrack(fmt)
+                    sources.add(Triple(aExt, trackId, fmt))
+                } else {
+                    runCatching { aExt.release() }
+                }
             }
             if (sources.isEmpty()) return false
             muxer.start()
             muxStarted = true
-            val bufSize = 1024 * 1024
+            var bufSize = 1024 * 1024
+            for ((_, _, fmt) in sources) {
+                if (fmt.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+                    val req = fmt.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+                    if (req > bufSize) bufSize = req
+                }
+            }
+            bufSize = bufSize.coerceIn(1024 * 1024, 16 * 1024 * 1024)
             val buf = ByteBuffer.allocate(bufSize)
             val info = MediaCodec.BufferInfo()
-            for ((ext, outTrack, fmt) in sources) {
+            class TrackCursor(val ext: MediaExtractor, val outTrack: Int, val fmt: MediaFormat) {
                 val isVideo = fmt.getString(MediaFormat.KEY_MIME).orEmpty().startsWith("video/")
                 val isAac = fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC
                 val sampleRate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 0
-                var lastPtsUs = -1L
                 val adtsClock = AdtsClock()
-                while (true) {
-                    buf.clear()
-                    val sampleSize = ext.readSampleData(buf, 0)
-                    if (sampleSize < 0) break
-                    val rawPts = ext.sampleTime
-                    val sf = ext.sampleFlags
-                    @Suppress("DEPRECATION")
-                    var mf = 0
-                    if ((sf and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) mf = mf or MediaCodec.BUFFER_FLAG_KEY_FRAME
-                    if ((sf and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) mf = mf or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
-                    if (isAac && sampleRate > 0 && sampleSize >= 7 && isAdts(buf, 0)) {
-                        // MPEG-TS hands over whole PES packets: several ADTS frames, headers included.
-                        // MP4 needs one raw frame per sample, so split and strip them.
-                        lastPtsUs = writeAdtsFrames(muxer, outTrack, buf, sampleSize, rawPts, sampleRate, lastPtsUs, info, adtsClock)
-                    } else {
-                        // Video keeps its own times (B-frames run backwards in decode order);
-                        // audio is only nudged forward if a stream repeats a time.
-                        val pts = if (!isVideo && rawPts <= lastPtsUs) lastPtsUs + 1L else rawPts
-                        lastPtsUs = maxOf(lastPtsUs, pts)
-                        info.offset = 0
-                        info.size = sampleSize
-                        info.presentationTimeUs = pts
-                        info.flags = mf
-                        muxer.writeSampleData(outTrack, buf, info)
-                    }
-                    ext.advance()
+                var lastPtsUs = -1L
+                var curPtsUs = ext.sampleTime
+                var done = curPtsUs < 0L
+                var baseOffsetUs = 0L
+            }
+            val cursors = sources.map { TrackCursor(it.first, it.second, it.third) }
+            // Interleave samples in ascending timestamp order so MP4 plays smoothly with zero seek stall.
+            while (true) {
+                if (cancelFlag?.get() == true) return false
+                val c = cursors.filter { !it.done }.minByOrNull { it.curPtsUs } ?: break
+                buf.clear()
+                val sampleSize = c.ext.readSampleData(buf, 0)
+                if (sampleSize < 0) {
+                    c.done = true
+                    continue
                 }
+                val rawPts = (c.ext.sampleTime + c.baseOffsetUs).coerceAtLeast(0L)
+                // Fold sudden large backward discontinuity jumps cleanly.
+                val adjRaw = if (c.lastPtsUs >= 0L && rawPts + 2_000_000L < c.lastPtsUs) {
+                    val shift = (c.lastPtsUs + 33_333L) - rawPts
+                    c.baseOffsetUs += shift
+                    rawPts + shift
+                } else rawPts
+                val sf = c.ext.sampleFlags
+                @Suppress("DEPRECATION")
+                var mf = 0
+                if ((sf and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) mf = mf or MediaCodec.BUFFER_FLAG_KEY_FRAME
+                if ((sf and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME) != 0) mf = mf or MediaCodec.BUFFER_FLAG_PARTIAL_FRAME
+                if (c.isAac && c.sampleRate > 0 && sampleSize >= 7 && isAdts(buf, 0)) {
+                    c.lastPtsUs = writeAdtsFrames(muxer, c.outTrack, buf, sampleSize, adjRaw, c.sampleRate, c.lastPtsUs, info, c.adtsClock)
+                } else {
+                    val pts = if (!c.isVideo && adjRaw <= c.lastPtsUs) c.lastPtsUs + 1L else adjRaw
+                    c.lastPtsUs = maxOf(c.lastPtsUs, pts)
+                    info.offset = 0
+                    info.size = sampleSize
+                    info.presentationTimeUs = pts
+                    info.flags = mf
+                    muxer.writeSampleData(c.outTrack, buf, info)
+                }
+                c.ext.advance()
+                val nextT = c.ext.sampleTime
+                if (nextT < 0L) c.done = true else c.curPtsUs = nextT + c.baseOffsetUs
             }
             return true
         } finally {
@@ -1533,6 +2303,7 @@ class YueDownloadService : Service() {
         activeTasks.remove(taskId)
         DownloadCoordinator.removeLiveProgress(taskId)
         if (activeTasks.isEmpty()) {
+            isRunning = false
             releaseWakeLock()
             stopForegroundCompat()
             stopSelf()
@@ -1557,7 +2328,7 @@ class YueDownloadService : Service() {
         }
     }
 
-    private fun taskNotifId(taskId: Long): Int = NOTIF_TASK_BASE + ((taskId and 0x3FFF).toInt())
+    private fun taskNotifId(taskId: Long): Int = DownloadCoordinator.notifIdFor(taskId)
 
     private fun cancelTaskProgressNotif(taskId: Long) {
         try {
@@ -1570,7 +2341,7 @@ class YueDownloadService : Service() {
     private fun cancelTaskStateNotif(taskId: Long) {
         try {
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(NOTIF_STATE_BASE + ((taskId and 0x3FFF).toInt()))
+            nm.cancel(NOTIF_STATE_BASE + (DownloadCoordinator.notifSlotFor(taskId)))
         } catch (_: RuntimeException) {
         }
     }
@@ -1615,7 +2386,7 @@ class YueDownloadService : Service() {
         // Status bar island (Live Updates): chip shows the percentage once the size is known.
         vn.tp.yue.core.YueLiveUpdate.promote(this, builder, if ((live?.totalBytes ?: 0L) > 0L) "$pct%" else null)
 
-        val reqBase = ((ctrl?.taskId ?: 0L) and 0x1FFF).toInt() * 4
+        val reqBase = DownloadCoordinator.notifSlotFor(ctrl?.taskId ?: 0L) * 4
         if (ctrl != null) {
             val pausePi = PendingIntent.getBroadcast(
                 this,
@@ -1674,7 +2445,7 @@ class YueDownloadService : Service() {
             Intent(this, YueDownloadsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val reqBase = ((taskId and 0x1FFF).toInt()) * 4
+        val reqBase = DownloadCoordinator.notifSlotFor(taskId) * 4
         val resumePi = PendingIntent.getBroadcast(
             this,
             302 + reqBase,
@@ -1713,7 +2484,7 @@ class YueDownloadService : Service() {
             .build()
         try {
             val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_STATE_BASE + ((taskId and 0x3FFF).toInt()), notif)
+            nm.notify(NOTIF_STATE_BASE + DownloadCoordinator.notifSlotFor(taskId), notif)
         } catch (_: RuntimeException) {
         }
     }
@@ -1755,10 +2526,21 @@ class YueDownloadService : Service() {
         }
     }
 
+    @Volatile
+    private var lastWakeRenewMs = 0L
+
     private fun acquireWakeLock() {
         try {
-            if (wakeLock?.isHeld == false) wakeLock?.acquire(2 * 60 * 60 * 1000L)
+            lastWakeRenewMs = System.currentTimeMillis()
+            wakeLock?.acquire(3 * 60 * 1000L)
         } catch (_: RuntimeException) {
+        }
+    }
+
+    private fun renewWakeLockIfDue() {
+        val now = System.currentTimeMillis()
+        if (now - lastWakeRenewMs >= 60_000L) {
+            acquireWakeLock()
         }
     }
 
@@ -2001,9 +2783,11 @@ class YueDownloadService : Service() {
         const val NOTIF_STATE_BASE = 9300
         private const val NOTIF_COMPLETE_BASE = 9200
         private const val MULTI_THRESHOLD_BYTES = 2L * 1024L * 1024L
+        internal const val GOOGLE_VIDEO_CHUNK_BYTES = 8L * 1024L * 1024L
         /** A range is split only when this much is left, so each half is worth a new connection. */
         private const val MIN_SPLIT_BYTES = 4L * 1024L * 1024L
         private const val MAX_SEGMENTS = 64
+        private const val MAX_MUX_BYTES = 3_900L * 1024L * 1024L
         /** How long the service waits in the foreground for the network before handing over to JobScheduler. */
         private const val WAIT_MAX_MS = 10L * 60_000L
         private const val WAIT_CHECK_MS = 30_000L
@@ -2036,6 +2820,23 @@ class YueDownloadService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        /** Clears stale live progress notifications left behind if the OS killed the download process. */
+        fun clearInterrupted(ctx: Context) {
+            if (isRunning) return
+            runCatching {
+                val nm = ctx.getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                nm.cancel(NOTIF_PROGRESS_ID)
+                if (Build.VERSION.SDK_INT >= 23) {
+                    for (sbn in nm.activeNotifications) {
+                        val inProgCh = Build.VERSION.SDK_INT < 26 || sbn.notification.channelId == CH_PROGRESS
+                        if (inProgCh && (sbn.id == NOTIF_PROGRESS_ID || sbn.id in NOTIF_TASK_BASE until (NOTIF_TASK_BASE + 20_000))) {
+                            nm.cancel(sbn.tag, sbn.id)
+                        }
+                    }
+                }
+            }
+        }
 
         fun cleanupPartFilesStatic(ctx: Context, partFile: File) {
             if (DirectStore.isDirect(ctx, partFile)) DirectStore.delete(ctx, partFile) else runCatching { partFile.delete() }
@@ -2104,6 +2905,8 @@ class DownloadActionReceiver : BroadcastReceiver() {
                         DownloadCoordinator.findRecordById(appCtx, taskId)?.partPath.orEmpty()
                     }
                     if (partPath.isNotEmpty()) YueDownloadService.cleanupPartFilesStatic(context, File(partPath))
+                    HlsResumeState.clear(appCtx, taskId)
+                    DownloadCoordinator.clearDashTemps(appCtx, taskId)
                     DownloadCoordinator.deleteRecord(appCtx, taskId)
                     DownloadCoordinator.removeLiveProgress(taskId)
                 }

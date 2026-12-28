@@ -24,34 +24,57 @@
   function collectNewNodes() {
     if (!document.body) return [];
     var skipTags = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, CODE: 1, PRE: 1, SVG: 1 };
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
     var vh = window.innerHeight || 800;
     var visible = [];
     var rest = [];
-    var n;
-    while ((n = walker.nextNode())) {
-      if (n.__yueTrSeen) continue;
-      var p = n.parentElement;
-      if (!p || skipTags[p.tagName]) continue;
-      if (p.closest && p.closest('[translate="no"], .notranslate, code, pre, script, style')) continue;
-      var raw = n.nodeValue;
-      if (!raw) continue;
-      var trimmed = raw.trim();
-      if (trimmed.length < 2 || /^[\d\s.,:%+\-*/=()\[\]{}|<>]+$/.test(trimmed)) continue;
-      n.__yueTrSeen = true;
-      var idx = state.nodes.length;
-      state.nodes.push(n);
-      state.originals.push(raw);
-      var item = { i: idx, t: raw };
+    var visited = 0;
+    function walkRoot(root, depth) {
+      if (!root || depth > 5 || visited > 12000) return;
+      var walker;
       try {
-        var r = p.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0 && r.bottom >= -150 && r.top <= vh + 500) {
-          visible.push(item);
-          continue;
+        walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      } catch (_) { return; }
+      var n;
+      while ((n = walker.nextNode())) {
+        if (++visited > 12000) break;
+        if (n.__yueTrSeen) continue;
+        var p = n.parentElement;
+        if (!p || skipTags[p.tagName]) continue;
+        if (p.closest && p.closest('[translate="no"], .notranslate, code, pre, script, style')) continue;
+        var raw = n.nodeValue;
+        if (!raw) continue;
+        var trimmed = raw.trim();
+        if (trimmed.length < 2 || /^[\d\s.,:%+\-*/=()\[\]{}|<>]+$/.test(trimmed)) continue;
+        n.__yueTrSeen = true;
+        var idx = state.nodes.length;
+        state.nodes.push(n);
+        state.originals.push(raw);
+        var item = { i: idx, t: raw };
+        try {
+          var r = p.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && r.bottom >= -150 && r.top <= vh + 500) {
+            visible.push(item);
+            continue;
+          }
+        } catch (_) {}
+        rest.push(item);
+      }
+      // Traverse open shadow DOM roots and same-origin iframes.
+      try {
+        var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+        var lim = Math.min(els.length, 600);
+        for (var j = 0; j < lim; j++) {
+          var el = els[j];
+          if (el.shadowRoot) walkRoot(el.shadowRoot, depth + 1);
+          if (el.tagName === 'IFRAME') {
+            try {
+              if (el.contentDocument && el.contentDocument.body) walkRoot(el.contentDocument.body, depth + 1);
+            } catch (_) {}
+          }
         }
       } catch (_) {}
-      rest.push(item);
     }
+    walkRoot(document.body, 0);
     return visible.concat(rest);
   }
 

@@ -216,6 +216,43 @@ class YueDataProvider : ContentProvider() {
                 }
                 out.putBoolean("ok", true)
             }
+            METHOD_IMPORT_HISTORY -> {
+                val urls = extras?.getStringArrayList("urls") ?: return out
+                val titles = extras.getStringArrayList("titles").orEmpty()
+                val times = extras.getStringArrayList("times").orEmpty()
+                var added = 0
+                db.beginTransaction()
+                try {
+                    for (i in urls.indices) {
+                        val url = urls[i].trim()
+                        if (!url.startsWith("http://") && !url.startsWith("https://")) continue
+                        val title = titles.getOrElse(i) { url }.take(200)
+                        val visitedMs = times.getOrNull(i)?.toLongOrNull()?.takeIf { it > 0L }
+                            ?: System.currentTimeMillis()
+                        var existingMs = -1L
+                        db.rawQuery("SELECT visited_ms FROM history WHERE url = ?", arrayOf(url)).use { c ->
+                            if (c.moveToFirst()) existingMs = c.getLong(0)
+                        }
+                        if (existingMs < 0L || visitedMs >= existingMs) {
+                            val cv = ContentValues().apply {
+                                put("url", url)
+                                put("title", title)
+                                put("visited_ms", visitedMs)
+                            }
+                            db.insertWithOnConflict("history", null, cv, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+                            added++
+                        }
+                    }
+                    db.execSQL(
+                        "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY visited_ms DESC LIMIT 500)"
+                    )
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+                out.putInt("added", added)
+                out.putBoolean("ok", true)
+            }
             METHOD_SAVE_BOOKMARK -> {
                 val oldUrl = extras?.getString("old_url")?.trim() ?: ""
                 val url = extras?.getString("url")?.trim() ?: return out
@@ -279,12 +316,16 @@ class YueDataProvider : ContentProvider() {
             METHOD_SAVE_BOOKMARK_FOLDER -> {
                 val old = extras?.getString("old")?.trim().orEmpty()
                 val name = extras?.getString("name")?.trim()?.take(80).orEmpty()
+                val pos = if (extras?.containsKey("position") == true) extras.getInt("position", -1) else -1
                 if (name.isEmpty()) return out
                 if (old.isNotEmpty() && old != name) {
                     db.update("bookmarks", ContentValues().apply { put("folder", name) }, "folder = ?", arrayOf(old))
                     db.update("bookmark_folders", ContentValues().apply { put("name", name) }, "name = ?", arrayOf(old))
                 }
                 ensureFolder(db, name)
+                if (pos >= 0) {
+                    db.update("bookmark_folders", ContentValues().apply { put("position", pos) }, "name = ?", arrayOf(name))
+                }
                 out.putBoolean("ok", true)
             }
             METHOD_DELETE_BOOKMARK_FOLDER -> {
@@ -504,6 +545,41 @@ class YueDataProvider : ContentProvider() {
                     db.update("adblock_subscriptions", cv, "id = ?", arrayOf(id.toString()))
                 } else 0
                 out.putBoolean("ok", rows > 0)
+            }
+            METHOD_SET_SUBSCRIPTION_ENABLED_BY_URL -> {
+                val url = extras?.getString("url")?.trim() ?: return out
+                val isEnabled = extras.getBoolean("enabled", true)
+                val rows = db.update(
+                    "adblock_subscriptions",
+                    ContentValues().apply { put("enabled", if (isEnabled) 1 else 0) },
+                    "url = ?",
+                    arrayOf(url)
+                )
+                out.putBoolean("ok", rows > 0)
+            }
+            METHOD_REPLACE_SHORTCUTS -> {
+                val titles = extras?.getStringArrayList("titles").orEmpty()
+                val urls = extras?.getStringArrayList("urls").orEmpty()
+                if (urls.isNotEmpty()) {
+                    db.beginTransaction()
+                    try {
+                        db.delete("shortcuts", null, null)
+                        for (i in urls.indices) {
+                            val u = urls[i].trim()
+                            if (u.isEmpty()) continue
+                            val cv = ContentValues().apply {
+                                put("title", titles.getOrElse(i) { u }.take(80))
+                                put("url", u)
+                                put("position", i)
+                            }
+                            db.insert("shortcuts", null, cv)
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                    out.putBoolean("ok", true)
+                }
             }
             METHOD_UPDATE_SUBSCRIPTION_STATS -> {
                 val id = extras?.getLong("id", -1L) ?: -1L
@@ -807,6 +883,7 @@ class YueDataProvider : ContentProvider() {
         const val METHOD_LOAD_HISTORY = "load_history"
         const val METHOD_CLEAR_HISTORY = "clear_history"
         const val METHOD_DELETE_HISTORY_ITEM = "delete_history_item"
+        const val METHOD_IMPORT_HISTORY = "import_history"
         const val METHOD_TOGGLE_BOOKMARK = "toggle_bookmark"
         const val METHOD_SAVE_BOOKMARK = "save_bookmark"
         const val METHOD_DELETE_BOOKMARK = "delete_bookmark"
@@ -826,6 +903,8 @@ class YueDataProvider : ContentProvider() {
         const val METHOD_LOAD_SUBSCRIPTIONS = "load_subscriptions"
         const val METHOD_UPSERT_SUBSCRIPTION = "upsert_subscription"
         const val METHOD_TOGGLE_SUBSCRIPTION = "toggle_subscription"
+        const val METHOD_SET_SUBSCRIPTION_ENABLED_BY_URL = "set_subscription_enabled_by_url"
+        const val METHOD_REPLACE_SHORTCUTS = "replace_shortcuts"
         const val METHOD_UPDATE_SUBSCRIPTION_STATS = "update_subscription_stats"
         const val METHOD_DELETE_SUBSCRIPTION = "delete_subscription"
         const val METHOD_UPSERT_DOWNLOAD = "upsert_download"

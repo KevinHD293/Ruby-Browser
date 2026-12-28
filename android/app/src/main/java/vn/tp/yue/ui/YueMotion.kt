@@ -27,9 +27,46 @@ object YueMotion {
     val ACCELERATE = PathInterpolator(0.3f, 0f, 0.8f, 0.15f)
     /** Material 3 standard: settling back. */
     val STANDARD = PathInterpolator(0.2f, 0f, 0f, 1f)
+    /** Yue Silk Glide: long, weightless deceleration inspired by ink settling on misted paper. */
+    val SILK_GLIDE = PathInterpolator(0.16f, 1f, 0.3f, 1f)
+    /** Softly damped spring (zero harsh bounce): releasing a swiped card, tab, or edge handle. */
+    val SOFT_SPRING = android.animation.TimeInterpolator { t ->
+        if (t >= 1f) 1f else {
+            val x = t.toDouble()
+            (1.0 - Math.exp(-8.6 * x) * (Math.cos(4.2 * x) + 1.45 * Math.sin(4.2 * x))).toFloat().coerceIn(0f, 1.04f)
+        }
+    }
 
     const val ENTER_MS = 360L
     const val EXIT_MS = 220L
+
+    /** Smooth asymptotic resistance for over-swipes (never hits a hard wall). */
+    fun rubberBand(delta: Float, limit: Float): Float {
+        if (limit <= 0f) return 0f
+        val d = kotlin.math.abs(delta)
+        val sign = if (delta < 0f) -1f else 1f
+        return sign * ((d * limit * 0.55f) / (limit * 0.55f + d))
+    }
+
+    /** Continuous GPU-layer handoff when switching tabs ([direction]: +1 next, -1 prev). */
+    fun tabTransition(view: View, direction: Int) {
+        val w = view.width.coerceAtLeast(1).toFloat()
+        val dir = if (direction >= 0) 1f else -1f
+        view.animate().cancel()
+        view.alpha = 0.72f
+        view.scaleX = 0.985f
+        view.scaleY = 0.985f
+        view.translationX = dir * (w * 0.10f).coerceAtMost(YueTheme.dpF(view.context, 96f))
+        view.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationX(0f)
+            .setDuration(290L)
+            .setInterpolator(SILK_GLIDE)
+            .withLayer()
+            .start()
+    }
 
     @Volatile private var blurCache: Boolean? = null
 
@@ -155,22 +192,22 @@ object YueMotion {
 
         fun cancel() {
             anim?.cancel()
-            anim = animate(last, 0f, 260L, STANDARD, onEnd = { reset() }) { apply(it) }
+            anim = animate(last, 0f, 300L, SOFT_SPRING, onEnd = { reset() }) { apply(it) }
         }
 
-        /** The back action runs once the old page has slid away; the new one then fades in. */
+        /** The back action runs once the old page has slid away; the new one then glides in. */
         fun commit(action: () -> Unit) {
             anim?.cancel()
             val from = last
             val w = content.width.toFloat().coerceAtLeast(1f)
             anim = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 140L
+                duration = 155L
                 interpolator = ACCELERATE
                 addUpdateListener {
                     val t = it.animatedValue as Float
-                    apply(from + (1f - from) * t * 0.5f)
-                    content.translationX = edge * (YueTheme.dpF(content.context, 28f) + w * 0.12f * t)
-                    content.alpha = 1f - t
+                    apply(from + (1f - from) * t * 0.45f)
+                    content.translationX = edge * (YueTheme.dpF(content.context, 28f) + w * 0.14f * t)
+                    content.alpha = 1f - 0.85f * t
                 }
                 addListener(object : AnimatorListenerAdapter() {
                     private var cancelled = false
@@ -181,14 +218,15 @@ object YueMotion {
                     override fun onAnimationEnd(animation: Animator) {
                         if (cancelled) return
                         action()
-                        content.translationX = -edge * w * 0.06f
-                        content.scaleX = 0.97f
-                        content.scaleY = 0.97f
+                        content.translationX = -edge * w * 0.07f
+                        content.scaleX = 0.975f
+                        content.scaleY = 0.975f
+                        content.alpha = 0.28f
                         radius = 0f
                         content.invalidateOutline()
                         content.animate().cancel()
                         content.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
-                            .setDuration(300L).setInterpolator(DECELERATE)
+                            .setDuration(320L).setInterpolator(SILK_GLIDE).withLayer()
                             .withEndAction { reset() }.start()
                     }
                 })

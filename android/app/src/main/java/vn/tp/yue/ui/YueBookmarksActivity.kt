@@ -83,7 +83,39 @@ class YueBookmarksActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { marginStart = dp(6f) }
             setOnClickListener { showAddOrEditDialog(null) }
         }
-        root.addView(YueTheme.buildPageHeader(this, palette, getString(R.string.bookmarks), { finish() }, listOf(reorderBtn, addBtn)))
+        val moreBtn = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER
+            setImageDrawable(YueIcons.stroke(this@YueBookmarksActivity, YueIcons.MORE_VERT, palette.textPrimary, 20f))
+            background = YueTheme.ripple(this@YueBookmarksActivity, Color.TRANSPARENT, 22f, palette.isDark)
+            contentDescription = getString(R.string.bookmarks_export_html)
+            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f)).apply { marginStart = dp(4f) }
+            setOnClickListener {
+                YueDialogs.showActionMenu(
+                    ctx = this@YueBookmarksActivity,
+                    title = getString(R.string.bookmarks),
+                    items = listOf(
+                        YueDialogs.MenuItem(getString(R.string.bookmarks_export_html), YueIcons.EXPORT) {
+                            val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "text/html"
+                                putExtra(Intent.EXTRA_TITLE, "yue_bookmarks.html")
+                            }
+                            runCatching { startActivityForResult(i, REQ_EXPORT_BM) }
+                        },
+                        YueDialogs.MenuItem(getString(R.string.bookmarks_import_html), YueIcons.IMPORT) {
+                            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                            }
+                            runCatching { startActivityForResult(i, REQ_IMPORT_BM) }
+                        }
+                    ),
+                    iconPath = YueIcons.BOOKMARK,
+                    palette = palette
+                )
+            }
+        }
+        root.addView(YueTheme.buildPageHeader(this, palette, getString(R.string.bookmarks), { finish() }, listOf(reorderBtn, addBtn, moreBtn)))
 
         val (searchBox, _) = YueTheme.buildSearchBar(this, palette, getString(R.string.bookmarks_search_hint)) { q ->
             currentQuery = q.trim()
@@ -584,11 +616,38 @@ class YueBookmarksActivity : Activity() {
         finish()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQ_EXPORT_BM -> Thread {
+                val ok = vn.tp.yue.data.YueBackupManager.exportBookmarksHtml(applicationContext, uri)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        YueToast.show(this, getString(if (ok) R.string.backup_export_ok else R.string.export_failed), if (ok) YueToast.Kind.SUCCESS else YueToast.Kind.ERROR)
+                    }
+                }
+            }.start()
+            REQ_IMPORT_BM -> Thread {
+                val n = vn.tp.yue.data.YueBackupManager.importBookmarksHtml(applicationContext, uri)
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        YueToast.show(this, getString(R.string.bookmarks_imported_count, n), YueToast.Kind.SUCCESS)
+                        reloadData()
+                    }
+                }
+            }.start()
+        }
+    }
+
     companion object {
         const val EXTRA_INCOGNITO = "incognito"
         const val EXTRA_OPEN_URL = "open_url"
         const val EXTRA_NEW_TAB = "new_tab"
         private const val FILTER_FAV = "fav"
         private const val FILTER_LATER = "later"
+        private const val REQ_EXPORT_BM = 4601
+        private const val REQ_IMPORT_BM = 4602
     }
 }

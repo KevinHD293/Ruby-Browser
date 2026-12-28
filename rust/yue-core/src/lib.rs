@@ -1,9 +1,11 @@
 pub mod adblock_engine;
+pub mod ai_core;
 pub mod dns_vpn;
 pub mod edge_tts;
 pub mod hls;
 pub mod media_sniffer;
 pub mod mp3_enc;
+pub mod net_bypass;
 pub mod qr_scanner;
 pub mod scriptlets;
 pub mod url_engine;
@@ -759,4 +761,72 @@ pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeLameClose(
     let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
         drop(Box::from_raw(handle as *mut mp3_enc::Mp3Encoder));
     }));
+}
+
+/// Sets the resolver and the hosts (one per line) the local proxy serves, starts it, returns its port.
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeBypassStart<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    provider: JString<'a>,
+    custom_url: JString<'a>,
+    hosts: JString<'a>,
+) -> jint {
+    catch_unwind(AssertUnwindSafe(|| {
+        let prov = read_jstring(&mut env, provider);
+        let cust = read_jstring(&mut env, custom_url);
+        let list = read_jstring(&mut env, hosts);
+        net_bypass::configure(&prov, &cust);
+        net_bypass::set_hosts(&list);
+        net_bypass::start() as jint
+    }))
+    .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeBypassDiagnose<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    host: JString<'a>,
+) -> JString<'a> {
+    safe_string(&mut env, "DOWN", |e| {
+        let h = read_jstring(e, host);
+        net_bypass::diagnose(&h).to_string()
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeEncryptBackup<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    plain: JByteArray<'a>,
+    password: JString<'a>,
+) -> JByteArray<'a> {
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(raw) = env.convert_byte_array(&plain) else {
+            return Vec::new();
+        };
+        let pw = read_jstring(&mut env, password);
+        ai_core::encrypt_backup(&raw, &pw)
+    }))
+    .unwrap_or_default();
+    env.byte_array_from_slice(&bytes).unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_vn_tp_yue_nativecore_YueNative_nativeDecryptBackup<'a>(
+    mut env: JNIEnv<'a>,
+    _class: JClass<'a>,
+    blob: JByteArray<'a>,
+    password: JString<'a>,
+) -> JByteArray<'a> {
+    let bytes = catch_unwind(AssertUnwindSafe(|| {
+        let Ok(raw) = env.convert_byte_array(&blob) else {
+            return Vec::new();
+        };
+        let pw = read_jstring(&mut env, password);
+        ai_core::decrypt_backup(&raw, &pw)
+    }))
+    .unwrap_or_default();
+    env.byte_array_from_slice(&bytes).unwrap_or_default()
 }

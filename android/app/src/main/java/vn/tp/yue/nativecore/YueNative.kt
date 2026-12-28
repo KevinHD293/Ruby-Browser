@@ -266,6 +266,8 @@ object YueNative {
             filename = p[3]
         )
     }
+    @JvmStatic external fun nativeEncryptBackup(plain: ByteArray, password: String): ByteArray
+    @JvmStatic external fun nativeDecryptBackup(blob: ByteArray, password: String): ByteArray
     @JvmStatic external fun nativeLameInit(sampleRate: Int, channels: Int, bitrateKbps: Int): Long
     @JvmStatic external fun nativeLameEncodeInterleaved(handle: Long, pcm: ByteArray, pcmBytes: Int, outMp3: ByteArray): Int
     @JvmStatic external fun nativeLameFlush(handle: Long, outMp3: ByteArray): Int

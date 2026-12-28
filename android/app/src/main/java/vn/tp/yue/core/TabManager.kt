@@ -31,6 +31,7 @@ class TabManager(
         var isVideoPlaying: Boolean = false,
         var lastVideoPlayingMs: Long = 0L,
         var lastUsedSeq: Long = 0L,
+        var lastUsedAtMs: Long = System.currentTimeMillis(),
         var thumbnail: Bitmap? = null,
         var themeColor: Int? = null,
         var savedStateBundle: android.os.Bundle? = null,
@@ -43,6 +44,8 @@ class TabManager(
         /** Address already reloaded once for a blocked part, so a page never reloads in a loop. */
         var bypassReloadedUrl: String = "",
         var pendingFoldBackParentId: Int = -1,
+        /** Non-empty while a hidden non-anchor JS popup is probed: reveal only if it lands on an auth/OAuth URL. */
+        var probePopupOnlyAuthHost: String = "",
         /** Address of the page that opened this window; only meaningful until its own first page loads. */
         var openerUrl: String = "",
         /** Snapshot of the link the person just tapped in the opener tab when this window was created. */
@@ -124,6 +127,7 @@ class TabManager(
         activeIndex = index
         val next = tabs[index]
         next.lastUsedSeq = ++seqCounter
+        next.lastUsedAtMs = System.currentTimeMillis()
         next.webView?.onResume()
         ensureTimersResumed()
         return next
@@ -193,19 +197,39 @@ class TabManager(
     }
 
     /**
-     * Loops until live WebView count <= MAX_LIVE_WEBVIEWS (skipping active, loading, or media-playing tabs).
+     * Loops until live WebView count <= [maxLive] (skipping active, loading, or media-protected tabs).
      */
-    fun hibernateExcessBackgroundTabs(onWebViewDestroy: (BrowserTab) -> Unit) {
+    fun hibernateExcessBackgroundTabs(maxLive: Int = MAX_LIVE_WEBVIEWS, onWebViewDestroy: (BrowserTab) -> Unit) {
+        val cap = maxLive.coerceAtLeast(1)
         while (true) {
             val liveTabs = tabs.filter { it.webView != null }
-            if (liveTabs.size <= MAX_LIVE_WEBVIEWS) return
+            if (liveTabs.size <= cap) return
             val victim = liveTabs
                 .filterIndexed { _, t ->
-                    t.id != activeTab()?.id && !t.isLoading && !t.isMediaPlaying
+                    t.id != activeTab()?.id && !t.isLoading && !t.isMediaProtected()
                 }
                 .minByOrNull { it.lastUsedSeq }
                 ?: return
             destroyTabWebView(victim, true, onWebViewDestroy)
+        }
+    }
+
+    fun hibernateExcessBackgroundTabs(onWebViewDestroy: (BrowserTab) -> Unit) =
+        hibernateExcessBackgroundTabs(MAX_LIVE_WEBVIEWS, onWebViewDestroy)
+
+    fun hibernateIdleBackgroundTabs(nowMs: Long = System.currentTimeMillis(), onWebViewDestroy: (BrowserTab) -> Unit) {
+        val activeId = activeTab()?.id
+        for (t in tabs.toList()) {
+            if (YueMemoryGuard.shouldSleepIdleTab(
+                    active = t.id == activeId,
+                    live = t.webView != null,
+                    protectedMedia = t.isLoading || t.isMediaProtected(),
+                    lastUsedAtMs = t.lastUsedAtMs,
+                    nowMs = nowMs
+                )
+            ) {
+                destroyTabWebView(t, true, onWebViewDestroy)
+            }
         }
     }
 
