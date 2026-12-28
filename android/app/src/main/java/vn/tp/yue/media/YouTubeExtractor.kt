@@ -40,6 +40,14 @@ object YouTubeExtractor {
         val iosDevice: Boolean = false
     )
 
+    const val UA_IOS_PRODUCER = "com.google.ios.youtube.producer/0.01 (iPhone17,2; U; CPU iOS 18_4_1 like Mac OS X;)"
+    const val UA_TVHTML5 = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+
+    private val lastErrors = java.util.concurrent.ConcurrentHashMap<Int, String>()
+    @Volatile private var cachedSts: Int = SIGNATURE_TIMESTAMP
+
+    fun lastErrorForTab(tabId: Int): String = lastErrors[tabId].orEmpty()
+
     private val TARGETS = listOf(
         ClientTarget(
             clientName = "VISIONOS",
@@ -48,6 +56,14 @@ object YouTubeExtractor {
             endpointTemplate = "https://www.youtube.com/youtubei/v1/player",
             origin = "https://www.youtube.com",
             referer = "https://www.youtube.com"
+        ),
+        ClientTarget(
+            clientName = "IOS_PRODUCER",
+            clientVersion = "0.01",
+            ua = UA_IOS_PRODUCER,
+            endpointTemplate = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false",
+            apiFormatV2 = true,
+            iosDevice = true
         ),
         ClientTarget(
             clientName = "ANDROID_VR",
@@ -62,6 +78,14 @@ object YouTubeExtractor {
             endpointTemplate = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false&t=abcdefghijkl&id={}",
             apiFormatV2 = true,
             iosDevice = true
+        ),
+        ClientTarget(
+            clientName = "TVHTML5",
+            clientVersion = "7.20250312.16.00",
+            ua = UA_TVHTML5,
+            endpointTemplate = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+            origin = "https://www.youtube.com",
+            referer = "https://www.youtube.com/tv"
         )
     )
 
@@ -93,20 +117,31 @@ object YouTubeExtractor {
         return null
     }
 
-    fun probeAsync(tabId: Int, pageUrl: String, registry: MediaSnifferRegistry) {
+    fun probeAsync(tabId: Int, pageUrl: String, registry: MediaSnifferRegistry, ctx: android.content.Context? = null) {
         val videoId = extractVideoId(pageUrl) ?: return
         val key = "$tabId:$videoId"
         if (!inFlight.add(key)) return
+        val appCtx = ctx?.applicationContext
         exec.execute {
             try {
+                lastErrors.remove(tabId)
                 var visitorData = getOrFetchVisitorData(forceRefresh = false)
                 var root: JSONObject? = null
+                var playErr = ""
                 for (attempt in 0..1) {
                     if (attempt == 1) {
                         visitorData = getOrFetchVisitorData(forceRefresh = true)
                     }
                     for (target in TARGETS) {
                         val candidate = fetchPlayer(videoId, target, visitorData) ?: continue
+                        val ps = candidate.optJSONObject("playabilityStatus")
+                        val status = ps?.optString("status", "").orEmpty()
+                        if (status.isNotEmpty() && status != "OK" && playErr.isEmpty()) {
+                            playErr = ps?.optString("reason", status).orEmpty()
+                        }
+                        if (appCtx != null) {
+                            solveCiphersIfNeeded(appCtx, candidate)
+                        }
                         val sampleUrl = firstDirectAudioOrVideoUrl(candidate) ?: continue
                         if (probeStreamAccessible(sampleUrl, target)) {
                             root = candidate
@@ -115,7 +150,10 @@ object YouTubeExtractor {
                     }
                     if (root != null) break
                 }
-                if (root == null) return@execute
+                if (root == null) {
+                    if (playErr.isNotEmpty()) lastErrors[tabId] = playErr
+                    return@execute
+                }
 
                 val sd = root.optJSONObject("streamingData") ?: return@execute
                 val vd = root.optJSONObject("videoDetails")
@@ -150,9 +188,9 @@ object YouTubeExtractor {
                     }
                 }
 
-                // 2. Adaptive DASH (best M4A audio + best Opus audio + highest H.264 MP4 per height up to 1080p)
+                // 2. Adaptive DASH (best M4A audio + best Opus audio + best MP4 video per height up to 8K 4320p)
                 val adaptive = sd.optJSONArray("adaptiveFormats") ?: return@execute
-                val picked = selectAdaptiveStreams(adaptive)
+                val picked = selectAdaptiveStreams(adaptive, allowAv1 = android.os.Build.VERSION.SDK_INT >= 29)
                 val bestAudioUrl = picked.bestM4a?.url.orEmpty()
 
                 picked.bestM4a?.let { a ->
@@ -219,10 +257,16 @@ object YouTubeExtractor {
         val bestVideoByHeight: Map<Int, JSONObject>
     )
 
-    internal fun selectAdaptiveStreams(adaptive: JSONArray): AdaptivePick {
+    /**
+     * Selects best M4A/Opus audio and one MP4 video stream per height (240p..4320p / 8K).
+     * Prefers H.264 (`avc1`) up to 1080p for universal playback; accepts `av01` (AV1, API 29+)
+     * and `hev1`/`hvc1` (HEVC) so 2K (1440p), 4K (2160p), 5K (2880p), and 8K (4320p) MP4 downloads work!
+     */
+    internal fun selectAdaptiveStreams(adaptive: JSONArray, allowAv1: Boolean = true): AdaptivePick {
         var bestM4a: AudioStream? = null
         var bestOpus: AudioStream? = null
         val bestVideoByHeight = LinkedHashMap<Int, JSONObject>()
+        val bestCodecRank = HashMap<Int, Int>()
 
         for (i in 0 until adaptive.length()) {
             val f = adaptive.optJSONObject(i) ?: continue
@@ -238,17 +282,99 @@ object YouTubeExtractor {
                 if (bestOpus == null || br > bestOpus.bitrateBps) {
                     bestOpus = AudioStream(url, br, "audio/webm")
                 }
-            } else if (mime.startsWith("video/mp4") && mime.contains("avc1")) {
+            } else if (mime.startsWith("video/mp4")) {
+                val rank = when {
+                    mime.contains("avc1") -> 3
+                    mime.contains("hev1") || mime.contains("hvc1") -> 2
+                    allowAv1 && mime.contains("av01") -> 1
+                    else -> 0
+                }
+                if (rank == 0) continue
                 val h = f.optInt("height", 0)
-                if (h in 240..1080) {
+                if (h in 240..4320) {
+                    val prevRank = bestCodecRank[h] ?: 0
                     val prev = bestVideoByHeight[h]
-                    if (prev == null || br > prev.optInt("bitrate", 0)) {
+                    if (prev == null || rank > prevRank || (rank == prevRank && br > prev.optInt("bitrate", 0))) {
                         bestVideoByHeight[h] = f
+                        bestCodecRank[h] = rank
                     }
                 }
             }
         }
         return AdaptivePick(bestM4a, bestOpus, bestVideoByHeight)
+    }
+
+    /** Decrypts `signatureCipher` and `n` throttling parameters in one batched `YueYtSolver` call when needed. */
+    private fun solveCiphersIfNeeded(ctx: android.content.Context, root: JSONObject) {
+        val sd = root.optJSONObject("streamingData") ?: return
+        val lists = listOfNotNull(sd.optJSONArray("formats"), sd.optJSONArray("adaptiveFormats"))
+        val sigs = LinkedHashSet<String>()
+        val ns = LinkedHashSet<String>()
+        data class Entry(val obj: JSONObject, val rawUrl: String, val sp: String, val sig: String, val n: String)
+        val entries = ArrayList<Entry>()
+        for (arr in lists) {
+            for (i in 0 until arr.length()) {
+                val f = arr.optJSONObject(i) ?: continue
+                var u = f.optString("url", "")
+                var sp = "signature"
+                var s = ""
+                if (u.isEmpty()) {
+                    val cipher = f.optString("signatureCipher", f.optString("cipher", ""))
+                    if (cipher.isEmpty()) continue
+                    val parsed = parseQueryMap(cipher)
+                    u = parsed["url"].orEmpty()
+                    sp = parsed["sp"].orEmpty().ifBlank { "signature" }
+                    s = parsed["s"].orEmpty()
+                    if (u.isEmpty()) continue
+                    if (s.isNotEmpty()) sigs.add(s)
+                }
+                val nVal = runCatching { Uri.parse(u).getQueryParameter("n").orEmpty() }.getOrDefault("")
+                if (nVal.isNotEmpty()) ns.add(nVal)
+                if (s.isNotEmpty() || nVal.isNotEmpty()) {
+                    entries.add(Entry(f, u, sp, s, nVal))
+                }
+            }
+        }
+        if (entries.isEmpty()) return
+        val playerId = YueYtSolver.fetchCurrentPlayerId() ?: return
+        val playerFile = YueYtSolver.fetchOrCachePlayer(ctx, playerId) ?: return
+        val parsedSts = YueYtSolver.stsFrom(runCatching { playerFile.readText() }.getOrNull())
+        if (parsedSts > 0) cachedSts = parsedSts
+        val solved = YueYtSolver.solve(ctx, playerFile, sigs.toList(), ns.toList()) ?: return
+        for (e in entries) {
+            var outUrl = e.rawUrl
+            if (e.sig.isNotEmpty()) {
+                val dec = solved.sigMap[e.sig] ?: continue
+                outUrl = appendOrReplaceQuery(outUrl, e.sp, dec)
+            }
+            if (e.n.isNotEmpty()) {
+                solved.nMap[e.n]?.let { fixedN -> outUrl = appendOrReplaceQuery(outUrl, "n", fixedN) }
+            }
+            e.obj.put("url", outUrl)
+        }
+    }
+
+    private fun parseQueryMap(qs: String): Map<String, String> {
+        val map = HashMap<String, String>()
+        for (part in qs.split('&')) {
+            val idx = part.indexOf('=')
+            if (idx <= 0) continue
+            val k = runCatching { java.net.URLDecoder.decode(part.substring(0, idx), "UTF-8") }.getOrDefault("")
+            val v = runCatching { java.net.URLDecoder.decode(part.substring(idx + 1), "UTF-8") }.getOrDefault("")
+            if (k.isNotEmpty()) map[k] = v
+        }
+        return map
+    }
+
+    private fun appendOrReplaceQuery(url: String, key: String, value: String): String {
+        val enc = runCatching { java.net.URLEncoder.encode(value, "UTF-8") }.getOrDefault(value)
+        val rx = Regex("([?&])${Regex.escape(key)}=[^&]*")
+        return if (rx.containsMatchIn(url)) {
+            url.replace(rx, "$1$key=$enc")
+        } else {
+            val sep = if (url.contains('?')) "&" else "?"
+            "$url$sep$key=$enc"
+        }
     }
 
     private fun firstDirectAudioOrVideoUrl(root: JSONObject): String? {
@@ -273,22 +399,24 @@ object YouTubeExtractor {
         return null
     }
 
-    /** Verifies a candidate stream actually returns 200/206 before surfacing it (skips 403-gated clients like IOS). */
+    /** Verifies a candidate stream actually returns 200/206 before surfacing it (skips 403-gated clients). */
     private fun probeStreamAccessible(url: String, target: ClientTarget): Boolean {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val base = (vn.tp.yue.core.YueNetBypass.open(URL(url)) as HttpURLConnection)
+            conn = base.apply {
                 requestMethod = "GET"
                 connectTimeout = 4_000
                 readTimeout = 4_000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", target.ua)
                 setRequestProperty("Accept", "*/*")
-                setRequestProperty("Range", "bytes=0-0")
+                setRequestProperty("Range", "bytes=0-1")
                 target.referer?.let { setRequestProperty("Referer", if (it.endsWith('/')) it else "$it/") }
             }
             val code = conn.responseCode
-            code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL
+            val cl = conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: conn.contentLengthLong
+            (code == HttpURLConnection.HTTP_OK || code == HttpURLConnection.HTTP_PARTIAL) && cl != 0L
         } catch (_: Exception) {
             false
         } finally {
@@ -318,7 +446,7 @@ object YouTubeExtractor {
                 )
             ).toString().toByteArray(Charsets.UTF_8)
 
-            conn = (URL("https://www.youtube.com/youtubei/v1/visitor_id").openConnection() as HttpURLConnection).apply {
+            conn = (vn.tp.yue.core.YueNetBypass.open(URL("https://www.youtube.com/youtubei/v1/visitor_id")) as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 8_000
@@ -370,13 +498,13 @@ object YouTubeExtractor {
                     "playbackContext",
                     JSONObject().put(
                         "contentPlaybackContext",
-                        JSONObject().put("signatureTimestamp", SIGNATURE_TIMESTAMP)
+                        JSONObject().put("signatureTimestamp", cachedSts)
                     )
                 )
             }.toString().toByteArray(Charsets.UTF_8)
 
             val endpoint = target.endpointTemplate.replace("{}", videoId)
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            conn = (vn.tp.yue.core.YueNetBypass.open(URL(endpoint)) as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 7_000
@@ -387,6 +515,15 @@ object YouTubeExtractor {
                 target.origin?.let { setRequestProperty("Origin", it) }
                 target.referer?.let { setRequestProperty("Referer", it) }
                 if (target.apiFormatV2) setRequestProperty("X-Goog-Api-Format-Version", "2")
+                if (target.clientName == "TVHTML5") {
+                    val ck = runCatching { android.webkit.CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+                    if (ck.isNotEmpty()) {
+                        setRequestProperty("Cookie", ck)
+                        sapisidHashHeader(ck, target.origin ?: "https://www.youtube.com")?.let {
+                            setRequestProperty("Authorization", it)
+                        }
+                    }
+                }
             }
             conn.outputStream.use { it.write(payload) }
             if (conn.responseCode != 200) return null
@@ -398,6 +535,19 @@ object YouTubeExtractor {
         } finally {
             conn?.disconnect()
         }
+    }
+
+    internal fun sapisidHashHeader(cookie: String, origin: String): String? {
+        val sapisid = cookie.split(';')
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("SAPISID=") || it.startsWith("__Secure-3PAPISID=") }
+            ?.substringAfter('=')
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val ts = System.currentTimeMillis() / 1000L
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+            .digest("$ts $sapisid $origin".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        return "SAPISIDHASH ${ts}_$digest"
     }
 
     private fun readBody(conn: HttpURLConnection): String? {

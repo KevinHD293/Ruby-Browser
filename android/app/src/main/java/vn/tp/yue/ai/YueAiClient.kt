@@ -103,6 +103,8 @@ object YueAiClient {
         val turns = ArrayList<Turn>()
         val emitted = StringBuilder()
         var lastRoute: AiRoute? = null
+        var groundingMetadata: JSONObject? = null
+        val collectedFacts = StringBuilder()
     }
 
     private val SIDE_EFFECT_TOOLS = setOf(
@@ -143,7 +145,8 @@ object YueAiClient {
             CoroutineScope(Dispatchers.IO).launch { YueEcosystemBridge.warmup(ctx) }
         }
         val tools = if (enableTools) {
-            YueAgentTools.selectRelevantGroups(toolIntentQuery(prompt, previousUser)) + extraToolGroups
+            val base = YueAgentTools.selectRelevantGroups(toolIntentQuery(prompt, previousUser)) + extraToolGroups
+            if (YueAnswerCheck.mustHaveSource(prompt)) base + YueAgentTools.ToolGroup.CORE else base
         } else {
             emptySet()
         }
@@ -165,6 +168,15 @@ object YueAiClient {
                 }
                 step++
                 val results = executeTools(run, out.calls, currentSessionId, executed, prompt, previousUser)
+                for (i in out.calls.indices) {
+                    val toolName = out.calls[i].name
+                    if (toolName == "web_search" || toolName == "fetch_page_text" || toolName == "read_current_page") {
+                        val remain = 16_000 - run.collectedFacts.length
+                        if (remain > 0) {
+                            run.collectedFacts.append(results.getOrNull(i)?.json?.toString().orEmpty().take(remain)).append('\n')
+                        }
+                    }
+                }
                 directReplyFor(prompt, out.calls, results, callbacks)?.let { reply ->
                     if (run.emitted.isEmpty()) emit(run, reply)
                     return@withContext run.emitted.toString()
@@ -176,7 +188,30 @@ object YueAiClient {
             YueAiQuota.persist(ctx)
             if (currentCoroutineContext().isActive) callbacks.onToolStatus("")
         }
-        run.emitted.toString().trim()
+        val base = run.emitted.toString().trim()
+        if (run.groundingMetadata == null && run.collectedFacts.isEmpty()) {
+            if (enableTools && YueAnswerCheck.mustHaveSource(prompt) && YueAnswerCheck.unknownNumbers(base, "").isNotEmpty()) {
+                return@withContext "$base\n\n${run.ctx.getString(vn.tp.yue.R.string.ai_unsourced_figures_note)}"
+            }
+            return@withContext base
+        }
+        var verified = base
+        val sources = ArrayList<Pair<String, String>>()
+        if (run.groundingMetadata != null) {
+            verified = YueAnswerCheck.citeFromGrounding(verified, run.groundingMetadata, sources)
+            val newLinks = sources.filter { (_, uri) -> !verified.contains(uri) }
+            if (newLinks.isNotEmpty()) {
+                val heading = if (run.isVi) "\n\nNguồn:" else "\n\nSources:"
+                verified += heading + newLinks.joinToString("") { (label, uri) -> "\n- $label: $uri" }
+            }
+        }
+        if (enableTools && run.collectedFacts.isNotEmpty()) {
+            verified = YueAnswerCheck.markUnsourced(
+                verified, run.collectedFacts.toString(),
+                trustCites = run.groundingMetadata != null, isVi = run.isVi
+            )
+        }
+        verified
     }
 
     /** Short tool-free helper (conversation summaries); always uses the light models. */
@@ -385,6 +420,11 @@ object YueAiClient {
                 if (finish.isEmpty()) finish = "stop"
                 return@postSse
             }
+            if (isGemini && json.contains("groundingMetadata")) {
+                runCatching {
+                    JSONObject(json).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("groundingMetadata")
+                }.getOrNull()?.let { run.groundingMetadata = it }
+            }
             val raw = YueNative.nativeAiParseSseEvent(if (isGemini) "gemini" else "openai", json)
             val events = runCatching { JSONObject(raw).optJSONArray("events") }.getOrNull() ?: return@postSse
             for (i in 0 until events.length()) {
@@ -444,9 +484,14 @@ object YueAiClient {
         body: JSONObject,
         readTimeoutMs: Int,
         firstEventMs: Long,
+        queryKeyFallback: Boolean = false,
         onEvent: suspend (String) -> Unit
     ): Map<String, String> = coroutineScope {
-        val conn = openPost(url, route, readTimeoutMs, "application/json; charset=utf-8")
+        val effUrl = if (route.provider == AiProvider.GEMINI && queryKeyFallback && route.key.isNotEmpty()) {
+            val sep = if ('?' in url) '&' else '?'
+            "$url${sep}key=${java.net.URLEncoder.encode(route.key, "UTF-8")}"
+        } else url
+        val conn = openPost(effUrl, route, readTimeoutMs, "application/json; charset=utf-8", omitGeminiHeader = queryKeyFallback)
         var done = false
         val started = AtomicBoolean(false)
         val gaveUp = AtomicBoolean(false)
@@ -471,6 +516,12 @@ object YueAiClient {
             if (code !in 200..299) {
                 val err = readError(conn)
                 done = true
+                if (route.provider == AiProvider.GEMINI && !queryKeyFallback && route.key.startsWith("AQ.") &&
+                    code in listOf(400, 401, 403) &&
+                    (err.contains("API_KEY_INVALID", true) || err.contains("API key not valid", true))
+                ) {
+                    return@coroutineScope postSse(url, route, body, readTimeoutMs, firstEventMs, queryKeyFallback = true, onEvent = onEvent)
+                }
                 throw HttpFailure(code, headers, err)
             }
             // Reading to the end (no disconnect) returns the socket to the pool for the next step.
@@ -498,7 +549,13 @@ object YueAiClient {
         }
     }
 
-    private fun openPost(url: String, route: AiRoute, readTimeoutMs: Int, contentType: String): HttpURLConnection =
+    private fun openPost(
+        url: String,
+        route: AiRoute,
+        readTimeoutMs: Int,
+        contentType: String,
+        omitGeminiHeader: Boolean = false
+    ): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = CONNECT_TIMEOUT_MS
@@ -506,8 +563,9 @@ object YueAiClient {
             doOutput = true
             setRequestProperty("Content-Type", contentType)
             if (route.key.isNotEmpty()) {
-                if (route.provider == AiProvider.GEMINI) setRequestProperty("x-goog-api-key", route.key)
-                else setRequestProperty("Authorization", "Bearer ${route.key}")
+                if (route.provider == AiProvider.GEMINI) {
+                    if (!omitGeminiHeader) setRequestProperty("x-goog-api-key", route.key)
+                } else setRequestProperty("Authorization", "Bearer ${route.key}")
             }
         }
 

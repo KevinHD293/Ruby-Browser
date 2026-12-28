@@ -237,4 +237,27 @@ class YueBackupManagerTest {
         assertEquals(128L, target.length())
         target.delete()
     }
+
+    @Test
+    fun importsHardenedHtmlBookmarksWithSingleAndUnquotedHrefsAndEntities() {
+        val html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3>Dev &amp; Tools</H3>
+                <DL><p>
+                    <DT><A HREF='https://single.example.com/a?x=1&amp;y=2'>It&#39;s&nbsp;Single&apos;s</A>
+                    <DT><A HREF=https://unquoted.example.com/b>Unquoted &#x27;Test&#x27;</A>
+                    <DT><A HREF="javascript:alert(1)">BadJS</A>
+                </DL><p>
+            </DL><p>
+        """.trimIndent()
+        val f = File(ctx.cacheDir, "test_bm.html").apply { writeText(html, Charsets.UTF_8) }
+        val count = YueBackupManager.importBookmarksHtml(ctx, android.net.Uri.fromFile(f))
+        f.delete()
+        assertEquals(2, count)
+        val bms = YuePrefsClient.loadBookmarks(ctx)
+        assertTrue(bms.any { it.url == "https://single.example.com/a?x=1&y=2" && it.title.contains("It's Single's") && it.folder == "Dev & Tools" })
+        assertTrue(bms.any { it.url == "https://unquoted.example.com/b" && it.title.contains("Unquoted 'Test'") })
+        assertFalse(bms.any { it.url.startsWith("javascript:") })
+    }
 }

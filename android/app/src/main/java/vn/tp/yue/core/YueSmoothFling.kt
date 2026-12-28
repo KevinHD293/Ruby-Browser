@@ -154,9 +154,10 @@ class YueSmoothFling(private val wv: WebView) {
         v0 * ((1f + BOOST) * DECAY_S * (1f - exp(-t / DECAY_S)) - BOOST * K_S * (1f - exp(-t / K_S)))
 
     private companion object {
-        const val BOOST = 0.8f
-        const val RISE_S = 0.07f
-        const val DECAY_S = 0.285f
+        // Gentle silk ease-in and longer effortless coast without an unnatural surge after release.
+        const val BOOST = 0.14f
+        const val RISE_S = 0.045f
+        const val DECAY_S = 0.34f
         const val K_S = 1f / (1f / RISE_S + 1f / DECAY_S)
     }
 }

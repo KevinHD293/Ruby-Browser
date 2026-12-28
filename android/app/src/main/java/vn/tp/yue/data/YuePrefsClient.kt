@@ -82,6 +82,8 @@ object YuePrefsClient {
     const val KEY_GLOBAL_DESKTOP_DEFAULT = "site_global_desktop"
     const val KEY_DO_NOT_TRACK = "site_do_not_track"
     const val KEY_HTTPS_FIRST = "site_https_first"
+    const val KEY_SAFE_BROWSING = "site_safe_browsing"
+    const val KEY_EXIT_CLEAR_DIRTY = "exit_clear_dirty"
     const val KEY_ISP_BYPASS = "isp_bypass"              // 0=ask (default), 1=on, 2=off
     const val KEY_ISP_BYPASS_HOSTS = "isp_bypass_hosts"  // sites found to be blocked, one per line
     const val KEY_CLEAR_ON_EXIT = "clear_on_exit" // 0=off, 1=history, 2=cookies+cache, 3=all
@@ -102,6 +104,26 @@ object YuePrefsClient {
     const val KEY_GLASS_QUALITY = "glass_quality"        // 0=auto, 1=full, 2=lite
     const val KEY_GLASS_AUTO_TIER = "glass_auto_tier"    // cached auto-stepdown (0=full, 1=balanced, 2=lite)
     const val KEY_GLASS_AUTO_VER = "glass_auto_ver"      // app versionCode tied to cached auto tier
+    const val KEY_YOUTUBE_QUALITY = "youtube_quality_idx" // 0=auto, 1=720p, 2=1080p (default), 3=highest
+    const val KEY_YT_AUTO_CONTINUE = "yt_auto_continue"
+    const val KEY_YT_HIDE_APP_BANNER = "yt_hide_app_banner"
+    const val KEY_YT_HIDE_SHORTS = "yt_hide_shorts"
+    const val KEY_YT_SPONSORBLOCK = "yt_sponsorblock"
+    const val KEY_YT_RYD = "yt_return_dislike"
+    const val KEY_YT_ORIGINAL_AUDIO = "yt_original_audio"
+    const val KEY_YT_REMEMBER_SPEED = "yt_remember_speed"
+    const val KEY_YT_SAVED_SPEED = "yt_saved_speed"
+    const val KEY_YT_SHORTS_TO_WATCH = "yt_shorts_to_watch"
+    const val KEY_YT_HIDE_COMMENTS = "yt_hide_comments"
+    const val KEY_YT_HIDE_RECS = "yt_hide_recs"
+    const val KEY_BARS_HANDLE_Y = "bars_handle_y_frac"    // floating edge handle position [0..1]
+    const val KEY_CONTINUE_WATCHING = "ntp_continue_watching"
+    const val KEY_TOOLBAR_HIDDEN_MODE = "toolbar_hide_mode" // 0=keep, 1=auto-hide, 2=fully-hidden
+    const val KEY_BARS_HANDLE_LEFT = "bars_handle_left"
+    const val KEY_CLEAR_RANGE_IDX = "clear_range_idx"
+    const val KEY_MENU_TOOL_ORDER = "menu_tool_order"
+    const val KEY_MENU_HIDDEN_TOOLS = "menu_hidden_tools"
+    const val KEY_VAULT_BIOMETRIC_CRYPTO = "vault_biometric_crypto"
 
     private val incognitoSiteOverrides = ConcurrentHashMap<String, SiteSetting>()
 

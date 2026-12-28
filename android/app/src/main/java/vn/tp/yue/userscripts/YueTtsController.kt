@@ -228,6 +228,7 @@ object YueTtsController {
 
     fun stop(tabId: Int = -1) {
         YueEdgeTts.stop(tabId)
+        YueGeminiTts.stop(tabId)
         mainHandler.post {
             if (tabId > 0 && activeTabId != tabId) return@post
             pending = null

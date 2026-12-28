@@ -19,8 +19,15 @@ Yue EQ được tối ưu cho trải nghiệm xem video và nghe nhạc trực t
 - Hòa Tấu: cân bằng trầm và cao cho nhạc nền, nhạc phim.
 - Đàm Thoại: làm rõ giọng nói, hợp podcast, sách nói, tin tức.
 - Nguyên Âm: tắt chỉnh âm, giữ âm thanh gốc.
-- Tùy chỉnh: tự kéo 10 băng tần từ 31 Hz đến 16 kHz.
+- Tùy chỉnh: hỗ trợ **GEQ 5 / 10 / 13 / 21 băng tần** (resample mượt theo trục log từ 25 Hz đến 16 kHz) và **Parametric EQ 4 băng** (Low-Shelf, LMF Bell, HMF Bell, High-Shelf chỉnh tự do tần số, độ Q và Gain).
 - Tự động: chọn preset theo nội dung trang đang phát. Nhạc dùng Trầm Lực, video và phim dùng Hòa Tấu, podcast và tin tức dùng Đàm Thoại. Yue EQ nhận biết dựa trên trang web và tiêu đề video, không dùng AI, không gửi dữ liệu đi đâu.
+
+## Nén đa băng (MBC), Dry Mix, Cân bằng L/R & Preset JSON
+
+- Nén đa băng 3-band MBC: tách riêng 3 dải Trầm / Trung / Cao bằng bộ lọc phân tần (tần số cắt Low/Mid 80–400 Hz và Mid/High 1.2–6 kHz) để kiểm soát động lực sạch mà không làm đục giọng hát.
+- Dry Mix (0–100%): pha trộn song song giữa âm gốc và âm đã xử lý EQ/MBC.
+- Cân bằng L/R (`StereoPannerNode`): chỉnh lệch trái/phải mượt mà cho tai nghe hoặc loa đôi.
+- Nhập / Xuất preset JSON: sao lưu và chia sẻ cấu hình `.yueeq.json`, đồng thời nhập tương thích `.xeq.json`.
 
 ## Âm thanh
 

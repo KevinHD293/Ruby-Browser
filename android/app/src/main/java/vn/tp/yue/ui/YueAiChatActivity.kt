@@ -2435,6 +2435,20 @@ class YueAiChatActivity : Activity() {
                 putExtra(Intent.EXTRA_TEXT, content)
             }, getString(R.string.ai_ayue_title)))
         })
+        actions.addView(YueTheme.text(this, getString(R.string.ai_verify_again), 11f, palette.accent, medium = true).apply {
+            background = YueTheme.ripple(this@YueAiChatActivity, palette.pillBg, 10f, palette.isDark)
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            setOnClickListener {
+                val prevUser = messages.lastOrNull { it.role == "user" && it.content.isNotBlank() }?.content
+                if (!prevUser.isNullOrBlank()) {
+                    YueAiKeyStore.setSearchGroundingEnabled(this@YueAiChatActivity, true)
+                    inputEt.setText(prevUser)
+                    sendCurrentMessage()
+                }
+            }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(6f)
+        })
         if (modelName.isNotBlank()) {
             actions.addView(TextView(this).apply {
                 text = modelName

@@ -683,9 +683,13 @@ internal class YueAiSettingsPage(
             imeOptions = EditorInfo.IME_ACTION_DONE
         }
         fun save() {
-            val raw = input.text.toString()
+            val raw = input.text.toString().trim()
             if (raw.isBlank()) {
                 input.requestFocus()
+                return
+            }
+            if (p == AiProvider.GEMINI && (raw.contains("...") || raw.contains("\u2026") || raw.length < 20)) {
+                YueToast.show(act, str(R.string.ai_key_masked_warning), YueToast.Kind.ERROR)
                 return
             }
             YueAiKeyStore.addKeys(act, p, raw)

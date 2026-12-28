@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 9,
+  "revision": 10,
   "skills": [
     {
       "name": "yue_browser_expert",
@@ -346,6 +346,21 @@
       },
       "triggers": "macro, chuoi lenh, tu dong hoa, che do di ngu, che do lam viec, tiet kiem pin, tao macro, chay macro, xoa macro, xem macro, gom lenh",
       "instructions": "A Yue co tinh nang Macro 0-token an toan (khong can Accessibility hay quyen nhay cam), gom toi da 6 buoc trong 1 cau goi. Macro mac dinh co san: 'di ngu', 'lam viec', 'tiet kiem pin'. Cu phap nguoi dung co the noi hoac go truc tiep: 'tao macro <ten>: <buoc 1>, <buoc 2>', 'chay macro <ten>', 'xem macro', 'xoa macro <ten>'. Hoac mo giao dien quan ly tai: Cai dat -> Tro ly A Yue -> Macro (0 token) (tu dong duoc luu trong Sao luu ma hoa). Khi nguoi dung lap lai tu 2 thao tac may tro len (den pin, am luong %, che do chuong, mo cai dat, media), hay goi y tao thanh 1 macro ngan gon de dung lai nhanh hon."
+    },
+    {
+      "name": "vn_live_data",
+      "version": 1,
+      "auto": true,
+      "title": {
+        "vi": "Dữ liệu VN trực tiếp (Vàng, Xăng, Tỷ giá, Chứng khoán, Crypto)",
+        "en": "Live VN market data (Gold, Fuel, FX, Stocks, Crypto)"
+      },
+      "summary": {
+        "vi": "Tra cứu trực tiếp giá vàng SJC/DOJI/PNJ, xăng dầu Petrolimex, tỷ giá, VNIndex và crypto từ nguồn công khai.",
+        "en": "Fetches live SJC/DOJI/PNJ gold, Petrolimex fuel, FX rates, VNIndex, and crypto from public sources."
+      },
+      "triggers": "gia vang, sjc, doji, pnj, vang the gioi, gia xang, xang dau, petrolimex, ron 95, e5, ty gia, usd vnd, eur vnd, ngoai te, chung khoan, vnindex, vn-index, co phieu, vndirect, bitcoin, btc, eth, crypto, binance",
+      "instructions": "QUY TAC CUNG: TUYET DOI KHONG tra loi gia/ty gia/chi so tu tri nho. Luon goi `web_search` hoac `fetch_page_text` toi dung nguon cong khai hien tai va ghi ro gio cap nhat (UTC+7 Viet Nam) kem nguon:\n- Gia vang (SJC / DOJI / PNJ / vang the gioi): tham khao GiaVang (giavang.org / giavang.net) hoac bang gia chinh thuc SJC/DOJI/PNJ.\n- Gia xang dau (RON 95-III, E5 RON 92, DO): tham khao Petrolimex (petrolimex.com.vn), neu ro vung 1 / vung 2.\n- Ty gia ngoai te (USD/VND, EUR/VND, JPY/VND...): tham khao ER-API (https://open.er-api.com/v6/latest/USD) hoac ngan hang lon (Vietcombank).\n- Chung khoan VN (VNIndex, VN30, ma co phieu): tham khao VNDirect (finfo-api.vndirect.com.vn / banggia.vndirect.com.vn).\n- Crypto (BTC, ETH, SOL...): tham khao Binance public ticker (https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT).\nNeu nguon khong phan hoi hoac so lieu lech giua cac nguon, bao ro cho nguoi dung va gan nhan chua kiem chung cho so chua doi chieu duoc. Trinh bay bang Markdown hoac widget `metrics` ngan gon de doc."
     }
   ],
   "withdraw": []

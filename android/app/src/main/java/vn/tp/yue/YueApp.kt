@@ -34,18 +34,28 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
         }
         isIncognitoProcess = process.endsWith(":incognito")
         if (!isIncognitoProcess) {
+            vn.tp.yue.core.YueCrashLog.install(this)
             // Apply any staged WebView Cookie DB restore strictly BEFORE any WebView initializes.
             vn.tp.yue.data.YueCookieBackup.applyStagedIfPresent(this)
         }
         ShieldsManager.initAsync(this)
         vn.tp.yue.media.SniffRules.init(this, allowNetwork = !isIncognitoProcess)
         if (!isIncognitoProcess) {
+            vn.tp.yue.downloads.YueDownloadService.clearInterrupted(this)
+            vn.tp.yue.ota.YueUpdateJob.schedule(this)
             onForegroundEntered = { ctx ->
                 YueDnsVpnService.ensureStartedIfForeground(ctx)
                 // Downloads that waited for the network go on as soon as Yue is back in front.
-                Thread { runCatching { vn.tp.yue.downloads.DownloadNetwork.resumeWaiting(ctx, fromUser = true) } }.start()
+                bgExec.execute { runCatching { vn.tp.yue.downloads.DownloadNetwork.resumeWaiting(ctx, fromUser = true) } }
             }
-            onBackgroundSettled = { ctx -> YueDnsVpnService.stopCleanly(ctx) }
+            onBackgroundSettled = { ctx ->
+                YueDnsVpnService.stopCleanly(ctx)
+                vn.tp.yue.data.YueCacheJanitor.runIfDue(
+                    ctx,
+                    webView = null,
+                    mediaBusy = vn.tp.yue.media.MediaPlaybackService.isSessionActiveInProcess()
+                )
+            }
         }
         registerActivityLifecycleCallbacks(this)
         vn.tp.yue.ui.YueToast.install(this)
@@ -126,6 +136,9 @@ class YueApp : Application(), Application.ActivityLifecycleCallbacks {
         var onBackgroundSettled: ((Context) -> Unit)? = null
 
         private val mainHandler = Handler(Looper.getMainLooper())
+        private val bgExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "YueAppBg").apply { isDaemon = true }
+        }
         @Volatile
         private var pendingStopRunnable: Runnable? = null
 

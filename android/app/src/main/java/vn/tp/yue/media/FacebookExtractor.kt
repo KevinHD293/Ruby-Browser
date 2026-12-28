@@ -46,7 +46,7 @@ object FacebookExtractor {
         val matchesActiveVideo: Boolean = false
     )
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private val REEL_PATH_RX = Regex("/reels?/(\\d{6,25})")
     private val VIDEOS_PATH_RX = Regex("/videos/(?:[^/]+/)?(\\d{6,25})")
@@ -411,7 +411,7 @@ object FacebookExtractor {
                 var durRx = /"(?:playable_duration_in_ms|length_in_second)"\s*:\s*(\d+(?:\.\d+)?)/g;
                 var seen = 0;
                 function scanText(txt) {
-                  if (!txt || txt.length < 40 || txt.length > 1600000 || seen >= 12) return;
+                  if (!txt || txt.length < 40 || txt.length > 3200000 || seen >= 12) return;
                   if (txt.indexOf('playable_url') < 0 && txt.indexOf('progressive_url') < 0 &&
                       txt.indexOf('browser_native_') < 0 && txt.indexOf('dash_manifest') < 0 &&
                       txt.indexOf('hd_src') < 0 && txt.indexOf('sd_src') < 0) return;
@@ -422,13 +422,14 @@ object FacebookExtractor {
                     var s = Math.max(0, m.index - 220);
                     var e = Math.min(txt.length, m.index + m[0].length + 220);
                     var ctxSlice = txt.slice(s, e);
-                    if (m[0].length < 40000) {
+                    if (m[0].length < 120000) {
                       var idNear = "";
                       idRx.lastIndex = 0;
+                      var winBack = txt.slice(Math.max(0, m.index - 4000), m.index);
                       var im;
-                      while ((im = idRx.exec(txt.slice(Math.max(0, m.index - 4000), Math.min(txt.length, m.index + 4000)))) !== null) {
+                      while ((im = idRx.exec(winBack)) !== null) {
                         if (im[1] === "$activeId") { idNear = im[1]; break; }
-                        if (!idNear) idNear = im[1];
+                        idNear = im[1]; // keep nearest preceding id only (never grab next video/author id ahead!)
                       }
                       parts.push((idNear ? '"video_id":"' + idNear + '",' : '') + m[0] + ',' + (ctxSlice.match(durRx) || []).slice(0, 1).join(''));
                     }

@@ -232,8 +232,11 @@ object YueAiEcosystemKnowledge {
 
         // Dynamic suffix (kept at tail to maximize prefix cache hits)
         // Weekday and ISO date let the model resolve "thứ 7 này" or "chiều mai" for reminders.
-        val nowStr = SimpleDateFormat("HH:mm, EEEE dd/MM/yyyy ('ISO' yyyy-MM-dd)", Locale("vi")).format(Date())
-        sb.append("\n\nThời gian hiện tại: ").append(nowStr).append('.')
+        val sdf = SimpleDateFormat("HH:mm, EEEE dd/MM/yyyy ('ISO' yyyy-MM-dd)", Locale("vi")).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Ho_Chi_Minh")
+        }
+        val nowStr = sdf.format(Date())
+        sb.append("\n\nThời gian hiện tại (UTC+7 Việt Nam): ").append(nowStr).append('.')
         runCatching { YueLunar.todayLine() }.getOrNull()?.let { sb.append(' ').append(it) }
         if (weatherBrief.isNotBlank()) {
             sb.append('\n').append(weatherBrief)

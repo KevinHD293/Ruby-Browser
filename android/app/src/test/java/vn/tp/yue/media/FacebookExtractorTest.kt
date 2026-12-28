@@ -120,4 +120,19 @@ class FacebookExtractorTest {
         assertEquals(75.5, cands[0].durationSec, 0.01)
         assertEquals("https://video.xx.fbcdn.net/a_aac.mp4?oh=4&oe=5", cands[0].audioUrl)
     }
+
+    @Test
+    fun supportsInstagramThreadsAndEfgDecoding() {
+        assertTrue(YueMetaMedia.isPage("https://www.instagram.com/reel/Cxyz12345/"))
+        assertTrue(YueMetaMedia.isPage("https://www.threads.net/@user/post/ABC123"))
+        assertTrue(YueMetaMedia.isPage("https://www.threads.com/@user/post/ABC123"))
+        assertTrue(YueMetaMedia.isMediaUrl("https://scontent.cdninstagram.com/v/t50/reel.mp4"))
+        val efgJson = """{"xpv_asset_id":998877,"duration_s":24,"bitrate":850000,"vencode_tag":"dash_r2evevp9-r1gen2vp9_q90"}"""
+        val b64 = java.util.Base64.getEncoder().encodeToString(efgJson.toByteArray(Charsets.UTF_8))
+        val meta = YueMetaMedia.read("https://scontent.cdninstagram.com/v.mp4?efg=$b64")
+        assertNotNull(meta)
+        assertEquals("998877", meta!!.asset)
+        assertEquals(24L, meta.seconds)
+        assertEquals(850000L, meta.bitrate)
+    }
 }

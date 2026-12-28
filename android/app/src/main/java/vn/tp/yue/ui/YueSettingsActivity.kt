@@ -64,6 +64,7 @@ import java.util.Date
  */
 class YueSettingsActivity : Activity() {
 
+    private var clearRangeIdx: Int = 4
     private enum class Page {
         ROOT,
         APPEARANCE,
@@ -1170,6 +1171,15 @@ class YueSettingsActivity : Activity() {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_NTP_SHOW_HALO, checked)
             setResult(RESULT_OK)
         })
+        appendToCard(ntpCard, buildSwitchRow(
+            YueIcons.VIDEO,
+            getString(R.string.ntp_show_continue_watching),
+            "",
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_CONTINUE_WATCHING, true)
+        ) { checked ->
+            YuePrefsClient.putBool(this, YuePrefsClient.KEY_CONTINUE_WATCHING, checked)
+            setResult(RESULT_OK)
+        })
         listCol.addView(ntpCard)
 
         addSectionHeader(getString(R.string.ntp_wallpaper))
@@ -1213,15 +1223,46 @@ class YueSettingsActivity : Activity() {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_SMOOTH_FLING, checked)
             setResult(RESULT_OK)
         })
-        appendToCard(scrollCard, buildSwitchRow(
+        val tbModeOpts = listOf(
+            getString(R.string.toolbar_mode_keep),
+            getString(R.string.toolbar_mode_auto_hide),
+            getString(R.string.toolbar_mode_hidden)
+        )
+        val curTbMode = YuePrefsClient.getInt(
+            this,
+            YuePrefsClient.KEY_TOOLBAR_HIDDEN_MODE,
+            if (YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, true)) 1 else 0
+        ).coerceIn(0, 2)
+        appendToCard(scrollCard, buildNavRow(
             YueIcons.LAYOUT,
-            getString(R.string.auto_hide_toolbar),
-            getString(R.string.auto_hide_toolbar_desc),
-            YuePrefsClient.getBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, true)
-        ) { checked ->
-            YuePrefsClient.putBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, checked)
-            setResult(RESULT_OK)
+            getString(R.string.toolbar_mode_title),
+            tbModeOpts[curTbMode]
+        ) {
+            YueDialogs.showSingleChoice(
+                this,
+                getString(R.string.toolbar_mode_title),
+                tbModeOpts,
+                curTbMode,
+                YueIcons.LAYOUT,
+                palette
+            ) { which ->
+                YuePrefsClient.putInt(this, YuePrefsClient.KEY_TOOLBAR_HIDDEN_MODE, which)
+                YuePrefsClient.putBool(this, YuePrefsClient.KEY_AUTO_HIDE_TOOLBAR, which == 1)
+                setResult(RESULT_OK)
+                renderCurrentPage(scrollToTop = false)
+            }
         })
+        if (curTbMode == 2) {
+            appendToCard(scrollCard, buildSwitchRow(
+                YueIcons.LAYOUT,
+                getString(R.string.toolbar_handle_left_title),
+                getString(R.string.toolbar_handle_left_desc),
+                YuePrefsClient.getBool(this, YuePrefsClient.KEY_BARS_HANDLE_LEFT, false)
+            ) { checked ->
+                YuePrefsClient.putBool(this, YuePrefsClient.KEY_BARS_HANDLE_LEFT, checked)
+                setResult(RESULT_OK)
+            })
+        }
         appendToCard(scrollCard, buildSwitchRow(
             YueIcons.RELOAD,
             getString(R.string.browsing_pull_refresh),
@@ -1623,6 +1664,15 @@ class YueSettingsActivity : Activity() {
             YuePrefsClient.putBool(this, YuePrefsClient.KEY_CLEAN_COPY_LINK, checked)
         })
         appendToCard(protCard, buildSwitchRow(
+            YueIcons.SHIELD,
+            getString(R.string.privacy_safe_browsing),
+            getString(R.string.privacy_safe_browsing_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_SAFE_BROWSING, true)
+        ) { checked ->
+            YuePrefsClient.putBool(this, YuePrefsClient.KEY_SAFE_BROWSING, checked)
+            setResult(RESULT_OK)
+        })
+        appendToCard(protCard, buildSwitchRow(
             YueIcons.LOCK,
             getString(R.string.privacy_https_first),
             getString(R.string.privacy_https_first_desc),
@@ -1782,19 +1832,69 @@ class YueSettingsActivity : Activity() {
         })
         listCol.addView(exitCard)
 
+        // Smart cache cleanup (12h)
+        val janitorCard = startCardGroup()
+        val httpBytes = vn.tp.yue.data.YueCacheJanitor.httpCacheBytes(this)
+        val freeBytes = runCatching { cacheDir.usableSpace }.getOrDefault(0L)
+        val capB = vn.tp.yue.data.YueCacheJanitor.capBytes(freeBytes)
+        appendToCard(janitorCard, buildSwitchRow(
+            YueIcons.FLASH,
+            getString(R.string.cache_auto_clean),
+            getString(R.string.cache_auto_clean_desc, vn.tp.yue.data.YueCacheJanitor.formatBytes(httpBytes), vn.tp.yue.data.YueCacheJanitor.formatBytes(capB)),
+            vn.tp.yue.data.YueCacheJanitor.isEnabled(this)
+        ) { on -> vn.tp.yue.data.YueCacheJanitor.setEnabled(this, on) })
+        appendToCard(janitorCard, buildNavRow(
+            YueIcons.TRASH,
+            getString(R.string.cache_clean_now),
+            ""
+        ) {
+            vn.tp.yue.data.YueCacheJanitor.runIfDue(this, webView = null, mediaBusy = false, force = true) { r ->
+                YueToast.show(this, getString(R.string.cache_freed_toast, vn.tp.yue.data.YueCacheJanitor.formatBytes(r.freed)), YueToast.Kind.SUCCESS)
+                renderCurrentPage(scrollToTop = false)
+            }
+        })
+        listCol.addView(janitorCard)
+
         // Clear browsing data now
         val clearCard = startCardGroup()
+        val rangeLabels = listOf(
+            getString(R.string.clear_range_1h),
+            getString(R.string.clear_range_24h),
+            getString(R.string.clear_range_7d),
+            getString(R.string.clear_range_4w),
+            getString(R.string.clear_range_all)
+        )
+        val rangeMs = listOf(3_600_000L, 86_400_000L, 7L * 86_400_000L, 28L * 86_400_000L, 0L)
         var clearHistory = true
         var clearCookies = false
         var clearCache = true
         var clearTabs = false
+        var clearSitePerms = false
+        var clearForms = false
 
-        appendToCard(clearCard, buildCheckboxRow(getString(R.string.settings_clear_history), clearHistory) { clearHistory = it })
+        clearRangeIdx = YuePrefsClient.getInt(this, YuePrefsClient.KEY_CLEAR_RANGE_IDX, 4).coerceIn(0, 4)
+        val rangeRow = buildNavRow(YueIcons.CLOCK, getString(R.string.clear_range_title), rangeLabels[clearRangeIdx]) {
+            YueDialogs.showSingleChoice(this, getString(R.string.clear_range_title), rangeLabels, clearRangeIdx, YueIcons.CLOCK, palette) { which ->
+                clearRangeIdx = which
+                YuePrefsClient.putInt(this, YuePrefsClient.KEY_CLEAR_RANGE_IDX, which)
+                renderCurrentPage(scrollToTop = false)
+            }
+        }
+        appendToCard(clearCard, rangeRow)
+        val histRow = buildCheckboxRow(getString(R.string.settings_clear_history), clearHistory) { clearHistory = it }
+        appendToCard(clearCard, histRow)
         appendToCard(clearCard, buildCheckboxRow(getString(R.string.settings_clear_cookies), clearCookies) { clearCookies = it })
-        appendToCard(clearCard, buildCheckboxRow(
-            "${getString(R.string.settings_clear_cache)} (${formatBytes(computeCacheBytes())})",
-            clearCache
-        ) { clearCache = it })
+        val cacheRow = buildCheckboxRow(getString(R.string.settings_clear_cache), clearCache) { clearCache = it }
+        appendToCard(clearCard, cacheRow)
+        Thread {
+            val histCnt = runCatching { YuePrefsClient.loadHistory(this@YueSettingsActivity).size }.getOrDefault(0)
+            val cacheBytes = runCatching { computeCacheBytes() }.getOrDefault(0L)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                (histRow.getChildAt(1) as? android.widget.TextView)?.text = "${getString(R.string.settings_clear_history)} ($histCnt)"
+                (cacheRow.getChildAt(1) as? android.widget.TextView)?.text = "${getString(R.string.settings_clear_cache)} (${formatBytes(cacheBytes)})"
+            }
+        }.start()
         val openTabCount = if (pendingCloseOpenTabs) {
             0
         } else {
@@ -1805,6 +1905,14 @@ class YueSettingsActivity : Activity() {
             "${getString(R.string.settings_clear_tabs)} ($openTabCount)",
             clearTabs
         ) { clearTabs = it })
+        appendToCard(clearCard, buildCheckboxRow(
+            getString(R.string.clear_site_permissions, vn.tp.yue.data.YueSiteRules.count(this)),
+            clearSitePerms
+        ) { clearSitePerms = it })
+        appendToCard(clearCard, buildCheckboxRow(
+            getString(R.string.clear_form_data),
+            clearForms
+        ) { clearForms = it })
 
         val btnWrap = LinearLayout(this).apply {
             setPadding(
@@ -1824,30 +1932,52 @@ class YueSettingsActivity : Activity() {
             )
             setPadding(0, YueTheme.dp(this@YueSettingsActivity, 12f), 0, YueTheme.dp(this@YueSettingsActivity, 12f))
             setOnClickListener {
-                if (!clearHistory && !clearCookies && !clearCache && !clearTabs) return@setOnClickListener
+                if (!clearHistory && !clearCookies && !clearCache && !clearTabs && !clearSitePerms && !clearForms) return@setOnClickListener
                 val parts = buildList {
                     if (clearHistory) add(getString(R.string.settings_clear_history))
                     if (clearCookies) add(getString(R.string.settings_clear_cookies))
                     if (clearCache) add(getString(R.string.settings_clear_cache))
                     if (clearTabs) add(getString(R.string.settings_clear_tabs))
+                    if (clearSitePerms) add(getString(R.string.clear_site_permissions, vn.tp.yue.data.YueSiteRules.count(this@YueSettingsActivity)))
+                    if (clearForms) add(getString(R.string.clear_form_data))
                 }.joinToString(" \u2022 ")
                 YueDialogs.showConfirm(
                     ctx = this@YueSettingsActivity,
                     title = getString(R.string.settings_clear_data_title),
-                    message = parts,
+                    message = "$parts (${rangeLabels[clearRangeIdx]})",
                     positiveText = getString(R.string.delete),
                     negativeText = getString(R.string.cancel),
                     iconPath = YueIcons.TRASH,
                     danger = true,
                     palette = palette,
                     onPositive = {
-                        if (clearHistory) YuePrefsClient.clearHistory(this@YueSettingsActivity)
+                        val windowMs = rangeMs[clearRangeIdx]
+                        if (clearHistory) {
+                            if (windowMs <= 0L) {
+                                YuePrefsClient.clearHistory(this@YueSettingsActivity)
+                                vn.tp.yue.data.YueReadingPositions.clearAll(this@YueSettingsActivity)
+                                vn.tp.yue.data.YueContinueWatching.clearAll(this@YueSettingsActivity)
+                            } else {
+                                val cutoff = System.currentTimeMillis() - windowMs
+                                YuePrefsClient.loadHistory(this@YueSettingsActivity, limit = 500)
+                                    .filter { it.visitedMs >= cutoff }
+                                    .forEach { YuePrefsClient.deleteHistoryItem(this@YueSettingsActivity, it.url, it.visitedMs) }
+                            }
+                        }
                         if (clearCookies) {
                             CookieManager.getInstance().removeAllCookies(null)
                             CookieManager.getInstance().flush()
                             WebStorage.getInstance().deleteAllData()
                         }
                         if (clearCache) clearAppCache()
+                        if (clearSitePerms) {
+                            vn.tp.yue.data.YueSiteRules.clearAll(this@YueSettingsActivity)
+                            runCatching { android.webkit.GeolocationPermissions.getInstance().clearAll() }
+                        }
+                        if (clearForms) {
+                            @Suppress("DEPRECATION")
+                            runCatching { android.webkit.WebViewDatabase.getInstance(this@YueSettingsActivity).clearFormData() }
+                        }
                         if (clearTabs) {
                             YuePrefsClient.saveTabs(this@YueSettingsActivity, emptyList(), emptyList(), 0)
                             pendingCloseOpenTabs = true
@@ -2174,6 +2304,94 @@ class YueSettingsActivity : Activity() {
             }
         })
         listCol.addView(pipCard)
+
+        addSectionHeader(getString(R.string.yt_tweaks_title))
+        val ytCard = startCardGroup()
+        val ytQualOpts = listOf(
+            getString(R.string.youtube_quality_auto),
+            getString(R.string.youtube_quality_720),
+            getString(R.string.youtube_quality_1080),
+            getString(R.string.youtube_quality_max)
+        )
+        val curYtQual = YuePrefsClient.getInt(this, YuePrefsClient.KEY_YOUTUBE_QUALITY, vn.tp.yue.media.YueYoutubeHd.DEFAULT_INDEX).coerceIn(0, 3)
+        appendToCard(ytCard, buildNavRow(
+            YueIcons.VIDEO,
+            getString(R.string.youtube_quality_title),
+            ytQualOpts[curYtQual]
+        ) {
+            YueDialogs.showSingleChoice(
+                this,
+                getString(R.string.youtube_quality_title),
+                ytQualOpts,
+                curYtQual,
+                YueIcons.VIDEO,
+                palette
+            ) { which ->
+                YuePrefsClient.putInt(this, YuePrefsClient.KEY_YOUTUBE_QUALITY, which)
+                renderCurrentPage(scrollToTop = false)
+            }
+        })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.PLAY,
+            getString(R.string.yt_auto_continue_title),
+            getString(R.string.yt_auto_continue_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_AUTO_CONTINUE, true)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_AUTO_CONTINUE, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.SHIELD,
+            getString(R.string.yt_hide_app_banner_title),
+            getString(R.string.yt_hide_app_banner_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_HIDE_APP_BANNER, true)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_HIDE_APP_BANNER, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.VIDEO,
+            getString(R.string.yt_hide_shorts_title),
+            getString(R.string.yt_hide_shorts_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_HIDE_SHORTS, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_HIDE_SHORTS, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.HEADPHONES,
+            getString(R.string.yt_original_audio_title),
+            getString(R.string.yt_original_audio_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_ORIGINAL_AUDIO, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_ORIGINAL_AUDIO, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.FLASH,
+            getString(R.string.yt_remember_speed_title),
+            getString(R.string.yt_remember_speed_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_REMEMBER_SPEED, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_REMEMBER_SPEED, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.VIDEO,
+            getString(R.string.yt_shorts_to_watch_title),
+            getString(R.string.yt_shorts_to_watch_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_SHORTS_TO_WATCH, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_SHORTS_TO_WATCH, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.CODE,
+            getString(R.string.yt_hide_comments_title),
+            getString(R.string.yt_hide_comments_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_HIDE_COMMENTS, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_HIDE_COMMENTS, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.LAYOUT,
+            getString(R.string.yt_hide_recs_title),
+            getString(R.string.yt_hide_recs_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_HIDE_RECS, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_HIDE_RECS, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.FORWARD_10,
+            getString(R.string.yt_sponsorblock_title),
+            getString(R.string.yt_sponsorblock_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_SPONSORBLOCK, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_SPONSORBLOCK, checked) })
+        appendToCard(ytCard, buildSwitchRow(
+            YueIcons.INFO,
+            getString(R.string.yt_ryd_title),
+            getString(R.string.yt_ryd_desc),
+            YuePrefsClient.getBool(this, YuePrefsClient.KEY_YT_RYD, false)
+        ) { checked -> YuePrefsClient.putBool(this, YuePrefsClient.KEY_YT_RYD, checked) })
+        listCol.addView(ytCard)
 
         addSectionHeader(getString(R.string.media_sec_autoplay))
         val autoplayCard = startCardGroup()
@@ -2832,8 +3050,11 @@ class YueSettingsActivity : Activity() {
 
     private fun clearAppCache() {
         try {
+            android.webkit.WebView(this).apply {
+                clearCache(true)
+                destroy()
+            }
             cacheDir.listFiles()?.forEach { it.deleteRecursively() }
-            File(applicationInfo.dataDir, "app_webview/Default/Cache").listFiles()?.forEach { it.deleteRecursively() }
         } catch (_: Exception) {
         }
     }

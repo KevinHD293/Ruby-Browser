@@ -307,6 +307,14 @@ class YueNtpView(
             if (favs.isNotEmpty()) contentCol.addView(buildFavoritesBar(favs, topGapDp = if (showShortcuts || showSearch) 14f else 4f))
         }
 
+        // 3c. Optional "Continue watching" shelf (half-watched videos >= 3 min).
+        if (!incognito && YuePrefsClient.getBool(context, YuePrefsClient.KEY_CONTINUE_WATCHING, true)) {
+            val cw = vn.tp.yue.data.YueContinueWatching.list(context)
+            if (cw.isNotEmpty()) {
+                contentCol.addView(buildContinueWatchingShelf(cw, wpPrimary))
+            }
+        }
+
         // 4. Unified MagicOS 11 × Brave Protection Telemetry Card (optional)
         if (showTelemetry) {
             val telemetryCard = LinearLayout(context).apply {
@@ -632,6 +640,74 @@ class YueNtpView(
                 true
             }
         }
+    }
+
+    private fun buildContinueWatchingShelf(
+        items: List<vn.tp.yue.data.YueContinueWatching.Entry>,
+        headerColor: Int
+    ): LinearLayout {
+        val wrap = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = YueTheme.dp(context, 14f) }
+        }
+        wrap.addView(YueTheme.text(context, context.getString(R.string.ntp_continue_watching), 12.5f, headerColor, medium = true).apply {
+            setPadding(YueTheme.dp(context, 4f), 0, 0, YueTheme.dp(context, 8f))
+        })
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        for (entry in items.take(6)) {
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                background = YueTheme.ripple(context, palette.surface, 14f, palette.isDark, palette.divider, 0.6f)
+                setPadding(YueTheme.dp(context, 12f), YueTheme.dp(context, 10f), YueTheme.dp(context, 10f), YueTheme.dp(context, 10f))
+                layoutParams = LinearLayout.LayoutParams(YueTheme.dp(context, 196f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = YueTheme.dp(context, 8f)
+                }
+                setOnClickListener {
+                    callbacks.onShortcutClicked(vn.tp.yue.data.YueContinueWatching.resumeUrl(entry))
+                }
+            }
+            val top = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            top.addView(YueTheme.text(context, entry.title.ifBlank { entry.url }, 12.5f, palette.textPrimary, medium = true).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val dismissBtn = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER
+                setImageDrawable(YueIcons.stroke(context, YueIcons.CLOSE, palette.textSecondary, 13f))
+                setOnClickListener {
+                    vn.tp.yue.data.YueContinueWatching.remove(context, entry.key)
+                    row.removeView(card)
+                    if (row.childCount == 0) wrap.visibility = View.GONE
+                }
+            }
+            top.addView(dismissBtn, LinearLayout.LayoutParams(YueTheme.dp(context, 28f), YueTheme.dp(context, 28f)))
+            card.addView(top)
+            val minsLeft = ((entry.durationS - entry.positionS).coerceAtLeast(0) / 60).coerceAtLeast(1)
+            card.addView(YueTheme.text(context, context.getString(R.string.ntp_cw_remaining, minsLeft), 11f, palette.textSecondary).apply {
+                setPadding(0, YueTheme.dp(context, 4f), 0, YueTheme.dp(context, 6f))
+            })
+            val barTrack = FrameLayout(context).apply {
+                background = YueTheme.rounded(palette.pillBg, 2f, context)
+            }
+            val fillW = (YueTheme.dp(context, 174f) * entry.progress()).toInt().coerceAtLeast(YueTheme.dp(context, 4f))
+            barTrack.addView(View(context).apply {
+                background = YueTheme.rounded(palette.accent, 2f, context)
+            }, FrameLayout.LayoutParams(fillW, YueTheme.dp(context, 3f)))
+            card.addView(barTrack, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, YueTheme.dp(context, 3f)))
+            row.addView(card)
+        }
+        wrap.addView(android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(row)
+        })
+        return wrap
     }
 
     private fun buildAddShortcutCell(blockedTotal: Long, dnsLabel: String): LinearLayout {

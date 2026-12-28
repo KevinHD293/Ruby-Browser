@@ -44,7 +44,8 @@ object YueMediaSnifferSheet {
         registry: MediaSnifferRegistry,
         tabId: Int,
         callbacks: Callbacks,
-        incognito: Boolean = false
+        incognito: Boolean = false,
+        nowPlayingSec: Double = 0.0
     ) {
         if (act.isFinishing || act.isDestroyed) return
         val bodyCol = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
@@ -76,6 +77,37 @@ object YueMediaSnifferSheet {
                 }, 300L)
             }
         }
+        val probeMap = java.util.concurrent.ConcurrentHashMap<String, YueMediaProbe.Info>()
+        var coveredByMaster: Set<String> = emptySet()
+        var activeProbeStarted = false
+        val startProbeIfNeeded: (List<MediaSnifferRegistry.MediaItem>) -> Unit = { allItems ->
+            if (!activeProbeStarted && allItems.isNotEmpty()) {
+                activeProbeStarted = true
+                val toProbe = allItems.filter { (it.category == 1 || it.category == 2) && it.audioUrl.isEmpty() }.take(24)
+                if (toProbe.isNotEmpty()) {
+                    val ua = vn.tp.yue.core.UserAgentManager.cleanMobileUserAgent(act)
+                    Thread({
+                        val infos = YueMediaProbe.look(
+                            toProbe.map { it.url },
+                            { u -> vn.tp.yue.media.SniffRules.refererHeader(toProbe.firstOrNull { it.url == u }?.pageUrl.orEmpty()) },
+                            ua,
+                            incognito
+                        )
+                        val cov = HashSet<String>()
+                        for (inf in infos) {
+                            probeMap[inf.url] = inf
+                            synchronized(inf.parts) { cov.addAll(inf.parts) }
+                        }
+                        coveredByMaster = cov
+                        act.runOnUiThread {
+                            if (dialogRef?.isShowing == true && !act.isFinishing && !act.isDestroyed) {
+                                scheduleRender()
+                            }
+                        }
+                    }, "YueSnifferProbe").start()
+                }
+            }
+        }
         renderContent = {
             tabRow.removeAllViews()
             for ((code, label) in filters) {
@@ -95,21 +127,33 @@ object YueMediaSnifferSheet {
 
             listCol.removeAllViews()
             val page = registry.pageMetaFor(tabId)
-            // Links that turned out to be a web page or an API answer are not media: hide them.
-            val items = registry.listForTab(tabId, activeFilter).filter { YueThumbs.info(it.url)?.isNotMedia != true }
-            val groups = groupVariants(items)
+            val rawItems = registry.listForTab(tabId, activeFilter)
+            startProbeIfNeeded(rawItems)
+            // Hide non-media links, dead 404/403/410 links, and child variants covered by a master playlist.
+            val items = rawItems.filter {
+                YueThumbs.info(it.url)?.isNotMedia != true &&
+                    probeMap[it.url]?.dead != true &&
+                    it.url !in coveredByMaster
+            }
+            val groups = groupVariants(items, probeMap, nowPlayingSec)
             if (groups.isEmpty()) {
                 listCol.addView(View(act).apply {
                     background = YueIllustrations.heroIllustration(act, YueIllustrations.HeroType.MEDIA, palette)
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, YueTheme.dp(act, 92f)))
-                listCol.addView(YueTheme.text(act, act.getString(R.string.media_sniffer_empty), 13.5f, palette.textSecondary).apply {
+                val ytErr = YouTubeExtractor.lastErrorForTab(tabId)
+                val emptyText = if (ytErr.isNotBlank()) {
+                    act.getString(R.string.media_yt_error_hint, ytErr.take(140))
+                } else {
+                    act.getString(R.string.media_sniffer_empty)
+                }
+                listCol.addView(YueTheme.text(act, emptyText, 13.5f, palette.textSecondary).apply {
                     gravity = Gravity.CENTER
                     setPadding(YueTheme.dp(act, 16f), YueTheme.dp(act, 8f), YueTheme.dp(act, 16f), YueTheme.dp(act, 14f))
                 })
             } else {
                 val d = dialogRef
                 for (g in groups) {
-                    listCol.addView(buildItemRow(act, palette, g, page, d, callbacks, incognito, scheduleRender))
+                    listCol.addView(buildItemRow(act, palette, g, page, d, callbacks, incognito, probeMap, scheduleRender))
                 }
             }
         }
@@ -160,36 +204,60 @@ object YueMediaSnifferSheet {
         dlg.setOnDismissListener { registry.onChangedListener = null }
     }
 
-    /** Copies of one video in several qualities share their length: show them as one row. */
-    private fun groupVariants(items: List<MediaSnifferRegistry.MediaItem>): List<List<MediaSnifferRegistry.MediaItem>> {
+    /** Copies of one video in several qualities share their length; duration matching now-playing ranks first. */
+    private fun groupVariants(
+        items: List<MediaSnifferRegistry.MediaItem>,
+        probeMap: Map<String, YueMediaProbe.Info> = emptyMap(),
+        nowPlayingSec: Double = 0.0
+    ): List<List<MediaSnifferRegistry.MediaItem>> {
         val out = LinkedHashMap<String, MutableList<MediaSnifferRegistry.MediaItem>>()
         for (it in items) {
-            val dur = durationSec(it)
+            val dur = durationSec(it, probeMap)
             val key = if (it.category == 1 && !it.isHls && dur >= 1.0) "d:${Math.round(dur)}" else "u:${it.url}"
             out.getOrPut(key) { mutableListOf() }.add(it)
         }
-        return out.values.map { g ->
+        val groups = out.values.map { g ->
             g.sortedWith(
                 compareByDescending<MediaSnifferRegistry.MediaItem> { if (it.priority >= 95) it.priority else 0 }
-                    .thenByDescending { height(it) }
-                    .thenByDescending { size(it) }
+                    .thenByDescending { height(it, probeMap) }
+                    .thenByDescending { size(it, probeMap) }
             )
-                // The same file under two links (extra query string) is one choice, not two.
-                .distinctBy { v -> size(v).let { if (it > 0) "${height(v)}:$it" else v.url } }
+                .distinctBy { v ->
+                    val h = height(v, probeMap)
+                    val s = size(v, probeMap)
+                    when {
+                        s > 0L -> "$h:$s"
+                        h > 0 && v.category == 1 -> "$h:${v.badge}:${v.bitrateKbps}"
+                        else -> v.url
+                    }
+                }
+        }
+        if (nowPlayingSec <= 0.0) return groups
+        return groups.sortedByDescending { g ->
+            val top = g.first()
+            val d = durationSec(top, probeMap)
+            if (d > 0.0 && kotlin.math.abs(d - nowPlayingSec) < 5.0) 1e18 + size(top, probeMap).coerceAtLeast(0L)
+            else size(top, probeMap).coerceAtLeast(0L).toDouble()
         }
     }
 
-    private fun durationSec(it: MediaSnifferRegistry.MediaItem): Double =
-        if (it.durationSec > 0) it.durationSec else (YueThumbs.info(it.url)?.durationMs ?: 0L) / 1000.0
+    private fun durationSec(it: MediaSnifferRegistry.MediaItem, probeMap: Map<String, YueMediaProbe.Info> = emptyMap()): Double =
+        when {
+            it.durationSec > 0 -> it.durationSec
+            (probeMap[it.url]?.seconds ?: 0.0) > 0.0 -> probeMap[it.url]!!.seconds
+            else -> (YueThumbs.info(it.url)?.durationMs ?: 0L) / 1000.0
+        }
 
-    private fun height(it: MediaSnifferRegistry.MediaItem): Int {
+    private fun height(it: MediaSnifferRegistry.MediaItem, probeMap: Map<String, YueMediaProbe.Info> = emptyMap()): Int {
         val i = YueThumbs.info(it.url)
+        val p = probeMap[it.url]
         val w = if (it.width > 0) it.width else i?.width ?: 0
-        val h = if (it.height > 0) it.height else i?.height ?: 0
+        val h = if (it.height > 0) it.height else i?.height ?: (p?.height ?: 0)
         return minOf(w, h).takeIf { it > 0 } ?: h
     }
 
-    private fun size(it: MediaSnifferRegistry.MediaItem): Long = YueThumbs.info(it.url)?.sizeBytes ?: -1L
+    private fun size(it: MediaSnifferRegistry.MediaItem, probeMap: Map<String, YueMediaProbe.Info> = emptyMap()): Long =
+        YueThumbs.info(it.url)?.sizeBytes?.takeIf { s -> s > 0L } ?: probeMap[it.url]?.bytes ?: -1L
 
     private fun formatDuration(sec: Double): String {
         val t = sec.toLong()
@@ -197,12 +265,20 @@ object YueMediaSnifferSheet {
     }
 
     /** "1080p • 3:21 • 45.2 MB" or "OPUS • 160 kbps • 3:21 • 4.2 MB" from whatever is known so far. */
-    private fun detailLine(item: MediaSnifferRegistry.MediaItem): String {
+    private fun detailLine(item: MediaSnifferRegistry.MediaItem, probeMap: Map<String, YueMediaProbe.Info> = emptyMap()): String {
         val parts = mutableListOf(item.badge)
-        height(item).takeIf { it > 0 }?.let { parts += "${it}p" }
+        height(item, probeMap).takeIf { it > 0 }?.let { h ->
+            parts += when {
+                h >= 4320 -> "8K (${h}p)"
+                h >= 2880 -> "5K (${h}p)"
+                h >= 2160 -> "4K (${h}p)"
+                h >= 1440 -> "2K (${h}p)"
+                else -> "${h}p"
+            }
+        }
         item.bitrateKbps.takeIf { it > 0 }?.let { parts += "$it kbps" }
-        durationSec(item).takeIf { it >= 1.0 }?.let { parts += formatDuration(it) }
-        size(item).takeIf { it > 0 }?.let { parts += vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
+        durationSec(item, probeMap).takeIf { it >= 1.0 }?.let { parts += formatDuration(it) }
+        size(item, probeMap).takeIf { it > 0 }?.let { parts += vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
         parts += YueNative.nativeExtractHost(item.url)
         return parts.filter { it.isNotBlank() }.joinToString(" \u2022 ")
     }
@@ -230,6 +306,7 @@ object YueMediaSnifferSheet {
         dialog: Dialog?,
         callbacks: Callbacks,
         incognito: Boolean,
+        probeMap: Map<String, YueMediaProbe.Info>,
         onInfo: () -> Unit
     ): LinearLayout {
         val item = group.first()
@@ -292,7 +369,7 @@ object YueMediaSnifferSheet {
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             })
-            addView(YueTheme.text(act, detailLine(item), 11.5f, palette.textSecondary).apply {
+            addView(YueTheme.text(act, detailLine(item, probeMap), 11.5f, palette.textSecondary).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             })
@@ -334,7 +411,7 @@ object YueMediaSnifferSheet {
         // The chosen copy, named after the video and carrying its original cover for the download list.
         fun prepared(v: MediaSnifferRegistry.MediaItem) = v.copy(filename = niceName(v, page), thumbUrl = cover)
         fun download(v: MediaSnifferRegistry.MediaItem) {
-            if (v.badge == "DASH") {
+            if (v.badge == "DASH" && !vn.tp.yue.downloads.YueDash.isMpdUrl(v.url)) {
                 YueDialogs.showConfirm(
                     ctx = act,
                     title = name,
@@ -368,11 +445,13 @@ object YueMediaSnifferSheet {
             dlBtn.setOnLongClickListener {
                 val menuItems = mutableListOf<YueDialogs.MenuItem>()
                 for (v in group) {
-                    val h = height(v)
+                    val h = height(v, probeMap)
+                    val codec = probeMap[v.url]?.codec?.trim().orEmpty().takeIf { it.length in 3..5 && it.all { c -> c.isLetterOrDigit() } }?.uppercase()
                     val label = listOfNotNull(
                         if (h > 0) "${h}p" else v.badge,
+                        codec,
                         v.bitrateKbps.takeIf { it > 0 }?.let { "$it kbps" },
-                        size(v).takeIf { it > 0 }?.let { vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
+                        size(v, probeMap).takeIf { it > 0 }?.let { vn.tp.yue.downloads.DownloadCoordinator.formatSize(it) }
                     ).joinToString(" \u2022 ")
                     menuItems += YueDialogs.MenuItem(label, YueIcons.DOWNLOAD) {
                         dialog?.dismiss()

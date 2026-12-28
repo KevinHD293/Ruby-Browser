@@ -90,7 +90,8 @@ class YueSameOriginXhrBridge(
 
         val reqHost = runCatching { URL(reqUrl).host.orEmpty() }.getOrDefault("")
         executor.execute {
-            val resultJson = if (normalizeOrigin(reqUrl) != sourceOrigin || !shouldBridgeHost(reqHost)) {
+            val optInStripXrw = vn.tp.yue.data.YueSiteRules.isStripXRequestedWith(context, reqHost)
+            val resultJson = if (normalizeOrigin(reqUrl) != sourceOrigin || (!shouldBridgeHost(reqHost) && !optInStripXrw)) {
                 // Cross-origin or normal domain site: let WebView's native XHR handle it intact.
                 FALLBACK_JSON
             } else {

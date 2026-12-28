@@ -515,6 +515,14 @@ class YueToolbarHost(
         }
     }
 
+    fun isInsideTabStrip(rawX: Float, rawY: Float): Boolean {
+        val sv = tabStripScroll ?: return false
+        if (!sv.isShown || sv.width == 0 || sv.height == 0) return false
+        val loc = IntArray(2)
+        sv.getLocationOnScreen(loc)
+        return rawX >= loc[0] && rawX < loc[0] + sv.width && rawY >= loc[1] && rawY < loc[1] + sv.height
+    }
+
     fun setScrollHidden(hidden: Boolean) {
         if (scrollHidden == hidden) return
         scrollHidden = hidden
@@ -525,8 +533,8 @@ class YueToolbarHost(
             val extra = YueTheme.dp(bottomSlot.context, 36f)
             (bottomSlot.height + extra).toFloat().coerceAtLeast(YueTheme.dpF(bottomSlot.context, 120f))
         } else 0f
-        val dur = if (hidden) 240L else 280L
-        val interp = if (hidden) YueMotion.STANDARD else YueMotion.DECELERATE
+        val dur = if (hidden) 260L else 300L
+        val interp = if (hidden) YueMotion.STANDARD else YueMotion.SILK_GLIDE
         topSlot.animate().cancel()
         bottomSlot.animate().cancel()
         topSlot.animate().translationY(topTarget).setDuration(dur).setInterpolator(interp).withLayer().start()
@@ -552,56 +560,8 @@ class YueToolbarHost(
         if (wasHidden) onScrollHiddenChanged?.invoke(false)
     }
 
-    private fun createSwipeToolbarRow(ctx: Context): LinearLayout {
-        val touchSlop = ViewConfiguration.get(ctx).scaledTouchSlop
-        val minSwipe = YueTheme.dp(ctx, 56f)
-        return object : LinearLayout(ctx) {
-            private var downX = 0f
-            private var downY = 0f
-            private var swiping = false
-
-            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = ev.x
-                        downY = ev.y
-                        swiping = false
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = ev.x - downX
-                        val dy = ev.y - downY
-                        if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.35f) {
-                            swiping = true
-                            return true
-                        }
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> swiping = false
-                }
-                return super.onInterceptTouchEvent(ev)
-            }
-
-            override fun onTouchEvent(ev: MotionEvent): Boolean {
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = ev.x
-                        downY = ev.y
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = ev.x - downX
-                        val dy = ev.y - downY
-                        if (abs(dx) > minSwipe && abs(dx) > abs(dy) * 1.4f) {
-                            callbacks.onSwipeTabDelta(if (dx < 0) 1 else -1)
-                        }
-                        swiping = false
-                        return true
-                    }
-                    MotionEvent.ACTION_CANCEL -> swiping = false
-                }
-                return super.onTouchEvent(ev)
-            }
-        }
-    }
+    // Toolbar swipe handling lives solely in YueToolbarSwipeController to avoid competing listeners.
+    private fun createSwipeToolbarRow(ctx: Context): LinearLayout = LinearLayout(ctx)
 
     fun updateState(
         ctx: Context,

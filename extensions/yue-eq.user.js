@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Yue EQ — Âm thanh loa ngoài Honor
 // @namespace    https://doccosau.github.io/Yue-Browser/
-// @version      1.2.2
-// @description  Chỉnh âm thanh cho video và nhạc trên mọi trang web. Gồm 5 preset 10 băng tần cho loa ngoài và chế độ Tự động theo nội dung, Psycho Bass làm dày tiếng trầm, Âm vòm 3D với 14 kiểu không gian, Âm lượng thông minh (LUFS), Bù âm lượng và bộ chống rè đỉnh True Peak. Tự nhận biết tai nghe, DAC để giữ âm thuần.
+// @version      1.3.0
+// @description  Chỉnh âm thanh cho video và nhạc trên mọi trang web. Gồm preset loa ngoài, GEQ 5/10/13/21 băng tần, Parametric EQ 4 băng, nén đa băng 3-band MBC, Dry Mix, cân bằng L/R, Nhập/Xuất preset JSON (.yueeq/.xeq), Psycho Bass, Âm vòm 3D 14 kiểu không gian, Âm lượng thông minh (LUFS), Bù âm lượng và bộ chống rè đỉnh True Peak. Tự nhận biết tai nghe, DAC để giữ âm thuần.
 // @author       Yue Browser Official Team
 // @icon         data:image/png;base64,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
 // @match        https://*/*
@@ -31,6 +31,26 @@
 
   // EQPresets.ISO_10_BAND_FREQS_HZ
   var ISO_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  var GEQ_SETS = {
+    5: [62, 250, 1000, 4000, 16000],
+    10: ISO_FREQS,
+    13: [31, 62, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 8000, 16000],
+    21: [25, 31, 40, 63, 80, 125, 160, 250, 315, 500, 630, 1000, 1250, 2000, 2500, 4000, 5000, 8000, 10000, 12500, 16000]
+  };
+  var DEFAULT_PEQ4 = [
+    { type: 'lowshelf', label: 'Low-Shelf', freq: 80, q: 0.7, gain: 0 },
+    { type: 'peaking', label: 'LMF Bell', freq: 350, q: 1.0, gain: 0 },
+    { type: 'peaking', label: 'HMF Bell', freq: 2500, q: 1.2, gain: 0 },
+    { type: 'highshelf', label: 'High-Shelf', freq: 10000, q: 0.7, gain: 0 }
+  ];
+  var DEFAULT_MBC = {
+    enabled: false,
+    lowHz: 200,
+    highHz: 2500,
+    lowThr: -18, lowRatio: 3,
+    midThr: -16, midRatio: 2.5,
+    highThr: -14, highRatio: 2.5
+  };
   // EQPresets.buildSoftwarePeqFiltersJson: qFactor = 1.414, filterType = PK, gain clamp ±15 dB
   var PEQ_Q = 1.414;
   var PEQ_GAIN_LIMIT = 15;
@@ -185,15 +205,77 @@
 
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
 
-  function parseBands(raw) {
+  function parseBandsForLen(raw, len) {
     var arr = null;
     try { arr = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) {}
     var out = [];
-    for (var i = 0; i < ISO_FREQS.length; i++) {
+    for (var i = 0; i < len; i++) {
       var v = arr && isFinite(parseFloat(arr[i])) ? parseFloat(arr[i]) : 0;
       out.push(clamp(v, -PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT));
     }
     return out;
+  }
+
+  function parseBands(raw) {
+    return parseBandsForLen(raw, ISO_FREQS.length);
+  }
+
+  function resampleCurve(srcVals, srcFreqs, dstFreqs) {
+    var out = [];
+    for (var i = 0; i < dstFreqs.length; i++) {
+      var lf = Math.log(dstFreqs[i]);
+      if (dstFreqs[i] <= srcFreqs[0]) { out.push(clamp(srcVals[0] || 0, -PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT)); continue; }
+      var last = srcFreqs.length - 1;
+      if (dstFreqs[i] >= srcFreqs[last]) { out.push(clamp(srcVals[last] || 0, -PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT)); continue; }
+      var v = 0;
+      for (var j = 0; j < last; j++) {
+        if (dstFreqs[i] >= srcFreqs[j] && dstFreqs[i] <= srcFreqs[j + 1]) {
+          var l0 = Math.log(srcFreqs[j]), l1 = Math.log(srcFreqs[j + 1]);
+          var t = (lf - l0) / Math.max(1e-6, l1 - l0);
+          v = (srcVals[j] || 0) * (1 - t) + (srcVals[j + 1] || 0) * t;
+          break;
+        }
+      }
+      out.push(Math.round(clamp(v, -PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT) * 2) / 2);
+    }
+    return out;
+  }
+
+  function clonePeq4(raw) {
+    var arr = null;
+    try { arr = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) {}
+    return DEFAULT_PEQ4.map(function (d, i) {
+      var it = arr && arr[i] && typeof arr[i] === 'object' ? arr[i] : {};
+      var fMin = i === 0 ? 30 : i === 1 ? 120 : i === 2 ? 800 : 3000;
+      var fMax = i === 0 ? 300 : i === 1 ? 1500 : i === 2 ? 8000 : 18000;
+      return {
+        type: d.type,
+        label: d.label,
+        freq: clamp(isFinite(parseFloat(it.freq)) ? parseFloat(it.freq) : d.freq, fMin, fMax),
+        q: clamp(isFinite(parseFloat(it.q)) ? parseFloat(it.q) : d.q, 0.3, 8.0),
+        gain: clamp(isFinite(parseFloat(it.gain)) ? parseFloat(it.gain) : d.gain, -PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT)
+      };
+    });
+  }
+
+  function cloneMbc(raw) {
+    var o = null;
+    try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) {}
+    if (!o || typeof o !== 'object') o = {};
+    var lowHz = clamp(isFinite(parseFloat(o.lowHz)) ? parseFloat(o.lowHz) : DEFAULT_MBC.lowHz, 80, 400);
+    var highHz = clamp(isFinite(parseFloat(o.highHz)) ? parseFloat(o.highHz) : DEFAULT_MBC.highHz, 1200, 6000);
+    if (highHz < lowHz * 2) highHz = Math.min(6000, lowHz * 2);
+    return {
+      enabled: !!o.enabled,
+      lowHz: Math.round(lowHz),
+      highHz: Math.round(highHz),
+      lowThr: clamp(isFinite(parseFloat(o.lowThr)) ? parseFloat(o.lowThr) : DEFAULT_MBC.lowThr, -36, 0),
+      lowRatio: clamp(isFinite(parseFloat(o.lowRatio)) ? parseFloat(o.lowRatio) : DEFAULT_MBC.lowRatio, 1, 12),
+      midThr: clamp(isFinite(parseFloat(o.midThr)) ? parseFloat(o.midThr) : DEFAULT_MBC.midThr, -36, 0),
+      midRatio: clamp(isFinite(parseFloat(o.midRatio)) ? parseFloat(o.midRatio) : DEFAULT_MBC.midRatio, 1, 12),
+      highThr: clamp(isFinite(parseFloat(o.highThr)) ? parseFloat(o.highThr) : DEFAULT_MBC.highThr, -36, 0),
+      highRatio: clamp(isFinite(parseFloat(o.highRatio)) ? parseFloat(o.highRatio) : DEFAULT_MBC.highRatio, 1, 12)
+    };
   }
 
   function readSettingsFromStore() {
@@ -206,10 +288,23 @@
     var width = parseInt(initPref('spatial_width', String(sp.virt)), 10);
     var reverb = parseInt(initPref('spatial_reverb', String(sp.reverb)), 10);
     var loud = parseInt(initPref('loudness_gain_mb', '0'), 10);
+    var eqMode = String(initPref('eq_mode', 'geq'));
+    if (eqMode !== 'geq' && eqMode !== 'peq') eqMode = 'geq';
+    var geqCount = parseInt(initPref('eq_geq_count', '10'), 10);
+    if (!GEQ_SETS[geqCount]) geqCount = 10;
+    var isoBands = parseBands(initPref('eq_custom_bands', '[0,0,0,0,0,0,0,0,0,0]'));
+    var dryMix = parseFloat(initPref('dry_mix', '0'));
+    var balance = parseFloat(initPref('lr_balance', '0'));
     return {
       enabled: !!initPref('eq_enabled', true),
       preset: presetId,
-      customBands: parseBands(initPref('eq_custom_bands', '[0,0,0,0,0,0,0,0,0,0]')),
+      eqMode: eqMode,
+      geqCount: geqCount,
+      customBands: isoBands,
+      peq4: clonePeq4(initPref('eq_peq4', JSON.stringify(DEFAULT_PEQ4))),
+      mbc: cloneMbc(initPref('eq_mbc', JSON.stringify(DEFAULT_MBC))),
+      dryMix: clamp(isFinite(dryMix) ? dryMix : 0, 0, 1),
+      balance: clamp(isFinite(balance) ? balance : 0, -1, 1),
       psychoBass: !!initPref('psycho_bass_enabled', true),
       psychoStrength: clamp(isFinite(strength) ? strength : PB_DEFAULT_STRENGTH, 0.1, 1.0),
       showFab: !!initPref('show_fab_button', true),
@@ -362,7 +457,14 @@
   }
 
   function effectivePeqBands() {
-    return spatialActive() || pureRoute() ? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] : activeBands();
+    if (spatialActive() || pureRoute()) return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    if (settings.preset === CUSTOM_ID && settings.eqMode === 'peq') return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    return activeBands();
+  }
+
+  function activePeq4() {
+    if (spatialActive() || pureRoute() || settings.preset !== CUSTOM_ID || settings.eqMode !== 'peq') return null;
+    return settings.peq4;
   }
 
   function effectiveBassBoostStrength() {
@@ -377,19 +479,41 @@
   function effectivePreampDb() {
     // biquad.rs calculate_preamp_gain on whichever EQ curve is active; BassBoost peaks go to the limiter.
     var comp = lowVolumeCompDb();
-    var base = preampDb(spatialActive() ? activeSpatialEqDb() : effectivePeqBands());
+    var p4 = activePeq4();
+    var base = spatialActive()
+      ? preampDb(activeSpatialEqDb())
+      : (p4 ? preampDb(p4.map(function (b) { return b.gain; })) : preampDb(effectivePeqBands()));
     return Math.min(base, -Math.max(comp.low, comp.high));
   }
 
-  // RBJ peaking magnitude (identical to nq-engine compute_biquad_coeffs PK and Web Audio 'peaking')
-  function peakingDb(f, f0, gainDb, q, fs) {
+  // RBJ magnitude helper for peaking / lowshelf / highshelf
+  function biquadDb(type, f, f0, gainDb, q, fs) {
     if (!gainDb) return 0;
     var A = Math.pow(10, gainDb / 40);
     var w0 = 2 * Math.PI * f0 / fs;
-    var alpha = Math.sin(w0) / (2 * q);
-    var cw = Math.cos(w0);
-    var b0 = 1 + alpha * A, b1 = -2 * cw, b2 = 1 - alpha * A;
-    var a0 = 1 + alpha / A, a1 = -2 * cw, a2 = 1 - alpha / A;
+    var cw = Math.cos(w0), sw = Math.sin(w0);
+    var alpha = sw / (2 * Math.max(0.1, q));
+    var b0, b1, b2, a0, a1, a2;
+    if (type === 'lowshelf') {
+      var sA = 2 * Math.sqrt(A) * alpha;
+      b0 = A * ((A + 1) - (A - 1) * cw + sA);
+      b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+      b2 = A * ((A + 1) - (A - 1) * cw - sA);
+      a0 = (A + 1) + (A - 1) * cw + sA;
+      a1 = -2 * ((A - 1) + (A + 1) * cw);
+      a2 = (A + 1) + (A - 1) * cw - sA;
+    } else if (type === 'highshelf') {
+      var sB = 2 * Math.sqrt(A) * alpha;
+      b0 = A * ((A + 1) + (A - 1) * cw + sB);
+      b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+      b2 = A * ((A + 1) + (A - 1) * cw - sB);
+      a0 = (A + 1) - (A - 1) * cw + sB;
+      a1 = 2 * ((A - 1) - (A + 1) * cw);
+      a2 = (A + 1) - (A - 1) * cw - sB;
+    } else {
+      b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A;
+      a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A;
+    }
     var w = 2 * Math.PI * f / fs;
     var c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
     var nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2);
@@ -397,10 +521,19 @@
     return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
   }
 
-  function responseDb(f, bands, bbDb, spatialEq) {
+  function peakingDb(f, f0, gainDb, q, fs) {
+    return biquadDb('peaking', f, f0, gainDb, q, fs);
+  }
+
+  function responseDb(f, bands, bbDb, spatialEq, peq4) {
     var fs = 48000;
     var sum = 0;
     for (var i = 0; i < ISO_FREQS.length; i++) sum += peakingDb(f, ISO_FREQS[i], bands[i], PEQ_Q, fs);
+    if (peq4) {
+      for (var p = 0; p < peq4.length; p++) {
+        sum += biquadDb(peq4[p].type, f, peq4[p].freq, peq4[p].gain, peq4[p].q, fs);
+      }
+    }
     if (spatialEq) for (var j = 0; j < AOSP_EQ_FREQS.length; j++) sum += peakingDb(f, AOSP_EQ_FREQS[j], spatialEq[j], AOSP_EQ_Q, fs);
     sum += peakingDb(f, BB_CENTRE_HZ, bbDb, BB_Q, fs);
     return sum;
@@ -778,6 +911,19 @@
       peq.push(f);
     }
 
+    // 4-band Parametric EQ (active in Custom -> PEQ mode)
+    var peq4Nodes = [];
+    for (var p4i = 0; p4i < DEFAULT_PEQ4.length; p4i++) {
+      var p4n = ctx.createBiquadFilter();
+      p4n.type = DEFAULT_PEQ4[p4i].type;
+      p4n.frequency.value = DEFAULT_PEQ4[p4i].freq;
+      p4n.Q.value = DEFAULT_PEQ4[p4i].q;
+      p4n.gain.value = 0;
+      prev.connect(p4n);
+      prev = p4n;
+      peq4Nodes.push(p4n);
+    }
+
     // 3D: AOSP 5-band Equalizer curve of the spatial preset (flat when 3D is off)
     var speq = [];
     for (var s = 0; s < AOSP_EQ_FREQS.length; s++) {
@@ -880,9 +1026,54 @@
     convolver.connect(wet);
     wet.connect(mix);
 
+    // 3-band Multiband Compressor (Low / Mid / High crossovers)
+    var mbcDry = ctx.createGain();
+    mbcDry.gain.value = 1;
+    var mbcWet = ctx.createGain();
+    mbcWet.gain.value = 0;
+    var mbcSum = ctx.createGain();
+    var mbcLowLp = ctx.createBiquadFilter();
+    mbcLowLp.type = 'lowpass'; mbcLowLp.frequency.value = DEFAULT_MBC.lowHz; mbcLowLp.Q.value = 0.707;
+    var mbcMidHp = ctx.createBiquadFilter();
+    mbcMidHp.type = 'highpass'; mbcMidHp.frequency.value = DEFAULT_MBC.lowHz; mbcMidHp.Q.value = 0.707;
+    var mbcMidLp = ctx.createBiquadFilter();
+    mbcMidLp.type = 'lowpass'; mbcMidLp.frequency.value = DEFAULT_MBC.highHz; mbcMidLp.Q.value = 0.707;
+    var mbcHighHp = ctx.createBiquadFilter();
+    mbcHighHp.type = 'highpass'; mbcHighHp.frequency.value = DEFAULT_MBC.highHz; mbcHighHp.Q.value = 0.707;
+    var mbcLowComp = ctx.createDynamicsCompressor();
+    var mbcMidComp = ctx.createDynamicsCompressor();
+    var mbcHighComp = ctx.createDynamicsCompressor();
+    [mbcLowComp, mbcMidComp, mbcHighComp].forEach(function (c) { c.knee.value = 6; c.attack.value = 0.008; c.release.value = 0.12; });
+    mix.connect(mbcDry);
+    mbcDry.connect(mbcSum);
+    mix.connect(mbcLowLp); mbcLowLp.connect(mbcLowComp); mbcLowComp.connect(mbcWet);
+    mix.connect(mbcMidHp); mbcMidHp.connect(mbcMidLp); mbcMidLp.connect(mbcMidComp); mbcMidComp.connect(mbcWet);
+    mix.connect(mbcHighHp); mbcHighHp.connect(mbcHighComp); mbcHighComp.connect(mbcWet);
+    mbcWet.connect(mbcSum);
+
+    // Parallel Dry/Wet blend (Dry Mix 0..100%)
+    var blendSum = ctx.createGain();
+    var blendDry = ctx.createGain();
+    blendDry.gain.value = 0;
+    var blendWet = ctx.createGain();
+    blendWet.gain.value = 1;
+    norm.connect(blendDry);
+    blendDry.connect(blendSum);
+    mbcSum.connect(blendWet);
+    blendWet.connect(blendSum);
+
+    // L/R Balance (StereoPannerNode when supported)
+    var panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    if (panner) panner.pan.value = 0;
+
     // LoudnessEnhancer target gain, then the limiter
     var loudness = ctx.createGain();
-    mix.connect(loudness);
+    if (panner) {
+      blendSum.connect(panner);
+      panner.connect(loudness);
+    } else {
+      blendSum.connect(loudness);
+    }
 
     // Fallback limiter (no AudioWorklet): DynamicsCompressor at the same ceiling
     var limiter = ctx.createDynamicsCompressor();
@@ -900,9 +1091,12 @@
 
     var eng = {
       ctx: ctx, input: input, norm: norm, normDb: 0, lufs: null, lufsBlocks: 0, lufsMeter: null, lufsResetAt: 0,
-      isoLow: isoLow, isoHigh: isoHigh, preamp: preamp, peq: peq, speq: speq, pbWet: pbWet, pbShaper: pbShaper,
+      isoLow: isoLow, isoHigh: isoHigh, preamp: preamp, peq: peq, peq4: peq4Nodes, speq: speq, pbWet: pbWet, pbShaper: pbShaper,
       pbSrc: prev, pbSub: pbSub, pbLpf: pbLpf, pb: null,
       bassBoost: bassBoost, width: width, merge: merge, dry: dry, convolver: convolver, wet: wet,
+      mbcDry: mbcDry, mbcWet: mbcWet, mbcLowLp: mbcLowLp, mbcMidHp: mbcMidHp, mbcMidLp: mbcMidLp, mbcHighHp: mbcHighHp,
+      mbcLowComp: mbcLowComp, mbcMidComp: mbcMidComp, mbcHighComp: mbcHighComp,
+      blendDry: blendDry, blendWet: blendWet, panner: panner,
       reverbId: 0, reverbLinked: false, loudness: loudness,
       limiter: limiter, makeup: makeup, tp: null, tpState: 'loading', meter: null, curveStrength: -1
     };
@@ -1077,12 +1271,18 @@
     if (isBypassed()) {
       setP(engine.preamp.gain, 1);
       for (var i = 0; i < engine.peq.length; i++) setP(engine.peq[i].gain, 0);
+      for (var p0 = 0; p0 < engine.peq4.length; p0++) setP(engine.peq4[p0].gain, 0);
       for (var k = 0; k < engine.speq.length; k++) setP(engine.speq[k].gain, 0);
       setP(engine.pbWet.gain, 0);
       setP(engine.bassBoost.gain, 0);
       setP(engine.width.gain, 0);
       setP(engine.isoLow.gain, 0);
       setP(engine.isoHigh.gain, 0);
+      setP(engine.mbcDry.gain, 1);
+      setP(engine.mbcWet.gain, 0);
+      setP(engine.blendDry.gain, 1);
+      setP(engine.blendWet.gain, 0);
+      if (engine.panner) setP(engine.panner.pan, 0);
       setReverb(0);
       setLimiter(false, 0);
       applySmartVolume(engine);
@@ -1092,11 +1292,43 @@
     var bands = effectivePeqBands();
     setP(engine.preamp.gain, dbToLin(effectivePreampDb()));
     for (var j = 0; j < engine.peq.length; j++) setP(engine.peq[j].gain, bands[j]);
+    var p4 = activePeq4();
+    for (var p1 = 0; p1 < engine.peq4.length; p1++) {
+      var node4 = engine.peq4[p1];
+      if (p4 && p4[p1]) {
+        setP(node4.frequency, p4[p1].freq);
+        setP(node4.Q, p4[p1].q);
+        setP(node4.gain, p4[p1].gain);
+      } else {
+        setP(node4.gain, 0);
+      }
+    }
     var seq = activeSpatialEqDb();
     for (var m = 0; m < engine.speq.length; m++) setP(engine.speq[m].gain, seq[m]);
     var comp = lowVolumeCompDb();
     setP(engine.isoLow.gain, comp.low);
     setP(engine.isoHigh.gain, comp.high);
+
+    var mbcOn = !!(settings.mbc && settings.mbc.enabled);
+    if (mbcOn) {
+      setP(engine.mbcLowLp.frequency, settings.mbc.lowHz);
+      setP(engine.mbcMidHp.frequency, settings.mbc.lowHz);
+      setP(engine.mbcMidLp.frequency, settings.mbc.highHz);
+      setP(engine.mbcHighHp.frequency, settings.mbc.highHz);
+      engine.mbcLowComp.threshold.value = settings.mbc.lowThr;
+      engine.mbcLowComp.ratio.value = settings.mbc.lowRatio;
+      engine.mbcMidComp.threshold.value = settings.mbc.midThr;
+      engine.mbcMidComp.ratio.value = settings.mbc.midRatio;
+      engine.mbcHighComp.threshold.value = settings.mbc.highThr;
+      engine.mbcHighComp.ratio.value = settings.mbc.highRatio;
+    }
+    setP(engine.mbcDry.gain, mbcOn ? 0 : 1);
+    setP(engine.mbcWet.gain, mbcOn ? 1 : 0);
+
+    var dry = clamp(isFinite(settings.dryMix) ? settings.dryMix : 0, 0, 1);
+    setP(engine.blendDry.gain, dry);
+    setP(engine.blendWet.gain, 1 - dry);
+    if (engine.panner) setP(engine.panner.pan, clamp(isFinite(settings.balance) ? settings.balance : 0, -1, 1));
 
     if (psychoActive()) {
       if (engine.curveStrength !== settings.psychoStrength) {
@@ -1252,7 +1484,13 @@
     return {
       enabled: settings.enabled,
       preset: settings.preset,
+      eqMode: settings.eqMode,
+      geqCount: settings.geqCount,
       customBands: settings.customBands.slice(),
+      peq4: clonePeq4(settings.peq4),
+      mbc: cloneMbc(settings.mbc),
+      dryMix: settings.dryMix,
+      balance: settings.balance,
       psychoBass: settings.psychoBass,
       psychoStrength: settings.psychoStrength,
       disabledSites: settings.disabledSites,
@@ -1285,7 +1523,13 @@
     if (!s || typeof s !== 'object') return;
     if (typeof s.enabled === 'boolean') settings.enabled = s.enabled;
     if (typeof s.preset === 'string' && (s.preset === CUSTOM_ID || s.preset === AUTO_ID || findPreset(s.preset))) settings.preset = s.preset;
+    if (s.eqMode === 'geq' || s.eqMode === 'peq') settings.eqMode = s.eqMode;
+    if (typeof s.geqCount === 'number' && GEQ_SETS[s.geqCount]) settings.geqCount = s.geqCount;
     if (Array.isArray(s.customBands)) settings.customBands = parseBands(s.customBands);
+    if (Array.isArray(s.peq4)) settings.peq4 = clonePeq4(s.peq4);
+    if (s.mbc && typeof s.mbc === 'object') settings.mbc = cloneMbc(s.mbc);
+    if (typeof s.dryMix === 'number' && isFinite(s.dryMix)) settings.dryMix = clamp(s.dryMix, 0, 1);
+    if (typeof s.balance === 'number' && isFinite(s.balance)) settings.balance = clamp(s.balance, -1, 1);
     if (typeof s.psychoBass === 'boolean') settings.psychoBass = s.psychoBass;
     if (typeof s.psychoStrength === 'number' && isFinite(s.psychoStrength)) settings.psychoStrength = clamp(s.psychoStrength, 0.1, 1.0);
     if (typeof s.disabledSites === 'string') settings.disabledSites = s.disabledSites;
@@ -1594,13 +1838,13 @@
     else if (darkMq.addListener) darkMq.addListener(onScheme);
   }
 
-  function buildCurve(bands, bbDb, spatialEq) {
+  function buildCurve(bands, bbDb, spatialEq, peq4) {
     var W = 320, H = 112;
     var samples = [];
     var peakAbs = 0;
     for (var i = 0; i <= 120; i++) {
       var fq = 20 * Math.pow(1000, i / 120);
-      var db = responseDb(fq, bands, bbDb, spatialEq);
+      var db = responseDb(fq, bands, bbDb, spatialEq, peq4);
       samples.push([fq, db]);
       if (Math.abs(db) > peakAbs) peakAbs = Math.abs(db);
     }
@@ -1902,6 +2146,225 @@
     if (ui.meter.textContent !== txt) ui.meter.textContent = txt;
   }
 
+  function renderProFx(parent) {
+    parent.appendChild(el('div', 'sec', 'Nén đa băng (MBC) & Trộn âm'));
+    var box = el('div', 'box');
+    switchRow(box, 'Nén đa băng 3-band MBC', !!settings.mbc.enabled, function (v) {
+      settings.mbc.enabled = v;
+      persist('eq_mbc', JSON.stringify(settings.mbc));
+      onSettingsChanged();
+    });
+    var mbcInner = el('div', 'dim2' + (settings.mbc.enabled ? '' : ' is-off'));
+    var lxRow = el('div', 'band');
+    lxRow.appendChild(el('span', '', 'Cắt Low/Mid'));
+    var lxVal = el('span', 'bv', settings.mbc.lowHz + ' Hz');
+    lxRow.appendChild(makeSeek(80, 400, 10, settings.mbc.lowHz, function (v) {
+      settings.mbc.lowHz = Math.round(v);
+      if (settings.mbc.highHz < settings.mbc.lowHz * 2) settings.mbc.highHz = Math.min(6000, settings.mbc.lowHz * 2);
+      lxVal.textContent = settings.mbc.lowHz + ' Hz';
+      applyEngine(); broadcastSettings();
+    }, function () { persist('eq_mbc', JSON.stringify(settings.mbc)); renderSheet(); }));
+    lxRow.appendChild(lxVal);
+    mbcInner.appendChild(lxRow);
+
+    var hxRow = el('div', 'band');
+    hxRow.appendChild(el('span', '', 'Cắt Mid/High'));
+    var hxVal = el('span', 'bv', settings.mbc.highHz + ' Hz');
+    hxRow.appendChild(makeSeek(1200, 6000, 100, settings.mbc.highHz, function (v) {
+      settings.mbc.highHz = Math.round(Math.max(v, settings.mbc.lowHz * 2));
+      hxVal.textContent = settings.mbc.highHz + ' Hz';
+      applyEngine(); broadcastSettings();
+    }, function () { persist('eq_mbc', JSON.stringify(settings.mbc)); renderSheet(); }));
+    hxRow.appendChild(hxVal);
+    mbcInner.appendChild(hxRow);
+
+    [['low', 'Trầm'], ['mid', 'Trung'], ['high', 'Cao']].forEach(function (pair) {
+      var k = pair[0], label = pair[1];
+      var tKey = k + 'Thr', rKey = k + 'Ratio';
+      var row = el('div', 'band');
+      row.appendChild(el('span', '', label + ' ' + settings.mbc[rKey].toFixed(1) + ':1'));
+      var tv = el('span', 'bv', Math.round(settings.mbc[tKey]) + ' dB');
+      row.appendChild(makeSeek(-36, 0, 1, settings.mbc[tKey], function (v) {
+        settings.mbc[tKey] = Math.round(v);
+        tv.textContent = settings.mbc[tKey] + ' dB';
+        applyEngine(); broadcastSettings();
+      }, function () { persist('eq_mbc', JSON.stringify(settings.mbc)); }));
+      row.appendChild(tv);
+      mbcInner.appendChild(row);
+    });
+    mbcInner.appendChild(el('div', 'note', 'Tách riêng 3 dải Trầm / Trung / Cao bằng bộ lọc phân tần để nén kiểm soát động lực mà không làm đục tiếng hát.'));
+    box.appendChild(mbcInner);
+
+    var dryRow = el('div', 'band');
+    dryRow.style.marginTop = '8px';
+    dryRow.appendChild(el('span', '', 'Dry Mix'));
+    var dryVal = el('span', 'bv', Math.round(settings.dryMix * 100) + '%');
+    dryRow.appendChild(makeSeek(0, 1, 0.05, settings.dryMix, function (v) {
+      settings.dryMix = clamp(v, 0, 1);
+      dryVal.textContent = Math.round(settings.dryMix * 100) + '%';
+      applyEngine(); broadcastSettings();
+    }, function () { persist('dry_mix', String(settings.dryMix)); }));
+    dryRow.appendChild(dryVal);
+    box.appendChild(dryRow);
+    box.appendChild(el('div', 'note', '0% = 100% âm đã xử lý EQ/MBC; tăng dần để pha thêm âm gốc song song.'));
+
+    var balRow = el('div', 'band');
+    balRow.style.marginTop = '6px';
+    balRow.appendChild(el('span', '', 'Cân bằng L/R'));
+    function fmtBal(v) {
+      var pct = Math.round(v * 100);
+      if (Math.abs(pct) < 2) return 'Giữa';
+      return (pct < 0 ? 'L ' : 'R ') + Math.abs(pct) + '%';
+    }
+    var balVal = el('span', 'bv', fmtBal(settings.balance));
+    balRow.appendChild(makeSeek(-1, 1, 0.05, settings.balance, function (v) {
+      settings.balance = Math.abs(v) < 0.03 ? 0 : clamp(v, -1, 1);
+      balVal.textContent = fmtBal(settings.balance);
+      applyEngine(); broadcastSettings();
+    }, function () { persist('lr_balance', String(settings.balance)); }));
+    balRow.appendChild(balVal);
+    box.appendChild(balRow);
+    parent.appendChild(box);
+  }
+
+  function exportPresetJson() {
+    var payload = {
+      format: 'yue-eq',
+      version: 1,
+      name: settings.preset === CUSTOM_ID ? 'custom' : settings.preset,
+      settings: {
+        preset: settings.preset,
+        eqMode: settings.eqMode,
+        geqCount: settings.geqCount,
+        customBands: settings.customBands.slice(),
+        peq4: clonePeq4(settings.peq4),
+        mbc: cloneMbc(settings.mbc),
+        dryMix: settings.dryMix,
+        balance: settings.balance,
+        psychoBass: settings.psychoBass,
+        psychoStrength: settings.psychoStrength,
+        loudnessMb: settings.loudnessMb,
+        spatial: settings.spatial,
+        spatialPreset: settings.spatialPreset,
+        spatialWidth: settings.spatialWidth,
+        spatialReverb: settings.spatialReverb,
+        smartVolume: settings.smartVolume,
+        lowVolumeComp: settings.lowVolumeComp,
+        limiter: settings.limiter
+      }
+    };
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'yue-eq-' + payload.name + '.yueeq.json';
+    (document.body || document.documentElement).appendChild(a);
+    a.click();
+    setTimeout(function () { try { a.remove(); URL.revokeObjectURL(url); } catch (_) {} }, 1000);
+  }
+
+  function importPresetObject(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    // Native .yueeq.json
+    if (obj.settings && typeof obj.settings === 'object') {
+      var s = obj.settings;
+      if (typeof s.preset === 'string') settings.preset = s.preset;
+      if (s.eqMode === 'geq' || s.eqMode === 'peq') settings.eqMode = s.eqMode;
+      if (typeof s.geqCount === 'number' && GEQ_SETS[s.geqCount]) settings.geqCount = s.geqCount;
+      if (Array.isArray(s.customBands)) settings.customBands = parseBands(s.customBands);
+      if (Array.isArray(s.peq4)) settings.peq4 = clonePeq4(s.peq4);
+      if (s.mbc && typeof s.mbc === 'object') settings.mbc = cloneMbc(s.mbc);
+      if (typeof s.dryMix === 'number' && isFinite(s.dryMix)) settings.dryMix = clamp(s.dryMix, 0, 1);
+      if (typeof s.balance === 'number' && isFinite(s.balance)) settings.balance = clamp(s.balance, -1, 1);
+      if (typeof s.psychoBass === 'boolean') settings.psychoBass = s.psychoBass;
+      if (typeof s.psychoStrength === 'number' && isFinite(s.psychoStrength)) settings.psychoStrength = clamp(s.psychoStrength, 0.1, 1.0);
+      if (typeof s.loudnessMb === 'number' && isFinite(s.loudnessMb)) settings.loudnessMb = clamp(s.loudnessMb, 0, LOUDNESS_MAX_MB);
+      if (typeof s.spatial === 'boolean') settings.spatial = s.spatial;
+      if (typeof s.spatialPreset === 'string' && findSpatial(s.spatialPreset)) settings.spatialPreset = s.spatialPreset;
+      if (typeof s.spatialWidth === 'number' && isFinite(s.spatialWidth)) settings.spatialWidth = clamp(s.spatialWidth, 0, 1000);
+      if (typeof s.spatialReverb === 'number') settings.spatialReverb = findReverb(s.spatialReverb).id;
+      if (typeof s.smartVolume === 'boolean') settings.smartVolume = s.smartVolume;
+      if (typeof s.lowVolumeComp === 'boolean') settings.lowVolumeComp = s.lowVolumeComp;
+      if (typeof s.limiter === 'boolean') settings.limiter = s.limiter;
+    } else {
+      // .xeq.json compatibility (bands / gains / eq array of 5, 10, 13, or 21 floats)
+      var rawArr = obj.bands || obj.gains || obj.eq || (obj.geq && obj.geq.bands);
+      if (!Array.isArray(rawArr) || !rawArr.length) return false;
+      var len = rawArr.length;
+      var srcFreqs = GEQ_SETS[len] || ISO_FREQS;
+      var vals = parseBandsForLen(rawArr, srcFreqs.length);
+      settings.preset = CUSTOM_ID;
+      settings.eqMode = 'geq';
+      if (GEQ_SETS[len]) settings.geqCount = len;
+      settings.customBands = len === 10 ? vals : resampleCurve(vals, srcFreqs, ISO_FREQS);
+      if (typeof obj.balance === 'number' && isFinite(obj.balance)) settings.balance = clamp(obj.balance, -1, 1);
+      if (typeof obj.dryMix === 'number' && isFinite(obj.dryMix)) settings.dryMix = clamp(obj.dryMix, 0, 1);
+      if (Array.isArray(obj.peq) && obj.peq.length >= 4) settings.peq4 = clonePeq4(obj.peq);
+      if (obj.mbc && typeof obj.mbc === 'object') settings.mbc = cloneMbc(obj.mbc);
+    }
+    persist('eq_preset', settings.preset);
+    persist('eq_mode', settings.eqMode);
+    persist('eq_geq_count', String(settings.geqCount));
+    persist('eq_custom_bands', JSON.stringify(settings.customBands));
+    persist('eq_peq4', JSON.stringify(settings.peq4));
+    persist('eq_mbc', JSON.stringify(settings.mbc));
+    persist('dry_mix', String(settings.dryMix));
+    persist('lr_balance', String(settings.balance));
+    persist('psycho_bass_enabled', settings.psychoBass);
+    persist('psycho_bass_strength', String(settings.psychoStrength));
+    persist('loudness_gain_mb', String(settings.loudnessMb));
+    persist('spatial_enabled', settings.spatial);
+    persist('spatial_preset', settings.spatialPreset);
+    persist('spatial_width', String(settings.spatialWidth));
+    persist('spatial_reverb', String(settings.spatialReverb));
+    persist('smart_volume', settings.smartVolume);
+    persist('low_volume_comp', settings.lowVolumeComp);
+    persist('limiter_enabled', settings.limiter);
+    onSettingsChanged();
+    return true;
+  }
+
+  function renderPresetIo(parent) {
+    parent.appendChild(el('div', 'sec', 'Sao lưu & Nhập Preset'));
+    var box = el('div', 'box');
+    var row = el('div', 'chips');
+    var expBtn = el('button', 'btn', 'Xuất .yueeq.json');
+    expBtn.type = 'button';
+    expBtn.addEventListener('click', exportPresetJson);
+    var impBtn = el('button', 'btn', 'Nhập JSON (.yueeq / .xeq)');
+    impBtn.type = 'button';
+    var msg = el('div', 'note', 'Hỗ trợ sao lưu cấu hình EQ của Yue (.yueeq.json) và nhập tương thích tệp .xeq.json.');
+    msg.style.marginTop = '6px';
+    impBtn.addEventListener('click', function () {
+      var inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '.json,application/json';
+      inp.addEventListener('change', function () {
+        var f = inp.files && inp.files[0];
+        if (!f) return;
+        if (f.size > 512 * 1024) { msg.textContent = 'Tệp quá lớn (tối đa 512 KB).'; return; }
+        var reader = new FileReader();
+        reader.onload = function () {
+          try {
+            var parsed = JSON.parse(String(reader.result || ''));
+            msg.textContent = importPresetObject(parsed)
+              ? 'Đã nhập preset từ ' + f.name + '.'
+              : 'Định dạng JSON không hợp lệ.';
+          } catch (_) {
+            msg.textContent = 'Không đọc được tệp JSON.';
+          }
+        };
+        reader.readAsText(f);
+      });
+      inp.click();
+    });
+    row.appendChild(expBtn);
+    row.appendChild(impBtn);
+    box.appendChild(row);
+    box.appendChild(msg);
+    parent.appendChild(box);
+  }
+
   function renderSheet() {
     if (!ui.scroll) return;
     var col = ui.scroll;
@@ -1939,7 +2402,7 @@
     var bb = bassBoostDb(effectiveBassBoostStrength());
     var on3d = spatialActive();
     var curveBox = el('div', 'box');
-    curveBox.appendChild(buildCurve(bands, bb, on3d ? activeSpatialEqDb() : null));
+    curveBox.appendChild(buildCurve(bands, bb, on3d ? activeSpatialEqDb() : null, activePeq4()));
     var meta = el('div', 'meta');
     meta.appendChild(el('span', '', '20 Hz'));
     meta.appendChild(el('span', '', 'Khuếch đại đầu vào ' + fmtDb(effectivePreampDb()) + (bb ? ' · Bass Boost ' + fmtDb(bb) : '') + (on3d ? ' · Vòm 3D' : '')));
@@ -1989,33 +2452,102 @@
       eqWrap.appendChild(descBox);
     }
 
-    // Custom 10-band
+    // Custom GEQ (5/10/13/21 bands) or 4-band Parametric EQ
     if (settings.preset === CUSTOM_ID) {
       var customBox = el('div', 'box');
-      ISO_FREQS.forEach(function (f, idx) {
-        var row = el('div', 'band');
-        row.appendChild(el('span', '', fmtHz(f)));
-        var val = el('span', 'bv', fmtDb(settings.customBands[idx]));
-        row.appendChild(makeSeek(-PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT, 0.5, settings.customBands[idx], function (v) {
-          settings.customBands[idx] = v;
-          val.textContent = fmtDb(v);
-          applyEngine();
-          broadcastSettings();
-        }, function () {
-          persist('eq_custom_bands', JSON.stringify(settings.customBands));
-          renderSheet();
-        }));
-        row.appendChild(val);
-        customBox.appendChild(row);
-      });
+      var modeChips = el('div', 'chips');
+      modeChips.appendChild(chip('GEQ ' + settings.geqCount + ' băng', settings.eqMode === 'geq', function () {
+        settings.eqMode = 'geq';
+        persist('eq_mode', 'geq');
+        onSettingsChanged();
+      }));
+      modeChips.appendChild(chip('PEQ 4 băng', settings.eqMode === 'peq', function () {
+        settings.eqMode = 'peq';
+        persist('eq_mode', 'peq');
+        onSettingsChanged();
+      }));
+      customBox.appendChild(modeChips);
+
+      if (settings.eqMode === 'geq') {
+        var countChips = el('div', 'chips');
+        [5, 10, 13, 21].forEach(function (cnt) {
+          countChips.appendChild(chip(cnt + ' băng', settings.geqCount === cnt, function () {
+            settings.geqCount = cnt;
+            persist('eq_geq_count', String(cnt));
+            renderSheet();
+          }));
+        });
+        customBox.appendChild(countChips);
+        var activeFreqs = GEQ_SETS[settings.geqCount] || ISO_FREQS;
+        var displayVals = settings.geqCount === 10
+          ? settings.customBands.slice()
+          : resampleCurve(settings.customBands, ISO_FREQS, activeFreqs);
+        activeFreqs.forEach(function (f, idx) {
+          var row = el('div', 'band');
+          row.appendChild(el('span', '', fmtHz(f)));
+          var val = el('span', 'bv', fmtDb(displayVals[idx]));
+          row.appendChild(makeSeek(-PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT, 0.5, displayVals[idx], function (v) {
+            displayVals[idx] = v;
+            settings.customBands = settings.geqCount === 10
+              ? displayVals.slice()
+              : resampleCurve(displayVals, activeFreqs, ISO_FREQS);
+            val.textContent = fmtDb(v);
+            applyEngine();
+            broadcastSettings();
+          }, function () {
+            persist('eq_custom_bands', JSON.stringify(settings.customBands));
+            renderSheet();
+          }));
+          row.appendChild(val);
+          customBox.appendChild(row);
+        });
+      } else {
+        settings.peq4.forEach(function (b, idx) {
+          var title = el('div', 'note', b.label + ' · ' + fmtHz(Math.round(b.freq)) + ' · Q ' + b.q.toFixed(1));
+          title.style.marginTop = idx === 0 ? '4px' : '8px';
+          customBox.appendChild(title);
+          var fMin = idx === 0 ? 30 : idx === 1 ? 120 : idx === 2 ? 800 : 3000;
+          var fMax = idx === 0 ? 300 : idx === 1 ? 1500 : idx === 2 ? 8000 : 18000;
+          var gRow = el('div', 'band');
+          gRow.appendChild(el('span', '', 'Gain'));
+          var gVal = el('span', 'bv', fmtDb(b.gain));
+          gRow.appendChild(makeSeek(-PEQ_GAIN_LIMIT, PEQ_GAIN_LIMIT, 0.5, b.gain, function (v) {
+            b.gain = v; gVal.textContent = fmtDb(v); applyEngine(); broadcastSettings();
+          }, function () { persist('eq_peq4', JSON.stringify(settings.peq4)); renderSheet(); }));
+          gRow.appendChild(gVal);
+          customBox.appendChild(gRow);
+          var fRow = el('div', 'band');
+          fRow.appendChild(el('span', '', 'Tần số'));
+          var fVal = el('span', 'bv', fmtHz(Math.round(b.freq)));
+          fRow.appendChild(makeSeek(fMin, fMax, idx < 2 ? 10 : 50, b.freq, function (v) {
+            b.freq = Math.round(v); fVal.textContent = fmtHz(b.freq); title.textContent = b.label + ' · ' + fmtHz(b.freq) + ' · Q ' + b.q.toFixed(1); applyEngine(); broadcastSettings();
+          }, function () { persist('eq_peq4', JSON.stringify(settings.peq4)); renderSheet(); }));
+          fRow.appendChild(fVal);
+          customBox.appendChild(fRow);
+          var qRow = el('div', 'band');
+          qRow.appendChild(el('span', '', 'Độ Q'));
+          var qVal = el('span', 'bv', b.q.toFixed(1));
+          qRow.appendChild(makeSeek(0.3, 8.0, 0.1, b.q, function (v) {
+            b.q = Math.round(v * 10) / 10; qVal.textContent = b.q.toFixed(1); title.textContent = b.label + ' · ' + fmtHz(Math.round(b.freq)) + ' · Q ' + b.q.toFixed(1); applyEngine(); broadcastSettings();
+          }, function () { persist('eq_peq4', JSON.stringify(settings.peq4)); renderSheet(); }));
+          qRow.appendChild(qVal);
+          customBox.appendChild(qRow);
+        });
+      }
+
       var resetRow = el('div', 'row');
       resetRow.style.marginTop = '6px';
       resetRow.appendChild(el('span', 'note', 'Khuếch đại đầu vào tự giảm theo băng tăng cao nhất để chống vỡ tiếng.'));
       var resetBtn = el('button', 'btn', 'Đặt lại');
       resetBtn.type = 'button';
       resetBtn.addEventListener('click', function () {
-        settings.customBands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        persist('eq_custom_bands', JSON.stringify(settings.customBands));
+        if (settings.eqMode === 'peq') {
+          settings.peq4 = clonePeq4(DEFAULT_PEQ4);
+          persist('eq_peq4', JSON.stringify(settings.peq4));
+        } else {
+          settings.customBands = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+          persist('eq_custom_bands', JSON.stringify(settings.customBands));
+        }
         onSettingsChanged();
       });
       resetRow.appendChild(resetBtn);
@@ -2051,6 +2583,8 @@
 
     renderSpatial(spk);
     renderLoudness(dim);
+    renderProFx(dim);
+    renderPresetIo(dim);
 
     // This site
     col.appendChild(el('div', 'sec', 'Trang này'));
@@ -2182,7 +2716,13 @@
           adoptRemoteSettings(patch);
           if ('enabled' in patch) persist('eq_enabled', settings.enabled);
           if ('preset' in patch) persist('eq_preset', settings.preset);
+          if ('eqMode' in patch) persist('eq_mode', settings.eqMode);
+          if ('geqCount' in patch) persist('eq_geq_count', String(settings.geqCount));
           if ('customBands' in patch) persist('eq_custom_bands', JSON.stringify(settings.customBands));
+          if ('peq4' in patch) persist('eq_peq4', JSON.stringify(settings.peq4));
+          if ('mbc' in patch) persist('eq_mbc', JSON.stringify(settings.mbc));
+          if ('dryMix' in patch) persist('dry_mix', String(settings.dryMix));
+          if ('balance' in patch) persist('lr_balance', String(settings.balance));
           if ('psychoBass' in patch) persist('psycho_bass_enabled', settings.psychoBass);
           if ('psychoStrength' in patch) persist('psycho_bass_strength', String(settings.psychoStrength));
           if ('disabledSites' in patch) persist('disabled_sites', settings.disabledSites);

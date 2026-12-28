@@ -65,6 +65,9 @@ object DownloadCoordinator {
     private val seq = AtomicLong(System.currentTimeMillis() * 100L)
     val activeProgress = ConcurrentHashMap<Long, LiveProgress>()
     private val incognitoRecords = ConcurrentHashMap<Long, YuePrefsClient.DownloadRecord>()
+
+    fun listIncognitoRecords(): List<YuePrefsClient.DownloadRecord> =
+        incognitoRecords.values.sortedByDescending { it.externalId }
     private val blobExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private data class BlobTransfer(
@@ -871,6 +874,15 @@ object DownloadCoordinator {
         }
     }
 
+    private val notifSlotCounter = java.util.concurrent.atomic.AtomicInteger(1)
+    private val notifSlotMap = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+    const val TAG_RESULT = "yue_dl_result"
+
+    fun notifSlotFor(taskId: Long): Int =
+        notifSlotMap.getOrPut(taskId) { notifSlotCounter.getAndIncrement() % 20000 }
+
+    fun notifIdFor(taskId: Long): Int = 9120 + notifSlotFor(taskId)
+
     fun postCompletedNotification(ctx: Context, taskId: Long, filename: String, fileUri: Uri, mime: String, largeIcon: android.graphics.Bitmap? = null) {
         val appCtx = ctx.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -889,7 +901,7 @@ object DownloadCoordinator {
         }
         val pi = PendingIntent.getActivity(
             appCtx,
-            (taskId and 0x7FFF).toInt() + 200,
+            notifSlotFor(taskId) + 20000,
             viewIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
@@ -908,7 +920,8 @@ object DownloadCoordinator {
             .apply { if (largeIcon != null) setLargeIcon(largeIcon) }
             .build()
         try {
-            nm.notify(9200 + ((taskId and 0x3FFF).toInt()), notif)
+            // Separate tag prevents Android's progress-rate limiter from dropping "Done".
+            nm.notify(TAG_RESULT, 9200 + notifSlotFor(taskId), notif)
         } catch (_: RuntimeException) {
         }
         YueToast.show(

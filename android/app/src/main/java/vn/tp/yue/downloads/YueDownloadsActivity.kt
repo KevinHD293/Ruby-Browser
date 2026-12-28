@@ -182,13 +182,28 @@ class YueDownloadsActivity : Activity() {
         }
     }
 
+    private data class ActiveRowHolder(val subTv: android.widget.TextView, val bar: android.widget.ProgressBar?)
+    private val rowHolders = HashMap<Long, ActiveRowHolder>()
+    private var lastRowSignature = ""
+
     private fun startRefreshLoop() {
         pollJob?.cancel()
         pollJob = scope.launch {
             while (isActive) {
                 val rows = withContext(Dispatchers.IO) { resolveLiveRows() }
                 latestRows = rows
-                renderRows(rows)
+                val sig = rows.joinToString("|") { "${it.record.externalId}:${it.effectiveStatus}" }
+                if (sig != lastRowSignature || rowHolders.isEmpty()) {
+                    lastRowSignature = sig
+                    renderRows(rows)
+                } else {
+                    for (r in rows) {
+                        val h = rowHolders[r.record.externalId] ?: continue
+                        val host = YueNative.nativeExtractHost(r.record.url)
+                        h.subTv.text = if (host.isNotEmpty()) "${r.statusText} \u2022 $host" else r.statusText
+                        h.bar?.progress = r.percent
+                    }
+                }
                 val anyActive = rows.any {
                     it.effectiveStatus == DownloadCoordinator.STATUS_RUNNING ||
                         it.effectiveStatus == DownloadCoordinator.STATUS_QUEUED ||
@@ -267,7 +282,7 @@ class YueDownloadsActivity : Activity() {
 
     private fun resolveLiveRows(): List<DisplayRow> {
         val dm = getSystemService(DOWNLOAD_SERVICE) as? DownloadManager
-        val records = YuePrefsClient.loadDownloads(this)
+        val records = YuePrefsClient.loadDownloads(this) + DownloadCoordinator.listIncognitoRecords()
         if (!thumbsPruned) {
             thumbsPruned = true
             runCatching { DownloadCoordinator.pruneThumbs(this, records) }
@@ -376,6 +391,7 @@ class YueDownloadsActivity : Activity() {
 
     private fun renderRows(allRows: List<DisplayRow>) {
         listCol.removeAllViews()
+        rowHolders.clear()
         val q = searchQuery.lowercase()
         val filtered = allRows.filter { row ->
             val matchFilter = when (activeFilter) {
@@ -456,10 +472,17 @@ class YueDownloadsActivity : Activity() {
             val host = YueNative.nativeExtractHost(row.record.url)
             val subText = if (host.isNotEmpty()) "${row.statusText} \u2022 $host" else row.statusText
             val subColor = if (row.effectiveStatus == DownloadCoordinator.STATUS_FAILED) palette.danger else palette.textSecondary
-            info.addView(YueTheme.text(this, subText, 12f, subColor).apply {
+            val subTv = YueTheme.text(this, subText, 12f, subColor).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-            })
+            }
+            info.addView(subTv)
+            if (row.effectiveStatus == DownloadCoordinator.STATUS_RUNNING ||
+                row.effectiveStatus == DownloadCoordinator.STATUS_QUEUED ||
+                row.effectiveStatus == DownloadCoordinator.STATUS_WAITING
+            ) {
+                rowHolders[row.record.externalId] = ActiveRowHolder(subTv, null)
+            }
             topRow.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
             // Primary contextual action button (Pause / Resume / Retry / Share)

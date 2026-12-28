@@ -163,7 +163,7 @@ object YueNetBypass {
     /** A failure that a block could explain, on a name that can be blocked, while there is a network. */
     fun worthChecking(ctx: Context, host: String, errorCode: Int): Boolean {
         if (host.isEmpty() || '.' !in host || state(ctx) == STATE_OFF) return false
-        if (errorCode !in CONNECT_ERRORS || YueNative.nativeIsLoopbackOrPrivate("https://$host/")) return false
+        if ((errorCode !in CONNECT_ERRORS && !YueBlockCheck.worthChecking(errorCode)) || YueNative.nativeIsLoopbackOrPrivate("https://$host/")) return false
         val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
         return cm.activeNetwork != null
     }

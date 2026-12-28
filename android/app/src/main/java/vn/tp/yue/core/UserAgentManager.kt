@@ -55,14 +55,21 @@ object UserAgentManager {
         cleanMobileUserAgent(ctx)
     }
 
+    fun desktopUserAgent(ctx: Context): String = desktopUserAgentFromMobile(cleanMobileUserAgent(ctx))
+
+    fun desktopUserAgentFromMobile(mobileUa: String): String {
+        val major = Regex("Chrome/(\\d+)").find(mobileUa)?.groupValues?.get(1) ?: "136"
+        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+    }
+
     /**
      * Resolves the effective User-Agent string for a tab + target URL:
-     * 1. Tab desktop-mode override -> Desktop UA
+     * 1. Tab desktop-mode override -> Desktop UA (synced to installed WebView Chromium major version)
      * 2. Per-site UA override (from SQLite `site_settings`)
      * 3. Global UA preset / custom UA
      */
     fun resolveFor(ctx: Context, url: String, tabDesktopMode: Boolean): String {
-        if (tabDesktopMode) return UA_DESKTOP
+        if (tabDesktopMode) return desktopUserAgent(ctx)
         val host = YueNative.nativeExtractHost(url)
         if (host.isNotEmpty()) {
             val siteUa = YuePrefsClient.getSiteSetting(ctx, host).customUa.trim()
@@ -88,7 +95,7 @@ object UserAgentManager {
 
     private fun resolvePresetOrLiteral(ctx: Context, value: String): String = when (value) {
         PRESET_DEFAULT, "" -> cleanMobileUserAgent(ctx)
-        PRESET_DESKTOP -> UA_DESKTOP
+        PRESET_DESKTOP -> desktopUserAgent(ctx)
         PRESET_IPHONE -> UA_IPHONE
         PRESET_ANDROID_RAW -> rawAndroidUserAgent(ctx)
         else -> value

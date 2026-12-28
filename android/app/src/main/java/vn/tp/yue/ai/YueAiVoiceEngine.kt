@@ -432,26 +432,34 @@ class YueAiVoiceEngine(
                     allOk = false
                     break
                 }
-                val chunk = chunks[idx]
+                val chunk = vn.tp.yue.userscripts.YueGoogleTtsUtils.normalizeForSpeech(chunks[idx], lang, ensureTerminalPunct = true)
+                if (chunk.isEmpty()) continue
                 val tmpFile = File(appCtx.cacheDir, "ayue_tts_${uid}_$idx.mp3")
-                var conn: HttpURLConnection? = null
                 var mp: MediaPlayer? = null
                 try {
                     val encoded = URLEncoder.encode(chunk, "UTF-8")
-                    val urlStr = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$lang&q=$encoded"
-                    conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 2500
-                        readTimeout = 4000
-                        setRequestProperty("User-Agent", "Mozilla/5.0")
+                    var fetchedBytes: ByteArray? = null
+                    for (base in vn.tp.yue.userscripts.YueGoogleTtsUtils.ENDPOINTS) {
+                        var conn: HttpURLConnection? = null
+                        try {
+                            conn = (URL("$base$lang&q=$encoded").openConnection() as HttpURLConnection).apply {
+                                requestMethod = "GET"
+                                connectTimeout = 2500
+                                readTimeout = 4000
+                                setRequestProperty("User-Agent", "Mozilla/5.0")
+                            }
+                            if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                                fetchedBytes = conn.inputStream.use { it.readBytes() }
+                                if (fetchedBytes.size >= 256) break
+                            }
+                        } catch (_: Exception) {
+                        } finally {
+                            conn?.disconnect()
+                        }
                     }
-                    if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                        allOk = false
-                        break
-                    }
-                    conn.inputStream.use { input ->
-                        tmpFile.outputStream().use { out -> input.copyTo(out) }
-                    }
+                    val rawMp3 = fetchedBytes ?: break
+                    val trimmedMp3 = vn.tp.yue.userscripts.YueGoogleTtsUtils.trimMp3Silence(rawMp3)
+                    tmpFile.outputStream().use { out -> out.write(trimmedMp3) }
                     if (tmpFile.length() < 256L || activeUid != uid || Thread.currentThread().isInterrupted) {
                         allOk = false
                         break
@@ -500,7 +508,6 @@ class YueAiVoiceEngine(
                     allOk = false
                     break
                 } finally {
-                    runCatching { conn?.disconnect() }
                     if (cloudPlayer === mp) cloudPlayer = null
                     runCatching {
                         if (mp != null) {

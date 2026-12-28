@@ -119,6 +119,19 @@ class YueAiSpeechInput(
         }
     }
 
+    private fun resolveExternalRecognitionService(ctx: Context): android.content.ComponentName? {
+        return runCatching {
+            val services = ctx.packageManager.queryIntentServices(
+                Intent("android.speech.RecognitionService"), 0
+            )
+            val best = services.firstOrNull { ri ->
+                val pkg = ri.serviceInfo?.packageName ?: return@firstOrNull false
+                pkg != ctx.packageName && (pkg.contains("google") || pkg.contains("asr") || pkg.contains("speech"))
+            } ?: services.firstOrNull { it.serviceInfo?.packageName != ctx.packageName }
+            best?.serviceInfo?.let { android.content.ComponentName(it.packageName, it.name) }
+        }.getOrNull()
+    }
+
     private fun hasCloudSttKey(): Boolean =
         YueAiKeyStore.hasAnyKey(activity, AiProvider.GROQ) || YueAiKeyStore.hasAnyKey(activity, AiProvider.GEMINI)
 
@@ -132,7 +145,12 @@ class YueAiSpeechInput(
             recognizerReady = false
             lastPartialText = ""
             acquireAudioFocus()
-            val sr = SpeechRecognizer.createSpeechRecognizer(activity)
+            val extComp = resolveExternalRecognitionService(activity)
+            val sr = if (extComp != null) {
+                SpeechRecognizer.createSpeechRecognizer(activity, extComp)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(activity)
+            }
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
                     if (sid != sessionGen.get()) return

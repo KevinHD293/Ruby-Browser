@@ -459,7 +459,7 @@ object YueDialogs {
             ctx = ctx,
             palette = pal,
             title = title,
-            subtitle = subtitle,
+            subtitle = subtitle.orEmpty(),
             iconPath = iconPath,
             asBottomSheet = true,
             body = scroll
@@ -581,6 +581,7 @@ object YueDialogs {
     fun showDualInput(
         ctx: Context,
         title: String,
+        subtitle: String? = null,
         hint1: String,
         val1: String,
         hint2: String,
@@ -626,6 +627,7 @@ object YueDialogs {
             ctx = ctx,
             palette = pal,
             title = title,
+            subtitle = subtitle.orEmpty(),
             iconPath = iconPath,
             body = col,
             actions = acts

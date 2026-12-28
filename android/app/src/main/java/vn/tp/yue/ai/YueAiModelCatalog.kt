@@ -59,17 +59,32 @@ object YueAiModelCatalog {
         }
     }
 
-    private fun fetch(provider: AiProvider, key: String): List<String> {
-        val url = if (provider == AiProvider.GEMINI) "${provider.defaultBaseUrl}/v1beta/models?pageSize=1000"
+    private fun fetch(provider: AiProvider, key: String, queryKeyFallback: Boolean = false): List<String> {
+        val baseUrl = if (provider == AiProvider.GEMINI) "${provider.defaultBaseUrl}/v1beta/models?pageSize=1000"
         else "${provider.defaultBaseUrl}/models"
+        val url = if (provider == AiProvider.GEMINI && queryKeyFallback) {
+            "$baseUrl&key=${java.net.URLEncoder.encode(key, "UTF-8")}"
+        } else baseUrl
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6_000
             readTimeout = 12_000
-            if (provider == AiProvider.GEMINI) setRequestProperty("x-goog-api-key", key)
-            else setRequestProperty("Authorization", "Bearer $key")
+            if (provider == AiProvider.GEMINI) {
+                if (!queryKeyFallback) setRequestProperty("x-goog-api-key", key)
+            } else {
+                setRequestProperty("Authorization", "Bearer $key")
+            }
         }
         return try {
-            if (conn.responseCode != 200) return emptyList()
+            val code = conn.responseCode
+            if (code != 200) {
+                if (provider == AiProvider.GEMINI && !queryKeyFallback && code in listOf(400, 401, 403)) {
+                    val err = runCatching { conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty() }.getOrDefault("")
+                    if (err.contains("API_KEY_INVALID", true) || err.contains("API key not valid", true)) {
+                        return fetch(provider, key, queryKeyFallback = true)
+                    }
+                }
+                return emptyList()
+            }
             val body = conn.inputStream.use { it.readBytes() }
             if (body.size > MAX_BYTES) emptyList() else parse(provider, String(body, Charsets.UTF_8))
         } finally {

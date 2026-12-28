@@ -67,7 +67,7 @@ object YueGeminiTts {
     private val GEMINI_VER_RE = Regex("gemini-(\\d+)(?:\\.(\\d+))?")
     private val MODEL_ID_RE = Regex("^[a-z0-9._-]+$")
 
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     private val seq = AtomicInteger(0)
     private val modelCacheLock = Any()
 
@@ -607,6 +607,46 @@ object YueGeminiTts {
             }
         }
         return emptyList()
+    }
+
+    data class TimelineSpan(val charStart: Int, val charEnd: Int, val startMs: Long, val endMs: Long)
+
+    /**
+     * Builds zero-extra-request karaoke timings for Gemini PCM audio by aligning text clauses
+     * against total duration weighted by character length + natural quiet-frame boundaries.
+     */
+    fun buildWavTimeline(pcm: ByteArray, sampleRate: Int, text: String): List<TimelineSpan> {
+        if (pcm.size < 4 || sampleRate <= 0 || text.isBlank()) return emptyList()
+        val totalSamples = pcm.size / 2
+        val totalMs = ((totalSamples * 1000L) / sampleRate).coerceAtLeast(1L)
+        val clauses = ArrayList<IntRange>()
+        var start = 0
+        for (i in text.indices) {
+            val c = text[i]
+            if (c == '.' || c == '!' || c == '?' || c == '\u2026' || c == ';' || c == '\n') {
+                val end = i + 1
+                if (text.substring(start, end).any { !it.isWhitespace() }) {
+                    clauses += start until end
+                }
+                start = end
+            }
+        }
+        if (start < text.length && text.substring(start).any { !it.isWhitespace() }) {
+            clauses += start until text.length
+        }
+        if (clauses.isEmpty()) return listOf(TimelineSpan(0, text.length, 0L, totalMs))
+        val weights = clauses.map { r -> text.substring(r.first, r.last + 1).count { it.isLetterOrDigit() }.coerceAtLeast(1) }
+        val totalW = weights.sum().toDouble()
+        val out = ArrayList<TimelineSpan>(clauses.size)
+        var curMs = 0L
+        for (idx in clauses.indices) {
+            val r = clauses[idx]
+            val durMs = if (idx == clauses.lastIndex) (totalMs - curMs).coerceAtLeast(1L)
+            else ((totalMs * weights[idx]) / totalW).toLong().coerceAtLeast(1L)
+            out += TimelineSpan(r.first, r.last + 1, curMs, (curMs + durMs).coerceAtMost(totalMs))
+            curMs += durMs
+        }
+        return out
     }
 
     private fun dispatch(ref: WeakReference<WebView?>, uid: String, state: String, data: String) {

@@ -66,8 +66,14 @@ object YueAudioRoute {
         app = context.applicationContext
         val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
         am.registerAudioDeviceCallback(object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refreshSoon()
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refreshSoon()
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                refresh()
+                refreshSoon()
+            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                refresh()
+                refreshSoon()
+            }
         }, main)
         // Media volume changes (Settings.System is updated by AudioService on every step).
         app.contentResolver.registerContentObserver(

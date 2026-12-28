@@ -51,6 +51,11 @@ object YueSheets {
         val activeExtensionsCount: Int = 0,
         val installedExtensionsCount: Int = 0,
         val currentTabId: Int = -1,
+        val currentUrl: String = "",
+        val closedTabTitle: String? = null,
+        val onRequestSiteHint: (((YueSiteCardHints.Hint) -> Unit) -> Unit)? = null,
+        val onReopenClosedTab: () -> Unit = {},
+        val onOpenOfflinePages: () -> Unit = {},
         val onBack: () -> Unit,
         val onForward: () -> Unit,
         val onReload: () -> Unit,
@@ -204,10 +209,128 @@ object YueSheets {
             setPadding(p, 0, p, YueTheme.dp(act, 2f))
         }
         var dialog: Dialog? = null
+        var showCustomizeToolsRef: (() -> Unit)? = null
 
         val menuSkin = YueThemeEngine.activeSkin(act)
         val isGlassMenu = menuSkin?.honorLiquidGlass == true
         val isFrostMistMenu = isGlassMenu && menuSkin?.useBaseUiColors == true
+        // Compact SiteCardMenu header (host monogram, security badge, blocked count, offline library shortcut)
+        val curHost = if (actions.currentUrl.startsWith("http")) YueNative.nativeExtractHost(actions.currentUrl) else ""
+        if (curHost.isNotEmpty() || !actions.closedTabTitle.isNullOrBlank()) {
+            val headerCard = LinearLayout(act).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = when {
+                    isFrostMistMenu -> HonorLiquidGlassCompat.frostMistButtonDrawable(act, palette.surface, 16f, palette.isDark)
+                    isGlassMenu -> HonorLiquidGlassCompat.glassButtonDrawable(act, 16f, palette.isDark)
+                    else -> YueTheme.rounded(palette.pillBg, 16f, act)
+                }
+                setPadding(YueTheme.dp(act, 12f), YueTheme.dp(act, 8f), YueTheme.dp(act, 10f), YueTheme.dp(act, 8f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = YueTheme.dp(act, 8f) }
+            }
+            if (curHost.isNotEmpty()) {
+                val mono = curHost.removePrefix("www.").removePrefix("m.").firstOrNull()?.uppercaseChar()?.toString() ?: "Y"
+                headerCard.addView(YueTheme.text(act, mono, 13.5f, palette.accent, medium = true).apply {
+                    gravity = Gravity.CENTER
+                    background = YueTheme.rounded(palette.accentSoft, 10f, act)
+                }, LinearLayout.LayoutParams(YueTheme.dp(act, 30f), YueTheme.dp(act, 30f)))
+                val isHttps = actions.currentUrl.startsWith("https://", ignoreCase = true)
+                val infoCol = LinearLayout(act).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(YueTheme.dp(act, 10f), 0, YueTheme.dp(act, 6f), 0)
+                    addView(YueTheme.text(act, curHost, 13f, palette.textPrimary, medium = true).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val status = (if (isHttps) "HTTPS" else "HTTP") +
+                        if (actions.blockedCount > 0) " \u2022 ${act.getString(R.string.shields_summary_blocked, actions.blockedCount.toLong())}" else ""
+                    addView(YueTheme.text(act, status, 11f, if (isHttps) palette.textSecondary else palette.danger).apply {
+                        maxLines = 1
+                    })
+                }
+                headerCard.addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                headerCard.addView(YueTheme.text(act, act.getString(R.string.menu_customize_tools), 11.5f, palette.textSecondary, medium = true).apply {
+                    background = YueTheme.ripple(act, palette.pillBg, 10f, palette.isDark)
+                    setPadding(YueTheme.dp(act, 8f), YueTheme.dp(act, 5f), YueTheme.dp(act, 8f), YueTheme.dp(act, 5f))
+                    setOnClickListener {
+                        dialog?.dismiss()
+                        showCustomizeToolsRef?.invoke()
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = YueTheme.dp(act, 4f)
+                })
+                headerCard.addView(YueTheme.text(act, act.getString(R.string.menu_offline_short), 11.5f, palette.accent, medium = true).apply {
+                    background = YueTheme.ripple(act, palette.accentSoft, 10f, palette.isDark)
+                    setPadding(YueTheme.dp(act, 9f), YueTheme.dp(act, 5f), YueTheme.dp(act, 9f), YueTheme.dp(act, 5f))
+                    setOnClickListener {
+                        dialog?.dismiss()
+                        actions.onOpenOfflinePages()
+                    }
+                })
+            } else if (!actions.closedTabTitle.isNullOrBlank()) {
+                headerCard.addView(YueTheme.text(act, act.getString(R.string.menu_hint_reopen, actions.closedTabTitle), 12.5f, palette.textPrimary).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                headerCard.addView(YueTheme.text(act, act.getString(R.string.menu_reopen_action), 12f, palette.accent, medium = true).apply {
+                    setPadding(YueTheme.dp(act, 10f), YueTheme.dp(act, 4f), YueTheme.dp(act, 6f), YueTheme.dp(act, 4f))
+                    setOnClickListener {
+                        dialog?.dismiss()
+                        actions.onReopenClosedTab()
+                    }
+                })
+            }
+            grid.addView(headerCard)
+        }
+        val hintPill = YueTheme.text(act, "", 12f, palette.accent, medium = true).apply {
+            visibility = View.GONE
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            background = YueTheme.ripple(act, palette.accentSoft, 14f, palette.isDark)
+            setPadding(YueTheme.dp(act, 12f), YueTheme.dp(act, 8f), YueTheme.dp(act, 12f), YueTheme.dp(act, 8f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = YueTheme.dp(act, 8f) }
+        }
+        grid.addView(hintPill)
+        if (ExternalAppLauncher.isYoutubeUrl(actions.currentUrl) && ExternalAppLauncher.isNhacQuanInstalled(act)) {
+            grid.addView(YueTheme.text(act, act.getString(R.string.open_in_nhac_quan), 12.5f, palette.accent, medium = true).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = YueTheme.ripple(act, palette.accentSoft, 14f, palette.isDark)
+                setPadding(YueTheme.dp(act, 12f), YueTheme.dp(act, 9f), YueTheme.dp(act, 12f), YueTheme.dp(act, 9f))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = YueTheme.dp(act, 8f) }
+                setOnClickListener {
+                    dialog?.dismiss()
+                    if (!ExternalAppLauncher.openInNhacQuan(act, actions.currentUrl)) {
+                        YueToast.show(act, act.getString(R.string.open_in_nhac_quan_fail), YueToast.Kind.ERROR)
+                    }
+                }
+            })
+        }
+        actions.onRequestSiteHint?.invoke { hint ->
+            if (act.isFinishing || act.isDestroyed || dialog?.isShowing != true) return@invoke
+            val (label, action) = when (hint.kind) {
+                YueSiteCardHints.HINT_MEDIA -> act.getString(R.string.menu_hint_media) to actions.onMediaSniffer
+                YueSiteCardHints.HINT_TRANSLATE -> act.getString(R.string.menu_hint_translate, hint.lang.uppercase()) to actions.onTranslate
+                YueSiteCardHints.HINT_READER -> act.getString(R.string.menu_hint_reader, hint.minutes) to actions.onReaderMode
+                YueSiteCardHints.HINT_REOPEN -> act.getString(R.string.menu_hint_reopen, hint.closedTitle) to actions.onReopenClosedTab
+                else -> return@invoke
+            }
+            if (hint.kind == YueSiteCardHints.HINT_REOPEN && curHost.isEmpty()) return@invoke
+            hintPill.text = label
+            hintPill.visibility = View.VISIBLE
+            hintPill.setOnClickListener {
+                dialog?.dismiss()
+                action()
+            }
+        }
         val enabledScripts = YuePrefsClient.loadUserscripts(act).filter { it.enabled }
         if (enabledScripts.isNotEmpty()) {
             val extBox = LinearLayout(act).apply {
@@ -243,9 +366,29 @@ object YueSheets {
                 setFadingEdgeLength(YueTheme.dp(act, 20f))
                 isFillViewport = true
                 overScrollMode = View.OVER_SCROLL_NEVER
+                val extSlop = android.view.ViewConfiguration.get(act).scaledTouchSlop
+                var extDownX = 0f
+                var extDownY = 0f
+                var extLockH = false
                 setOnTouchListener { v, ev ->
-                    if (ev.actionMasked == MotionEvent.ACTION_DOWN || ev.actionMasked == MotionEvent.ACTION_MOVE) {
-                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            extDownX = ev.rawX
+                            extDownY = ev.rawY
+                            extLockH = false
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = kotlin.math.abs(ev.rawX - extDownX)
+                            val dy = kotlin.math.abs(ev.rawY - extDownY)
+                            if (!extLockH && dx > extSlop && dx > dy * 1.25f) {
+                                extLockH = true
+                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            extLockH = false
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                        }
                     }
                     false
                 }
@@ -406,6 +549,7 @@ object YueSheets {
         grid.addView(quickStrip)
 
         data class Tile(
+            val id: String,
             val icon: String,
             val label: String,
             val active: Boolean = false,
@@ -415,37 +559,147 @@ object YueSheets {
             val click: () -> Unit
         )
 
-        // Ordered intentionally: first 8 = Core Daily Tools (Page 1 / Collapsed), last 8 = Pro Power Tools (Page 2 / Expanded)
-        val coreTiles = listOf(
-            Tile(YueIcons.BOOKMARK, act.getString(R.string.bookmarks), actions.isBookmarked, click = actions.onBookmarks),
-            Tile(YueIcons.HISTORY, act.getString(R.string.history), click = actions.onHistory),
-            Tile(YueIcons.DOWNLOAD, act.getString(R.string.downloads), onLongClick = actions.onStorageSettings, click = actions.onDownloads),
-            Tile(YueIcons.VIDEO, act.getString(R.string.menu_media_short), actions.mediaCount > 0, badgeCount = actions.mediaCount, click = actions.onMediaSniffer),
-            Tile(YueIcons.QR, act.getString(R.string.qr_scanner), click = actions.onQrScanner),
-            Tile(YueIcons.INCOGNITO, act.getString(R.string.incognito_tab), click = actions.onIncognito),
-            Tile(YueIcons.SHIELD, act.getString(R.string.menu_shields_short), actions.shieldsEnabled, badgeCount = actions.blockedCount, click = actions.onShields),
-            Tile(YueIcons.SETTINGS, act.getString(R.string.settings), onLongClick = actions.onLayoutPreset, click = actions.onSettings)
-        )
-        val proTiles = listOf(
-            Tile(YueIcons.BOOK_OPEN, act.getString(R.string.menu_reader_short), onLongClick = actions.onReadLater, click = actions.onReaderMode),
-            Tile(YueIcons.EXPORT, act.getString(R.string.menu_export_short), onLongClick = actions.onShare, click = actions.onExportSheet),
-            Tile(YueIcons.TEXT_SIZE, act.getString(R.string.menu_zoom_short), click = actions.onTextZoom),
-            Tile(YueIcons.DNS, act.getString(R.string.menu_dns_short), click = actions.onSecureDns),
-            Tile(YueIcons.HEADPHONES, act.getString(R.string.menu_bg_play_short), actions.bgPlayEnabled, onLongClick = actions.onBgPlaySettings, click = actions.onBgPlayToggle),
-            Tile(YueIcons.DESKTOP, act.getString(R.string.menu_desktop_short), actions.desktopMode, click = actions.onDesktopToggle),
-            Tile(YueIcons.TRANSLATE, act.getString(R.string.translate_page), actions.translateActive, click = actions.onTranslate),
-            Tile(YueIcons.FIND, act.getString(R.string.menu_find_short), click = actions.onFindInPage),
-            Tile(YueIcons.CODE, act.getString(R.string.menu_source_short), onLongClick = actions.onWebConsole, click = actions.onViewSource),
-            Tile(YueIcons.EXTERNAL, act.getString(R.string.menu_ua_short), click = actions.onUserAgent),
-            Tile(YueIcons.WARN, act.getString(R.string.menu_blocker_short), click = actions.onElementBlocker),
-            Tile(YueIcons.CODE_SCRIPT, act.getString(R.string.menu_extensions_short), actions.activeExtensionsCount > 0, badgeCount = actions.activeExtensionsCount, click = actions.onExtensions),
+        // Ordered intentionally: first 8 = Core Daily Tools (Page 1 / Collapsed), rest = Pro Power Tools (Page 2 / Expanded)
+        val rawAllTiles = listOf(
+            Tile("bookmarks", YueIcons.BOOKMARK, act.getString(R.string.bookmarks), actions.isBookmarked, click = actions.onBookmarks),
+            Tile("history", YueIcons.HISTORY, act.getString(R.string.history), click = actions.onHistory),
+            Tile("downloads", YueIcons.DOWNLOAD, act.getString(R.string.downloads), onLongClick = actions.onStorageSettings, click = actions.onDownloads),
+            Tile("media", YueIcons.VIDEO, act.getString(R.string.menu_media_short), actions.mediaCount > 0, badgeCount = actions.mediaCount, click = actions.onMediaSniffer),
+            Tile("qr", YueIcons.QR, act.getString(R.string.qr_scanner), click = actions.onQrScanner),
+            Tile("incognito", YueIcons.INCOGNITO, act.getString(R.string.incognito_tab), click = actions.onIncognito),
+            Tile("shields", YueIcons.SHIELD, act.getString(R.string.menu_shields_short), actions.shieldsEnabled, badgeCount = actions.blockedCount, click = actions.onShields),
+            Tile("settings", YueIcons.SETTINGS, act.getString(R.string.settings), onLongClick = actions.onLayoutPreset, click = actions.onSettings),
+            Tile("reader", YueIcons.BOOK_OPEN, act.getString(R.string.menu_reader_short), onLongClick = actions.onReadLater, click = actions.onReaderMode),
+            Tile("export", YueIcons.EXPORT, act.getString(R.string.menu_export_short), onLongClick = actions.onShare, click = actions.onExportSheet),
+            Tile("zoom", YueIcons.TEXT_SIZE, act.getString(R.string.menu_zoom_short), click = actions.onTextZoom),
+            Tile("dns", YueIcons.DNS, act.getString(R.string.menu_dns_short), click = actions.onSecureDns),
+            Tile("bgplay", YueIcons.HEADPHONES, act.getString(R.string.menu_bg_play_short), actions.bgPlayEnabled, onLongClick = actions.onBgPlaySettings, click = actions.onBgPlayToggle),
+            Tile("desktop", YueIcons.DESKTOP, act.getString(R.string.menu_desktop_short), actions.desktopMode, click = actions.onDesktopToggle),
+            Tile("translate", YueIcons.TRANSLATE, act.getString(R.string.translate_page), actions.translateActive, click = actions.onTranslate),
+            Tile("find", YueIcons.FIND, act.getString(R.string.menu_find_short), click = actions.onFindInPage),
+            Tile("source", YueIcons.CODE, act.getString(R.string.menu_source_short), onLongClick = actions.onWebConsole, click = actions.onViewSource),
+            Tile("ua", YueIcons.EXTERNAL, act.getString(R.string.menu_ua_short), click = actions.onUserAgent),
+            Tile("blocker", YueIcons.WARN, act.getString(R.string.menu_blocker_short), click = actions.onElementBlocker),
+            Tile("extensions", YueIcons.CODE_SCRIPT, act.getString(R.string.menu_extensions_short), actions.activeExtensionsCount > 0, badgeCount = actions.activeExtensionsCount, click = actions.onExtensions),
             Tile(
+                "ai",
                 YueIcons.YUE_STAR,
                 act.getString(R.string.ai_ayue_title),
                 customDrawable = YueIcons.ayueEmblem(act, palette.accent, if (palette.isDark) Color.WHITE else palette.accent, 21f),
                 click = actions.onAiAssistant
             )
         )
+
+        val savedOrder = YuePrefsClient.getString(act, YuePrefsClient.KEY_MENU_TOOL_ORDER, "")
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val hiddenSet = YuePrefsClient.getString(act, YuePrefsClient.KEY_MENU_HIDDEN_TOOLS, "")
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "settings" }.toSet()
+        val orderedAllTiles = if (savedOrder.isEmpty()) rawAllTiles else {
+            val byId = rawAllTiles.associateBy { it.id }
+            val head = savedOrder.mapNotNull { byId[it] }
+            val tail = rawAllTiles.filter { it.id !in savedOrder }
+            head + tail
+        }
+        val visibleTiles = orderedAllTiles.filter { it.id !in hiddenSet }
+        val coreTiles = visibleTiles.take(8)
+        val proTiles = visibleTiles.drop(8)
+
+        showCustomizeToolsRef = {
+            val orderList = orderedAllTiles.map { it.id }.toMutableList()
+            val hid = hiddenSet.toMutableSet()
+            val byId = rawAllTiles.associateBy { it.id }
+            val bodyCol = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+            lateinit var renderEditor: () -> Unit
+            renderEditor = {
+                bodyCol.removeAllViews()
+                orderList.forEachIndexed { idx, id ->
+                    val t = byId[id] ?: return@forEachIndexed
+                    val row = LinearLayout(act).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(YueTheme.dp(act, 4f), YueTheme.dp(act, 4f), YueTheme.dp(act, 4f), YueTheme.dp(act, 4f))
+                    }
+                    row.addView(YueIcons.iconView(act, t.icon, palette.textPrimary, 17f, 24f))
+                    row.addView(YueTheme.text(act, t.label, 13.5f, palette.textPrimary).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(YueTheme.dp(act, 10f), 0, YueTheme.dp(act, 6f), 0)
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    val upBtn = ImageView(act).apply {
+                        scaleType = ImageView.ScaleType.CENTER
+                        setImageDrawable(YueIcons.stroke(act, YueIcons.CHEVRON_UP, palette.textSecondary, 16f))
+                        background = YueTheme.ripple(act, Color.TRANSPARENT, 12f, palette.isDark)
+                        contentDescription = act.getString(R.string.menu_move_up)
+                        alpha = if (idx > 0) 1f else 0.3f
+                        isEnabled = idx > 0
+                        setOnClickListener {
+                            val tmp = orderList[idx - 1]
+                            orderList[idx - 1] = orderList[idx]
+                            orderList[idx] = tmp
+                            renderEditor()
+                        }
+                    }
+                    val dnBtn = ImageView(act).apply {
+                        scaleType = ImageView.ScaleType.CENTER
+                        setImageDrawable(YueIcons.stroke(act, YueIcons.CHEVRON_DOWN, palette.textSecondary, 16f))
+                        background = YueTheme.ripple(act, Color.TRANSPARENT, 12f, palette.isDark)
+                        contentDescription = act.getString(R.string.menu_move_down)
+                        alpha = if (idx < orderList.lastIndex) 1f else 0.3f
+                        isEnabled = idx < orderList.lastIndex
+                        setOnClickListener {
+                            val tmp = orderList[idx + 1]
+                            orderList[idx + 1] = orderList[idx]
+                            orderList[idx] = tmp
+                            renderEditor()
+                        }
+                    }
+                    val sw = Switch(act).apply {
+                        isChecked = id !in hid
+                        isEnabled = id != "settings"
+                        YueTheme.tintSwitch(this, palette)
+                        contentDescription = act.getString(if (isChecked) R.string.menu_tool_shown else R.string.menu_tool_hidden)
+                        setOnCheckedChangeListener { _, checked ->
+                            if (id == "settings") return@setOnCheckedChangeListener
+                            if (checked) hid.remove(id) else hid.add(id)
+                        }
+                    }
+                    row.addView(upBtn, LinearLayout.LayoutParams(YueTheme.dp(act, 32f), YueTheme.dp(act, 32f)))
+                    row.addView(dnBtn, LinearLayout.LayoutParams(YueTheme.dp(act, 32f), YueTheme.dp(act, 32f)))
+                    row.addView(sw)
+                    bodyCol.addView(row)
+                }
+            }
+            renderEditor()
+            val scroll = YueTheme.createScrollView(act, bodyCol)
+            val dlg = YueDialogs.showStyledDialog(
+                ctx = act,
+                palette = palette,
+                title = act.getString(R.string.menu_customize_tools),
+                iconPath = YueIcons.SLIDERS,
+                asBottomSheet = true,
+                body = scroll,
+                actions = listOf(
+                    YueDialogs.DialogAction(act.getString(R.string.menu_tools_reset), YueDialogs.ActionRole.SECONDARY) {
+                        YuePrefsClient.putString(act, YuePrefsClient.KEY_MENU_TOOL_ORDER, "")
+                        YuePrefsClient.putString(act, YuePrefsClient.KEY_MENU_HIDDEN_TOOLS, "")
+                        showBottomMenu(act, palette, actions)
+                    },
+                    YueDialogs.DialogAction(act.getString(R.string.save), YueDialogs.ActionRole.PRIMARY) {
+                        YuePrefsClient.putString(act, YuePrefsClient.KEY_MENU_TOOL_ORDER, orderList.joinToString(","))
+                        YuePrefsClient.putString(act, YuePrefsClient.KEY_MENU_HIDDEN_TOOLS, hid.joinToString(","))
+                        showBottomMenu(act, palette, actions)
+                    }
+                )
+            )
+            scroll.post {
+                val maxH = (act.resources.displayMetrics.heightPixels * 0.50f).toInt()
+                val lp = scroll.layoutParams as? LinearLayout.LayoutParams
+                if (lp != null && scroll.height > maxH) {
+                    scroll.layoutParams = lp.apply { height = maxH }
+                }
+            }
+            dlg?.setOnCancelListener {}
+        }
 
         fun buildTileGrid(list: List<Tile>, columns: Int = 4): LinearLayout {
             val container = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
@@ -616,25 +870,74 @@ object YueSheets {
                 }
 
                 var touchStartX = 0f
+                var touchStartY = 0f
+                var pagerVt: android.view.VelocityTracker? = null
+                val pagerSlop = android.view.ViewConfiguration.get(act).scaledTouchSlop
+                val pagerFlingPx = YueTheme.dpF(act, 650f)
                 val pager = object : HorizontalScrollView(act) {
+                    private var lockH = false
                     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                            touchStartX = ev.x
+                        when (ev.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                touchStartX = ev.rawX
+                                touchStartY = ev.rawY
+                                lockH = false
+                                pagerVt?.recycle()
+                                pagerVt = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                pagerVt?.addMovement(ev)
+                                val dx = kotlin.math.abs(ev.rawX - touchStartX)
+                                val dy = kotlin.math.abs(ev.rawY - touchStartY)
+                                if (!lockH && dx > pagerSlop && dx > dy * 1.25f) {
+                                    lockH = true
+                                    parent?.requestDisallowInterceptTouchEvent(true)
+                                }
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                lockH = false
+                                parent?.requestDisallowInterceptTouchEvent(false)
+                            }
                         }
                         return super.onInterceptTouchEvent(ev)
                     }
 
+                    override fun fling(velocityX: Int) {
+                        // Snap handled cleanly on release via VelocityTracker.
+                    }
+
                     override fun onTouchEvent(ev: MotionEvent): Boolean {
                         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                            touchStartX = ev.x
+                            touchStartX = ev.rawX
+                            touchStartY = ev.rawY
+                            lockH = false
+                            pagerVt?.recycle()
+                            pagerVt = android.view.VelocityTracker.obtain().also { it.addMovement(ev) }
+                        } else {
+                            pagerVt?.addMovement(ev)
+                        }
+                        if (ev.actionMasked == MotionEvent.ACTION_MOVE && !lockH) {
+                            val dx = kotlin.math.abs(ev.rawX - touchStartX)
+                            val dy = kotlin.math.abs(ev.rawY - touchStartY)
+                            if (dx > pagerSlop && dx > dy * 1.25f) {
+                                lockH = true
+                                parent?.requestDisallowInterceptTouchEvent(true)
+                            }
                         }
                         val handled = super.onTouchEvent(ev)
                         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
-                            val dx = ev.x - touchStartX
-                            val threshold = pageWidth * 0.14f
-                            val target = when {
-                                dx < -threshold -> 1
-                                dx > threshold -> 0
+                            val vx = pagerVt?.let { it.computeCurrentVelocity(1000); it.xVelocity } ?: 0f
+                            pagerVt?.recycle()
+                            pagerVt = null
+                            lockH = false
+                            parent?.requestDisallowInterceptTouchEvent(false)
+                            val dx = ev.rawX - touchStartX
+                            val threshold = pageWidth * 0.18f
+                            val target = if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+                                if (scrollX > pageWidth / 2) 1 else 0
+                            } else when {
+                                vx < -pagerFlingPx || dx < -threshold -> 1
+                                vx > pagerFlingPx || dx > threshold -> 0
                                 scrollX > pageWidth / 2 -> 1
                                 else -> 0
                             }
@@ -715,6 +1018,7 @@ object YueSheets {
         val menuCommands = vn.tp.yue.userscripts.YueUserscriptEngine.getTabMenuCommands(tabId)
 
         var dialog: Dialog? = null
+        var showCustomizeToolsRef: (() -> Unit)? = null
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             val hPad = YueTheme.dp(act, 16f)
@@ -887,6 +1191,7 @@ object YueSheets {
     ) {
         if (act.isFinishing || act.isDestroyed) return
         var dialog: Dialog? = null
+        var showCustomizeToolsRef: (() -> Unit)? = null
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             val hPad = YueTheme.dp(act, 16f)
@@ -1187,6 +1492,7 @@ object YueSheets {
         col.addView(statusRow)
 
         var dialog: Dialog? = null
+        var showCustomizeToolsRef: (() -> Unit)? = null
         if (!isInternal) {
             val quickLinkBar = LinearLayout(act).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1267,26 +1573,12 @@ object YueSheets {
                 onOpenSiteControls()
             })
 
-            // Open current URL directly in matching installed native app (YouTube, Shopee, TikTok, etc.)
-            val lowerHost = host.lowercase()
-            val isYtLink = lowerHost == "youtu.be" ||
-                lowerHost == "youtube.com" ||
-                lowerHost.endsWith(".youtube.com")
-            val hasNhacQuan = isYtLink && runCatching {
-                act.packageManager.getPackageInfo("vn.io.nhacquan", 0)
-                true
-            }.getOrDefault(false)
-            if (hasNhacQuan) {
-                col.addView(makeActionRow(act, palette, YueIcons.VIDEO, "Mở bằng Nhạc Quán") {
+            // Open current URL directly in Nhac Quan when viewing YouTube
+            if (ExternalAppLauncher.isYoutubeUrl(url) && ExternalAppLauncher.isNhacQuanInstalled(act)) {
+                col.addView(makeActionRow(act, palette, YueIcons.VIDEO, act.getString(R.string.open_in_nhac_quan)) {
                     dialog?.dismiss()
-                    runCatching {
-                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                            .setPackage("vn.io.nhacquan")
-                            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        act.startActivity(intent)
-                    }.onFailure {
-                        YueToast.show(act, "Không mở được bằng Nhạc Quán", YueToast.Kind.ERROR)
+                    if (!ExternalAppLauncher.openInNhacQuan(act, url)) {
+                        YueToast.show(act, act.getString(R.string.open_in_nhac_quan_fail), YueToast.Kind.ERROR)
                     }
                 })
             }
@@ -1333,6 +1625,7 @@ object YueSheets {
             setPadding(YueTheme.dp(act, 16f), YueTheme.dp(act, 2f), YueTheme.dp(act, 16f), YueTheme.dp(act, 6f))
         }
         var dialog: Dialog? = null
+        var showCustomizeToolsRef: (() -> Unit)? = null
 
         val currentKey = if (hostForOverride.isNullOrEmpty()) {
             if (incognito && !UserAgentManager.incognitoPreset.isNullOrEmpty()) {
@@ -1491,6 +1784,7 @@ object YueSheets {
             setPadding(YueTheme.dp(act, 16f), YueTheme.dp(act, 2f), YueTheme.dp(act, 16f), YueTheme.dp(act, 6f))
         }
         var dialog: Dialog? = null
+        var showCustomizeToolsRef: (() -> Unit)? = null
         col.addView(YueTheme.text(act, act.getString(R.string.ntp_customize), 16.5f, palette.textPrimary, medium = true))
         col.addView(YueTheme.text(act, act.getString(R.string.ntp_customize_desc), 12f, palette.textSecondary).apply {
             setPadding(0, YueTheme.dp(act, 2f), 0, YueTheme.dp(act, 12f))
@@ -1654,7 +1948,8 @@ object YueSheets {
         onShotVisible: () -> Unit,
         onShotFull: () -> Unit,
         onAddToHomeScreen: () -> Unit,
-        onWebConsole: () -> Unit
+        onWebConsole: () -> Unit,
+        onOpenNhacQuan: (() -> Unit)? = null
     ) {
         if (act.isFinishing || act.isDestroyed) return
         val col = LinearLayout(act).apply {
@@ -1662,6 +1957,7 @@ object YueSheets {
             setPadding(YueTheme.dp(act, 16f), YueTheme.dp(act, 2f), YueTheme.dp(act, 16f), YueTheme.dp(act, 8f))
         }
         var dialog: Dialog? = null
+        var showCustomizeToolsRef: (() -> Unit)? = null
         col.addView(YueTheme.text(act, act.getString(R.string.export_sheet_title), 16.5f, palette.textPrimary, medium = true))
         col.addView(YueTheme.text(act, act.getString(R.string.export_sheet_sub), 12f, palette.textSecondary).apply {
             setPadding(0, YueTheme.dp(act, 2f), 0, YueTheme.dp(act, 10f))
@@ -1670,6 +1966,12 @@ object YueSheets {
             col.addView(makeActionRow(act, palette, icon, act.getString(labelRes)) {
                 dialog?.dismiss()
                 action()
+            })
+        }
+        if (onOpenNhacQuan != null) {
+            col.addView(makeActionRow(act, palette, YueIcons.VIDEO, act.getString(R.string.open_in_nhac_quan)) {
+                dialog?.dismiss()
+                onOpenNhacQuan()
             })
         }
         row(YueIcons.SHARE, R.string.share_link, onShare)

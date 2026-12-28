@@ -217,7 +217,7 @@ object ShieldsManager {
     ): WebResourceResponse? {
         if (request.isForMainFrame) return null
         try {
-            readyLatch.await(450L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            readyLatch.await(1500L, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         }
         if (!shieldsEnabledCache) return null

@@ -32,8 +32,16 @@ class BackgroundMediaController(
         fun onFullscreenVideoSize(tab: TabManager.BrowserTab, videoW: Int, videoH: Int) {}
         /** Captured frame data URL during seek scrub in fullscreen. */
         fun onFullscreenVideoPreview(tab: TabManager.BrowserTab, dataUrl: String) {}
+        /** YouTube storyboard spec + Most Replayed heatmap intensities. */
+        fun onYouTubeVideoMeta(tab: TabManager.BrowserTab, storyboardSpec: String, heatmap: FloatArray) {}
+        /** Rich player metadata: qualities, chapters, caption tracks, prev/next availability. */
+        fun onPlayerMeta(tab: TabManager.BrowserTab, meta: YuePlayerMeta) {}
+        /** Captured snapshot frame from `<video>` canvas (`""` if tainted/protected). */
+        fun onVideoFrameCaptured(tab: TabManager.BrowserTab, dataUrl: String) {}
         /** User tapped on an inline video player: reveal the inline pill toolbar temporarily. */
         fun onInlinePlayerTap(tab: TabManager.BrowserTab) {}
+        /** Current active tab ID so background media tabs cannot hijack MediaSession from the active tab. */
+        fun activeTabId(): Int = -1
         /** A tap landed on a player ([on]) or elsewhere; [href] is the visible link under it, if any, [here] when it opens in this tab. */
         fun onPlayerGuardTap(tab: TabManager.BrowserTab, on: Boolean, href: String, here: Boolean, pageHasPlayer: Boolean) {}
         /** The page tried to leave ([isForm]) or open a window right after a tap on the player. */
@@ -56,7 +64,12 @@ class BackgroundMediaController(
         val durationMs: Long,
         val positionMs: Long,
         val videoW: Int,
-        val videoH: Int
+        val videoH: Int,
+        val rate: Float = 1f,
+        val bufferedEndMs: Long = 0L,
+        val buffering: Boolean = false,
+        val muted: Boolean = false,
+        val loop: Boolean = false
     )
 
     private val topMetaMap = ConcurrentHashMap<Int, TopPageMediaMeta>()
@@ -149,6 +162,30 @@ class BackgroundMediaController(
             return
         }
         when (obj.optString("type")) {
+            "INLINE_HLS_TEXT" -> {
+                val text = obj.optString("text", "")
+                val pageUrl = obj.optString("pageUrl", tab.url)
+                if (text.startsWith("#EXTM3U") && text.length < 4_000_000) {
+                    val dir = java.io.File(context.noBackupFilesDir ?: context.filesDir, "downloads").apply { mkdirs() }
+                    val f = java.io.File(dir, "inline_${(pageUrl + text.length).hashCode().toUInt()}.m3u8")
+                    runCatching { f.writeText(text, Charsets.UTF_8) }
+                    val name = vn.tp.yue.downloads.DownloadCoordinator.sanitizeFileName(tab.title.ifBlank { "stream" }.take(80)) + ".mp4"
+                    val added = snifferRegistry.recordExtracted(
+                        tab.id,
+                        MediaSnifferRegistry.MediaItem(
+                            url = "file://${f.absolutePath}",
+                            category = 1,
+                            badge = "HLS",
+                            priority = 90,
+                            filename = name,
+                            pageUrl = pageUrl,
+                            isHls = true,
+                            contentType = "application/vnd.apple.mpegurl"
+                        )
+                    )
+                    if (added) callbacks.onSniffedMediaAdded(tab)
+                }
+            }
             "TOP_MEDIA_META" -> {
                 if (!isMainFrame) return
                 val t = obj.optString("title", "").trim()
@@ -252,21 +289,39 @@ class BackgroundMediaController(
                     }
                 }
                 val prevLatest = latestMedia
-                val isCurrentPlayingOwner = prevLatest == null || !prevLatest.playing || prevLatest.tabId == tab.id || playing
+                val activeId = callbacks.activeTabId()
+                val prevIsActivePlaying = prevLatest != null && prevLatest.playing &&
+                    prevLatest.tabId != tab.id && prevLatest.tabId == activeId
+                val isCurrentPlayingOwner = !prevIsActivePlaying &&
+                    (prevLatest == null || !prevLatest.playing || prevLatest.tabId == tab.id || tab.id == activeId || playing)
+                val safePos = if (pos == 0L && prevLatest?.tabId == tab.id && prevLatest.positionMs > 5_000L && !obj.optBoolean("seeked", false)) {
+                    prevLatest.positionMs
+                } else pos
+                val playbackRate = obj.optDouble("rate", 1.0).toFloat().coerceIn(0.25f, 4.0f)
+                val bufferedEndMs = obj.optLong("bufferedEndMs", 0L).coerceAtLeast(0L)
+                val buffering = obj.optBoolean("buffering", false)
+                val muted = obj.optBoolean("muted", false)
+                val loop = obj.optBoolean("loop", false)
                 if (isCurrentPlayingOwner) {
-                    latestMedia = ActiveMediaMeta(tab.id, title, artist, pageHost, artworkUrl, playing, dur, pos, vw, vh)
+                    latestMedia = ActiveMediaMeta(
+                        tab.id, title, artist, pageHost, artworkUrl, playing, dur, safePos, vw, vh,
+                        rate = playbackRate, bufferedEndMs = bufferedEndMs, buffering = buffering, muted = muted, loop = loop
+                    )
                 }
                 callbacks.onMediaStateUpdated(tab, playing, realVideo, vw, vh)
 
                 val bgOn = YuePrefsClient.getBool(context, YuePrefsClient.KEY_BG_PLAY, true)
                 val forceSeek = obj.optBoolean("seeked", false)
+                if (!isIncognito && realVideo && dur >= 180_000L && safePos >= 30_000L && tab.url.startsWith("http")) {
+                    vn.tp.yue.data.YueContinueWatching.record(context, tab.url, title, safePos / 1000.0, dur / 1000.0)
+                }
                 if (vn.tp.yue.userscripts.YueReadingSession.isActiveFor(tab.id)) {
                     // Read-aloud audio (e.g. Azure voice) plays through a page <audio>; the reading
                     // session already owns the media notification, so do not overwrite it.
-                } else if (bgOn && playing) {
-                    MediaPlaybackService.updateOrStart(context, title, artist, pageHost, artworkUrl, true, dur, pos, isIncognito = isIncognito, forcePositionPush = forceSeek)
+                } else if (bgOn && playing && isCurrentPlayingOwner) {
+                    MediaPlaybackService.updateOrStart(context, title, artist, pageHost, artworkUrl, true, dur, safePos, isIncognito = isIncognito, forcePositionPush = forceSeek, playbackRate = playbackRate)
                 } else if (!playing && latestMedia?.tabId == tab.id && MediaPlaybackService.isSessionActiveInProcess()) {
-                    MediaPlaybackService.updateOrStart(context, title, artist, pageHost, artworkUrl, false, dur, pos, isIncognito = isIncognito, forcePositionPush = forceSeek)
+                    MediaPlaybackService.updateOrStart(context, title, artist, pageHost, artworkUrl, false, dur, safePos, isIncognito = isIncognito, forcePositionPush = forceSeek, playbackRate = playbackRate)
                 }
             }
             "FS_VIDEO" -> {
@@ -277,6 +332,82 @@ class BackgroundMediaController(
             "FS_PREVIEW" -> {
                 val img = obj.optString("img", "")
                 if (img.startsWith("data:image/")) callbacks.onFullscreenVideoPreview(tab, img)
+            }
+            "YT_META" -> {
+                val sb = obj.optString("sb", "")
+                val arr = obj.optJSONArray("hm")
+                val hm = if (arr != null && arr.length() >= 10) {
+                    FloatArray(arr.length()) { i -> arr.optDouble(i, 0.0).toFloat().coerceIn(0f, 1f) }
+                } else FloatArray(0)
+                callbacks.onYouTubeVideoMeta(tab, sb, hm)
+            }
+            "PLAYER_META" -> {
+                val qArr = obj.optJSONArray("qualities")
+                val qualities = ArrayList<YueQualityOption>()
+                if (qArr != null) {
+                    for (i in 0 until qArr.length().coerceAtMost(16)) {
+                        val o = qArr.optJSONObject(i) ?: continue
+                        val id = o.optString("id", "")
+                        if (id.isNotEmpty()) qualities += YueQualityOption(id, o.optString("label", id), o.optBoolean("active", false))
+                    }
+                }
+                val cArr = obj.optJSONArray("chapters")
+                val chapters = ArrayList<YueVideoChapter>()
+                if (cArr != null) {
+                    for (i in 0 until cArr.length().coerceAtMost(32)) {
+                        val o = cArr.optJSONObject(i) ?: continue
+                        val ct = o.optString("title", "").take(120)
+                        val sec = o.optLong("startSec", -1L)
+                        if (ct.isNotEmpty() && sec >= 0L) chapters += YueVideoChapter(ct, sec)
+                    }
+                }
+                val tArr = obj.optJSONArray("captions")
+                val captions = ArrayList<YueCaptionTrack>()
+                if (tArr != null) {
+                    for (i in 0 until tArr.length().coerceAtMost(24)) {
+                        val o = tArr.optJSONObject(i) ?: continue
+                        captions += YueCaptionTrack(
+                            index = o.optInt("index", i),
+                            label = o.optString("label", "").take(60),
+                            lang = o.optString("lang", "").take(16),
+                            isActive = o.optBoolean("active", false)
+                        )
+                    }
+                }
+                val aArr = obj.optJSONArray("audioTracks")
+                val audioTracks = ArrayList<YueAudioTrackOption>()
+                if (aArr != null) {
+                    for (i in 0 until aArr.length().coerceAtMost(24)) {
+                        val o = aArr.optJSONObject(i) ?: continue
+                        val aid = o.optString("id", "")
+                        if (aid.isNotEmpty()) {
+                            audioTracks += YueAudioTrackOption(
+                                id = aid,
+                                label = o.optString("label", aid).take(80),
+                                isOriginal = o.optBoolean("isOriginal", false),
+                                isAutoDubbed = o.optBoolean("isAutoDubbed", false),
+                                isActive = o.optBoolean("active", false)
+                            )
+                        }
+                    }
+                }
+                callbacks.onPlayerMeta(
+                    tab,
+                    YuePlayerMeta(
+                        qualities = qualities,
+                        activeQuality = obj.optString("activeQuality", ""),
+                        chapters = chapters,
+                        captions = captions,
+                        audioTracks = audioTracks,
+                        captionsEnabled = obj.optBoolean("ccOn", false),
+                        hasPrev = obj.optBoolean("hasPrev", false),
+                        hasNext = obj.optBoolean("hasNext", false),
+                        qualitySource = obj.optString("qualitySource", "")
+                    )
+                )
+            }
+            "FRAME_CAPTURED" -> {
+                callbacks.onVideoFrameCaptured(tab, obj.optString("img", ""))
             }
             "INLINE_PLAYER_TAP" -> callbacks.onInlinePlayerTap(tab)
             "PLAYER_TAP" -> callbacks.onPlayerGuardTap(

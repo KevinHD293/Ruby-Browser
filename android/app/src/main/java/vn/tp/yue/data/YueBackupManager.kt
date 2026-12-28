@@ -1192,24 +1192,40 @@ object YueBackupManager {
      */
     fun importBookmarksHtml(ctx: Context, uri: Uri): Int {
         val raw = runCatching {
-            ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            val maxBytes = 8 * 1024 * 1024
+            ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes) return@use ""
+                    out.write(buf, 0, n)
+                }
+                String(out.toByteArray(), Charsets.UTF_8)
+            } ?: ""
         }.getOrDefault("")
         if (raw.isBlank()) return 0
         val token = Regex(
             "<H3([^>]*)>(.*?)</H3>|<A\\s+([^>]*)>(.*?)</A>|<DL\\b[^>]*>|</DL\\s*>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
-        val hrefRe = Regex("HREF\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+        val hrefRe = Regex("HREF\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s>]+))", RegexOption.IGNORE_CASE)
         data class Level(val name: String, val toolbar: Boolean)
         val stack = ArrayList<Level?>()
         var pending: Level? = null
         var imported = 0
         for (m in token.findAll(raw)) {
+            if (imported >= 10_000) break
             val t = m.value
             when {
                 t.startsWith("<H3", ignoreCase = true) -> {
                     val attrs = m.groupValues[1]
                     val name = unescapeHtml(m.groupValues[2].replace(Regex("<[^>]+>"), "").trim())
+                        .filter { it >= ' ' }
+                        .take(120)
                     pending = Level(name, attrs.contains("PERSONAL_TOOLBAR_FOLDER", ignoreCase = true))
                 }
                 t.startsWith("<DL", ignoreCase = true) -> {
@@ -1218,9 +1234,14 @@ object YueBackupManager {
                 }
                 t.startsWith("</DL", ignoreCase = true) -> if (stack.isNotEmpty()) stack.removeAt(stack.size - 1)
                 else -> {
-                    val href = unescapeHtml(hrefRe.find(m.groupValues[3])?.groupValues?.get(1)?.trim().orEmpty())
-                    if (!href.startsWith("http://") && !href.startsWith("https://")) continue
+                    val hm = hrefRe.find(m.groupValues[3]) ?: continue
+                    val rawHref = hm.groupValues[1].ifEmpty { hm.groupValues[2].ifEmpty { hm.groupValues[3] } }
+                    val href = unescapeHtml(rawHref).filter { it >= ' ' }.trim()
+                    if (href.length > 4096) continue
+                    if (!href.startsWith("http://", ignoreCase = true) && !href.startsWith("https://", ignoreCase = true)) continue
                     val title = unescapeHtml(m.groupValues[4].replace(Regex("<[^>]+>"), "").trim())
+                        .filter { it >= ' ' }
+                        .take(300)
                     val levels = stack.filterNotNull()
                     val favorite = levels.any { it.toolbar }
                     val folder = levels.lastOrNull { !it.toolbar }?.name.orEmpty()
@@ -1239,9 +1260,21 @@ object YueBackupManager {
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
 
-    private fun unescapeHtml(s: String): String = s
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
+    private fun unescapeHtml(s: String): String {
+        val numeric = Regex("&#(x[0-9a-fA-F]+|\\d+);").replace(s) { mr ->
+            val code = if (mr.groupValues[1].startsWith("x", ignoreCase = true)) {
+                mr.groupValues[1].substring(1).toIntOrNull(16)
+            } else {
+                mr.groupValues[1].toIntOrNull(10)
+            }
+            if (code != null && code in 32..0x10FFFF) String(Character.toChars(code)) else mr.value
+        }
+        return numeric
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&nbsp;", " ")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+    }
 }

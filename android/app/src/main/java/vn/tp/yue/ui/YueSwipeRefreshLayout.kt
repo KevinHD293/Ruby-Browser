@@ -58,6 +58,8 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
         setWillNotDraw(false)
     }
 
+    fun isRefreshing(): Boolean = refreshing
+
     fun applyPalette(palette: YueTheme.Palette) {
         discPaint.color = palette.surface
         discStrokePaint.color = palette.divider
@@ -209,8 +211,8 @@ class YueSwipeRefreshLayout(context: Context) : FrameLayout(context), GlassBackd
             HonorLiquidGlassCompat.shouldUseLiveBackdrop(context) &&
             width > 0 && height > 0 &&
             !hasVisibleWebView(this)
-        if (useGlassSource && sourceNode != null) {
-            sourceNode.setPosition(0, 0, width, height)
+        if (useGlassSource) {
+            sourceNode!!.setPosition(0, 0, width, height)
             val rec = sourceNode.beginRecording(width, height)
             try {
                 super.dispatchDraw(rec)
