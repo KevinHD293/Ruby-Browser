@@ -203,20 +203,15 @@ class YueSettingsActivity : Activity() {
         val canvasBg = YueTheme.settingsCanvas(palette)
 
         val skin = YueThemeEngine.activeSkin(this)
-        val isGlass = skin?.honorLiquidGlass != false
-        if (isGlass && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { setTranslucent(true) }
-            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, true, 36)
-        } else {
-            HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, false, 0)
-        }
+        // Ruby: frosted look comes from glass card/toolbar drawables over an opaque
+        // canvas — a translucent window would show whatever app is behind us.
+        val isGlass = false
+        HonorLiquidGlassCompat.applyWindowGlassIfSupported(this, false, 0)
 
-        val pat = if (!isGlass) skin?.pattern.orEmpty() else ""
+        val pat = skin?.pattern.orEmpty()
         rootView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             when {
-                isGlass -> setBackgroundColor(YueTheme.withAlpha(canvasBg, if (palette.isDark) 128 else 140))
                 pat.isNotEmpty() -> background = YueThemePatternDrawable(
                     this@YueSettingsActivity,
                     palette,

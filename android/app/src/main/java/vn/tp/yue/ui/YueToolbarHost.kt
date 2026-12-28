@@ -141,7 +141,7 @@ class YueToolbarHost(
                     alpha = skin?.toolbarAlpha ?: 204,
                     cornerRadiusDp = 16f,
                     blurRadius = 24,
-                    style = HonorLiquidGlassCompat.GlassStyle.LIQUID
+                    style = HonorLiquidGlassCompat.styleFor(skin)
                 )
             } else {
                 val pat = skin?.pattern.orEmpty()
@@ -340,7 +340,7 @@ class YueToolbarHost(
                         alpha = skin?.toolbarAlpha ?: 210,
                         cornerRadiusDp = 26f,
                         blurRadius = 6,
-                        style = HonorLiquidGlassCompat.GlassStyle.LIQUID
+                        style = HonorLiquidGlassCompat.styleFor(skin)
                     )
                 } else {
                     val pillFill = YueTheme.withAlpha(palette.toolbarBg, if (palette.isDark) 235 else 242)
