@@ -96,6 +96,7 @@ class MediaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        appContext = applicationContext
         ensureNotificationChannel()
 
         val session = MediaSession(this, "YueBackgroundMedia")
@@ -175,6 +176,12 @@ class MediaPlaybackService : Service() {
                 durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L)
                 positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L)
                 currentPlaybackRate = intent.getFloatExtra(EXTRA_PLAYBACK_RATE, 1.0f).coerceIn(0.25f, 4.0f)
+                publishSnapshot(
+                    currentTitle, currentArtist, currentSiteHost, currentArtworkUrl,
+                    isPlaying, durationMs, positionMs,
+                    if (isPlaying) SystemClock.elapsedRealtime() else 0L,
+                    currentPlaybackRate, currentIsIncognito
+                )
 
                 if (isPlaying) {
                     lastPlayingAtElapsed = SystemClock.elapsedRealtime()
@@ -208,6 +215,7 @@ class MediaPlaybackService : Service() {
             ACTION_CMD_STOP -> {
                 stoppingNow = true
                 isPlaying = false
+                clearSnapshot()
                 unregisterNoisyReceiver()
                 releaseWakeLock()
                 dispatchMediaCommand("STOP_SESSION", 0)
@@ -519,6 +527,7 @@ class MediaPlaybackService : Service() {
     override fun onDestroy() {
         isRunning = false
         localSessionActive = false
+        clearSnapshot()
         YueAudioDsp.setBgMediaPlaying(applicationContext, false)
         lastPushKey = ""
         cancelIdleStop()
@@ -576,6 +585,64 @@ class MediaPlaybackService : Service() {
 
         @Volatile
         var commandListener: ((String, Int) -> Unit)? = null
+
+        /** Read-only snapshot of the current media session for external surfaces
+         *  (Android Auto media browser, car head units, Wear OS). */
+        data class NowPlaying(
+            val title: String,
+            val artist: String,
+            val siteHost: String,
+            val artworkUrl: String,
+            val playing: Boolean,
+            val durationMs: Long,
+            val positionMs: Long,
+            val positionUpdatedAtElapsed: Long,
+            val playbackRate: Float,
+            val isIncognito: Boolean
+        )
+
+        @Volatile
+        var nowPlaying: NowPlaying? = null
+            private set
+
+        @Volatile
+        private var appContext: Context? = null
+
+        /** Deliver a transport command to whatever is playing (same path as the
+         *  notification / lock-screen controls). Safe to call from any process-local
+         *  component; falls back to the activity broadcast for the incognito process. */
+        fun remoteCommand(cmd: String, arg: Int, targetIncognito: Boolean) {
+            if (!targetIncognito) {
+                commandListener?.invoke(cmd, arg)
+            }
+            val ctx = appContext ?: return
+            try {
+                ctx.sendBroadcast(
+                    Intent(ACTION_REMOTE_MEDIA_CMD).apply {
+                        setPackage(ctx.packageName)
+                        putExtra(EXTRA_CMD, cmd)
+                        putExtra(EXTRA_ARG, arg)
+                        putExtra(EXTRA_TARGET_INCOGNITO, targetIncognito)
+                    }
+                )
+            } catch (_: RuntimeException) {
+            }
+        }
+
+        internal fun publishSnapshot(
+            title: String, artist: String, siteHost: String, artworkUrl: String,
+            playing: Boolean, durationMs: Long, positionMs: Long,
+            positionUpdatedAtElapsed: Long, playbackRate: Float, isIncognito: Boolean
+        ) {
+            nowPlaying = NowPlaying(
+                title, artist, siteHost, artworkUrl, playing,
+                durationMs, positionMs, positionUpdatedAtElapsed, playbackRate, isIncognito
+            )
+        }
+
+        internal fun clearSnapshot() {
+            nowPlaying = null
+        }
 
         fun updateOrStart(
             ctx: Context,
