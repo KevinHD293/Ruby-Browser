@@ -469,6 +469,23 @@
   window.addEventListener('load', kickMediaScan);
   setInterval(kickMediaScan, 3000);
 
+  // Background watchdog: recovers media paused by native audio-focus loss
+  // (another app grabbing AUDIOFOCUS) or aggressive site scripts while the app
+  // is away. The one-shot pause handler above fires while focus is still held
+  // by the other app, so play() fails silently — this retries until it succeeds.
+  setInterval(function () {
+    try {
+      if (!bgEnabled || userPausedExplicitly) return;
+      var el = findTargetMedia();
+      if (!el || !el.paused || el.ended) return;
+      var protectedMode = fsPipActive || inBackground || pipGuard || (Date.now() <= bgGuardUntil);
+      if (!protectedMode) return;
+      if ((Date.now() - lastAutoResumeMs) < 1800) return;
+      lastAutoResumeMs = Date.now();
+      el.play().catch(function () {});
+    } catch (_) {}
+  }, 2000);
+
   // 3. Listen to BOTH <video> and <audio> events (main frame + iframes!)
   function isMediaEl(el) {
     return el && (el.tagName === 'VIDEO' || el.tagName === 'AUDIO');

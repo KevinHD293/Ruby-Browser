@@ -68,7 +68,7 @@ class TabManager(
         val isNtp: Boolean get() = url.equals("yue://newtab", ignoreCase = true) || url.isBlank()
         // A Yue Voice read-aloud session counts as media: the page must keep running in the background
         // so it can queue the next paragraph while the screen is locked.
-        fun isMediaProtected(): Boolean = isMediaPlaying || (System.currentTimeMillis() - lastMediaPlayingMs) < 5_000L ||
+        fun isMediaProtected(): Boolean = isMediaPlaying || (System.currentTimeMillis() - lastMediaPlayingMs) < 15_000L ||
             vn.tp.yue.userscripts.YueReadingSession.isActiveFor(id)
         fun justTappedLink(url: String): Boolean = linkTapUrl.isNotEmpty() && linkTapUrl == url &&
             System.currentTimeMillis() - linkTapMs < YuePlayerGuard.LINK_MS
