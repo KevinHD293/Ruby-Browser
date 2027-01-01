@@ -28,6 +28,11 @@ class YueCarActivityAuto : CarActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        if (::screen.isInitialized) screen.destroy()
+        super.onDestroy()
+    }
+
     override fun onBackPressed() {
         if (screen.isFullscreen()) {
             screen.hideFullscreen()

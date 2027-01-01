@@ -67,6 +67,7 @@ class MediaPlaybackService : Service() {
     private var durationMs: Long = 0L
     private var positionMs: Long = 0L
     private var stoppingNow: Boolean = false
+    private var currentSource: String = SOURCE_BROWSER
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -77,7 +78,9 @@ class MediaPlaybackService : Service() {
     }
 
     private fun dispatchMediaCommand(cmd: String, arg: Int) {
-        if (!currentIsIncognito) {
+        // The car surface owns playback through its own broadcast receiver;
+        // commandListener belongs to the main browser activity's tabs.
+        if (!currentIsIncognito && currentSource != SOURCE_CAR) {
             commandListener?.invoke(cmd, arg)
         }
         try {
@@ -176,11 +179,12 @@ class MediaPlaybackService : Service() {
                 durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L)
                 positionMs = intent.getLongExtra(EXTRA_POSITION_MS, 0L)
                 currentPlaybackRate = intent.getFloatExtra(EXTRA_PLAYBACK_RATE, 1.0f).coerceIn(0.25f, 4.0f)
+                currentSource = intent.getStringExtra(EXTRA_SOURCE) ?: SOURCE_BROWSER
                 publishSnapshot(
                     currentTitle, currentArtist, currentSiteHost, currentArtworkUrl,
                     isPlaying, durationMs, positionMs,
                     if (isPlaying) SystemClock.elapsedRealtime() else 0L,
-                    currentPlaybackRate, currentIsIncognito
+                    currentPlaybackRate, currentIsIncognito, currentSource
                 )
 
                 if (isPlaying) {
@@ -567,6 +571,9 @@ class MediaPlaybackService : Service() {
         const val EXTRA_CMD = "cmd"
         const val EXTRA_ARG = "arg"
         const val EXTRA_TARGET_INCOGNITO = "target_incognito"
+        const val EXTRA_SOURCE = "source"
+        const val SOURCE_BROWSER = "browser"
+        const val SOURCE_CAR = "car"
 
         @Volatile
         var isRunning: Boolean = false
@@ -598,7 +605,8 @@ class MediaPlaybackService : Service() {
             val positionMs: Long,
             val positionUpdatedAtElapsed: Long,
             val playbackRate: Float,
-            val isIncognito: Boolean
+            val isIncognito: Boolean,
+            val source: String = SOURCE_BROWSER
         )
 
         @Volatile
@@ -612,7 +620,9 @@ class MediaPlaybackService : Service() {
          *  notification / lock-screen controls). Safe to call from any process-local
          *  component; falls back to the activity broadcast for the incognito process. */
         fun remoteCommand(cmd: String, arg: Int, targetIncognito: Boolean) {
-            if (!targetIncognito) {
+            // Car playback is driven by YueCarScreen's broadcast receiver, not the
+            // browser activity's commandListener.
+            if (!targetIncognito && nowPlaying?.source != SOURCE_CAR) {
                 commandListener?.invoke(cmd, arg)
             }
             val ctx = appContext ?: return
@@ -632,11 +642,12 @@ class MediaPlaybackService : Service() {
         internal fun publishSnapshot(
             title: String, artist: String, siteHost: String, artworkUrl: String,
             playing: Boolean, durationMs: Long, positionMs: Long,
-            positionUpdatedAtElapsed: Long, playbackRate: Float, isIncognito: Boolean
+            positionUpdatedAtElapsed: Long, playbackRate: Float, isIncognito: Boolean,
+            source: String = SOURCE_BROWSER
         ) {
             nowPlaying = NowPlaying(
                 title, artist, siteHost, artworkUrl, playing,
-                durationMs, positionMs, positionUpdatedAtElapsed, playbackRate, isIncognito
+                durationMs, positionMs, positionUpdatedAtElapsed, playbackRate, isIncognito, source
             )
         }
 
@@ -655,7 +666,8 @@ class MediaPlaybackService : Service() {
             positionMs: Long,
             isIncognito: Boolean = false,
             forcePositionPush: Boolean = false,
-            playbackRate: Float = 1.0f
+            playbackRate: Float = 1.0f,
+            source: String = SOURCE_BROWSER
         ) {
             val activeNow = isSessionActiveInProcess()
             // Never launch a brand-new ForegroundService just to announce "paused"!
@@ -680,6 +692,7 @@ class MediaPlaybackService : Service() {
                 putExtra(EXTRA_POSITION_MS, positionMs)
                 putExtra(EXTRA_PLAYBACK_RATE, playbackRate)
                 putExtra(EXTRA_IS_INCOGNITO, isIncognito)
+                putExtra(EXTRA_SOURCE, source)
             }
             try {
                 if (isRunning) {

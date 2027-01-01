@@ -1,7 +1,10 @@
 package vn.tp.yue.car
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.net.Uri
 import android.text.InputType
@@ -18,8 +21,11 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
 import vn.tp.yue.R
 import vn.tp.yue.data.YuePrefsClient
+import vn.tp.yue.media.MediaPlaybackService
 import vn.tp.yue.ui.YueIcons
 import vn.tp.yue.ui.YueTheme
 
@@ -68,11 +74,40 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
         }
     }
 
+    private val bgPlayBridgeJs: String by lazy {
+        try {
+            context.assets.open("js/bg_play_bridge.js").bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @Volatile
+    private var carMediaPlaying = false
+
+    private val mediaCmdReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            // Only handle transport commands while the car surface owns playback —
+            // otherwise the main browser's tabs are the rightful target.
+            if (MediaPlaybackService.nowPlaying?.source != MediaPlaybackService.SOURCE_CAR) return
+            val cmd = intent?.getStringExtra(MediaPlaybackService.EXTRA_CMD) ?: return
+            val arg = intent.getIntExtra(MediaPlaybackService.EXTRA_ARG, 0)
+            sendControl(cmd, arg)
+        }
+    }
+
     init {
         orientation = VERTICAL
         setBackgroundColor(palette.pillBg)
         buildContent()
         setupWebView()
+        try {
+            ContextCompat.registerReceiver(
+                context, mediaCmdReceiver,
+                IntentFilter(MediaPlaybackService.ACTION_REMOTE_MEDIA_CMD),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (_: Exception) {}
         webView.loadUrl("https://www.youtube.com")
     }
 
@@ -244,12 +279,34 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
                 android.util.Log.w("YueCarScreen", "loadError ${request?.url}: ${error?.description}")
             }
         }
+        val bgPlay = YuePrefsClient.getBool(context, YuePrefsClient.KEY_BG_PLAY, true)
         if (playerGuardJs.isNotEmpty()) {
             try {
                 androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
                     webView,
-                    vn.tp.yue.core.YuePageGuard.wrap("window.__yueInitBgPlay=false;\n$playerGuardJs"),
+                    vn.tp.yue.core.YuePageGuard.wrap("window.__yueInitBgPlay=$bgPlay;\n$playerGuardJs"),
                     setOf("*"))
+            } catch (_: RuntimeException) {}
+        }
+        // Same anti-pause machinery as the main browser: spoofs page visibility while
+        // media plays, retries play() after audio-focus loss, keeps the session alive.
+        if (bgPlayBridgeJs.isNotEmpty()) {
+            try {
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    vn.tp.yue.core.YuePageGuard.wrap("window.__yueInitBgPlay=$bgPlay;\n$bgPlayBridgeJs"),
+                    setOf("*"))
+            } catch (_: RuntimeException) {}
+        }
+        if (androidx.webkit.WebViewFeature.isFeatureSupported(
+                androidx.webkit.WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try {
+                androidx.webkit.WebViewCompat.addWebMessageListener(
+                    webView, "__yueChannel", setOf("*")) { _, message, _, isMainFrame, _ ->
+                    if (!isMainFrame) return@addWebMessageListener
+                    val raw = message.data ?: return@addWebMessageListener
+                    handleBridgeMessage(raw)
+                }
             } catch (_: RuntimeException) {}
         }
         if (ytAdShieldJs.isNotEmpty()) {
@@ -281,6 +338,46 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
                 hideFullscreen()
             }
         }
+    }
+
+    private fun sendControl(cmd: String, arg: Int = 0) {
+        val argExpr = when (cmd) {
+            "SEEK_BY", "SEEK_TO" -> arg.toString()
+            "SET_RATE" -> arg.toString()
+            else -> "null"
+        }
+        webView.post {
+            webView.evaluateJavascript(
+                "if(window.__yueControl){window.__yueControl('$cmd',$argExpr);}", null)
+        }
+    }
+
+    /** Minimal MEDIA_STATE handler: mirrors playback into MediaPlaybackService so the
+     *  foreground service (wakelock/wifi/session) keeps the car WebView alive and AA /
+     *  lockscreen controls drive this WebView. */
+    private fun handleBridgeMessage(rawJson: String) {
+        val obj = try {
+            JSONObject(rawJson)
+        } catch (_: Exception) {
+            return
+        }
+        if (obj.optString("type") != "MEDIA_STATE") return
+        val playing = obj.optBoolean("playing", false)
+        carMediaPlaying = playing
+        val host = runCatching { Uri.parse(webView.url).host.orEmpty() }.getOrDefault("")
+        MediaPlaybackService.updateOrStart(
+            context,
+            title = obj.optString("title").ifBlank { webView.title ?: "" },
+            artist = obj.optString("artist"),
+            siteHost = host,
+            artworkUrl = obj.optString("artwork"),
+            playing = playing,
+            durationMs = obj.optLong("durationMs", 0L),
+            positionMs = obj.optLong("positionMs", 0L),
+            isIncognito = false,
+            playbackRate = obj.optDouble("rate", 1.0).toFloat().coerceIn(0.25f, 4.0f),
+            source = MediaPlaybackService.SOURCE_CAR
+        )
     }
 
     private fun loadTypedUrl() {
@@ -346,6 +443,9 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
     fun isFullscreen(): Boolean = fullscreenView != null
 
     fun destroy() {
+        try {
+            context.unregisterReceiver(mediaCmdReceiver)
+        } catch (_: Exception) {}
         CarDrivingState.removeListener(drivingListener)
         webView.stopLoading()
         webView.webChromeClient = null
@@ -357,9 +457,15 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
         CarDrivingState.acquire(context)
         refreshPassengerBtn()
         applyDrivingState()
+        sendControl("ENTER_FG")
+        webView.onResume()
     }
 
     fun onPause() {
+        // Arm the bridge's background watchdog so playback survives the AA app switch;
+        // it auto-resumes if Chromium suspends the media pipeline while hidden.
+        // NB: deliberately no webView.onPause() — pausing would freeze the JS watchdog.
+        if (carMediaPlaying) sendControl("ENTER_BG_WINDOW")
         CarDrivingState.release()
     }
 }
