@@ -20,8 +20,10 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.os.PowerManager
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import com.google.android.gms.car.input.InputManager
 import org.json.JSONObject
 import vn.tp.yue.R
 import vn.tp.yue.data.YuePrefsClient
@@ -34,12 +36,15 @@ import vn.tp.yue.ui.YueTheme
  * Used by both the parked-app Activity (newer AA/AAOS) and the legacy
  * CarActivity projection path (older head units).
  */
-class YueCarScreen(context: Context) : LinearLayout(context) {
+class YueCarScreen(
+    context: Context,
+    private val carInputManager: InputManager? = null,
+) : LinearLayout(context) {
 
     /** Invoked when the page wants to open a non-http(s) URI (intent://, market://…). */
     var onOpenExternal: ((Uri) -> Unit)? = null
 
-    lateinit var webView: WebView
+    lateinit var webView: YueCarWebView
         private set
     private val palette = YueTheme.resolve(context, false)
     private lateinit var urlField: EditText
@@ -85,6 +90,34 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
     @Volatile
     private var carMediaPlaying = false
 
+    // Head-unit keyboard bridge: the car window sits on a virtual display where
+    // the phone IME can never appear, so text input goes through the car
+    // projection's own InputManager instead (legacy projection path only).
+    private var carKeyboard: YueCarKeyboard? = null
+
+    // Keeps the CPU awake for the whole car session: the page must be able to
+    // load streams even while the phone screen is off (AA projection). Without
+    // this the device dozes before the first playback starts the FGS wakelock.
+    private var screenWakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireScreenWakeLock() {
+        if (screenWakeLock?.isHeld == true) return
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            screenWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Yue:CarScreen").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseScreenWakeLock() {
+        try {
+            screenWakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Exception) {}
+        screenWakeLock = null
+    }
+
     private val mediaCmdReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             // Only handle transport commands while the car surface owns playback —
@@ -114,7 +147,7 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
     private fun buildContent() {
         val content = FrameLayout(context)
         contentView = content
-        webView = WebView(context)
+        webView = YueCarWebView(context)
         content.addView(webView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -271,13 +304,10 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
                 } else false
             }
 
-            override fun onPageFinished(view: WebView, url: String) {
-                android.util.Log.d("YueCarScreen", "pageFinished: $url")
-            }
-
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
                 android.util.Log.w("YueCarScreen", "loadError ${request?.url}: ${error?.description}")
             }
+
         }
         val bgPlay = YuePrefsClient.getBool(context, YuePrefsClient.KEY_BG_PLAY, true)
         if (playerGuardJs.isNotEmpty()) {
@@ -338,6 +368,91 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
                 hideFullscreen()
             }
         }
+
+        // Car keyboard bridge (legacy projection path only — InputManager is null
+        // on the androidx.car.app Activity path where the phone IME works normally).
+        if (carInputManager != null) {
+            carKeyboard = YueCarKeyboard(carInputManager, webView)
+            try {
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    """(function(){
+function isField(t){return !!(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable));}
+function fieldOf(e){var p=(e&&e.composedPath&&e.composedPath())||[e&&e.target];for(var i=0;i<p.length;i++){if(isField(p[i]))return p[i];}return null;}
+function deepActive(){var el=document.activeElement;var g=0;while(el&&el.shadowRoot&&el.shadowRoot.activeElement&&g++<6){el=el.shadowRoot.activeElement;}return el;}
+function post(on){try{if(window.__yueChannel&&window.__yueChannel.postMessage)window.__yueChannel.postMessage(JSON.stringify({type:'CAR_INPUT',on:on}));}catch(e){}}
+document.addEventListener('focusin',function(e){if(fieldOf(e))post(true);},true);
+document.addEventListener('focusout',function(e){if(fieldOf(e)&&!fieldOf({composedPath:function(){return[e.relatedTarget];}}))post(false);},true);
+window.__yueImeCompLen=0;
+function imeIns(t){
+  var el=deepActive();
+  if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA')&&el.value!==undefined){
+    var s=el.selectionStart!=null?el.selectionStart:el.value.length;
+    var en=el.selectionEnd!=null?el.selectionEnd:s;
+    el.setRangeText?el.setRangeText(t,s,en,'end'):(el.value=el.value.slice(0,s)+t+el.value.slice(en));
+    try{el.selectionStart=el.selectionEnd=s+t.length;}catch(e){}
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+    return;
+  }
+  if(document.execCommand&&document.execCommand('insertText',false,t))return;
+  try{
+    var root=el&&el.getRootNode?el.getRootNode():document;
+    var sel=(root&&root.getSelection)?root.getSelection():(root===document?window.getSelection():null);
+    if(sel&&sel.rangeCount){sel.deleteContents();sel.getRangeAt(0).insertNode(document.createTextNode(t));sel.collapseToEnd&&sel.collapseToEnd();}
+  }catch(e){}
+}
+function imeSel(){var el=deepActive();var root=el&&el.getRootNode?el.getRootNode():document;return(root&&root.getSelection)?root.getSelection():(root===document?window.getSelection():null);}
+function imeDelOne(){var el=deepActive();
+  if(el&&el.value!==undefined&&el.selectionStart!=null&&el.selectionStart>0){
+    var s=el.selectionStart,en=el.selectionEnd!=null?el.selectionEnd:s;
+    el.setRangeText('',s-1,en,'end');el.dispatchEvent(new Event('input',{bubbles:true}));return;
+  }
+  try{if(document.execCommand('delete',false))return;}catch(e){}
+  try{var sel=imeSel();if(sel&&sel.rangeCount&&!sel.isCollapsed){sel.deleteContents();return;}if(sel&&sel.rangeCount){sel.modify('extend','backward','character');sel.deleteContents();}}catch(e){}}
+function imeDelFwdOne(){var el=deepActive();
+  if(el&&el.value!==undefined&&el.selectionStart!=null){
+    var s=el.selectionStart,en=el.selectionEnd!=null?el.selectionEnd:s;
+    if(en<el.value.length){el.setRangeText('',s,en+1,'end');el.dispatchEvent(new Event('input',{bubbles:true}));return;}
+    return;
+  }
+  try{if(document.execCommand('forwardDelete',false))return;}catch(e){}
+  try{var sel=imeSel();if(sel&&sel.rangeCount){sel.modify('extend','forward','character');sel.deleteContents();}}catch(e){}}
+function imeDel(n){for(var i=0;i<n;i++)imeDelOne();}
+function imeDelFwd(n){for(var j=0;j<n;j++)imeDelFwdOne();}
+window.__yueImeInput=function(op,arg){
+  var el=deepActive();
+  if(!el)return;
+  var comp=window.__yueImeCompLen||0;
+  try{
+    if(op==='ins'){
+      if(comp>0){imeDel(comp);window.__yueImeCompLen=0;}
+      imeIns(arg);
+    }else if(op==='comp'){
+      if(comp>0){imeDel(comp);}
+      if(arg&&arg.length){imeIns(arg);window.__yueImeCompLen=arg.length;}else{window.__yueImeCompLen=0;}
+    }else if(op==='compDone'){
+      window.__yueImeCompLen=0;
+    }else if(op==='del'){
+      var n=parseInt(arg,10)||1;
+      imeDel(n);
+      window.__yueImeCompLen=Math.max(0,(window.__yueImeCompLen||0)-n);
+    }else if(op==='delFwd'){
+      imeDelFwd(parseInt(arg,10)||1);
+    }else if(op==='enter'){
+      ['keydown','keypress','keyup'].forEach(function(t){el.dispatchEvent(new KeyboardEvent(t,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));});
+    }else if(op==='tab'){
+      el.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',code:'Tab',keyCode:9,which:9,bubbles:true}));
+    }
+  }catch(e){}
+};
+})();""",
+                    setOf("*"))
+            } catch (_: RuntimeException) {}
+            urlField.setOnFocusChangeListener { _, hasFocus ->
+                val kb = carKeyboard ?: return@setOnFocusChangeListener
+                if (hasFocus) kb.attach(urlField) else kb.detach()
+            }
+        }
     }
 
     private fun sendControl(cmd: String, arg: Int = 0) {
@@ -361,9 +476,15 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
         } catch (_: Exception) {
             return
         }
+        if (obj.optString("type") == "CAR_INPUT") {
+            carKeyboard?.onFieldFocusChanged(obj.optBoolean("on", false))
+            return
+        }
         if (obj.optString("type") != "MEDIA_STATE") return
         val playing = obj.optBoolean("playing", false)
         carMediaPlaying = playing
+        webView.keepMediaAliveWhenHidden = playing
+        if (playing) webView.reassertVisibility()
         val host = runCatching { Uri.parse(webView.url).host.orEmpty() }.getOrDefault("")
         MediaPlaybackService.updateOrStart(
             context,
@@ -442,7 +563,11 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
 
     fun isFullscreen(): Boolean = fullscreenView != null
 
+    fun isMediaPlaying(): Boolean = carMediaPlaying
+
     fun destroy() {
+        carKeyboard?.detach()
+        releaseScreenWakeLock()
         try {
             context.unregisterReceiver(mediaCmdReceiver)
         } catch (_: Exception) {}
@@ -452,7 +577,12 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
         webView.destroy()
     }
 
+    @Volatile
+    private var paused = false
+
     fun onResume() {
+        paused = false
+        acquireScreenWakeLock()
         CarDrivingState.addListener(drivingListener)
         CarDrivingState.acquire(context)
         refreshPassengerBtn()
@@ -462,10 +592,15 @@ class YueCarScreen(context: Context) : LinearLayout(context) {
     }
 
     fun onPause() {
+        if (paused) return
+        paused = true
         // Arm the bridge's background watchdog so playback survives the AA app switch;
         // it auto-resumes if Chromium suspends the media pipeline while hidden.
         // NB: deliberately no webView.onPause() — pausing would freeze the JS watchdog.
         if (carMediaPlaying) sendControl("ENTER_BG_WINDOW")
+        // Foreground wakelock hands off to the media FGS once playback is reported;
+        // releasing here avoids draining the battery while the car screen sits stopped.
+        releaseScreenWakeLock()
         CarDrivingState.release()
     }
 }

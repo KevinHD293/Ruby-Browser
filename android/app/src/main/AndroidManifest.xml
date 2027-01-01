@@ -179,6 +179,7 @@
             android:name=".car.YueCarActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
             android:screenOrientation="landscape"
             android:theme="@style/YueBrowserTheme"
